@@ -1,0 +1,953 @@
+import {
+  HERO_CLASSES,
+  INVENTORY_CAPACITY,
+  MAX_LEVEL,
+  QUEST_DEFINITIONS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  ZONE_ORDER,
+  ZONES,
+} from '../shared/config.ts';
+import type {
+  EnemyEntity,
+  GameActions,
+  HeroClassId,
+  NpcEntity,
+  SkillDefinition,
+  WorldState,
+  ZoneId,
+} from '../shared/types.ts';
+
+const CLASS_GLYPHS: Record<HeroClassId, string> = {
+  warrior: '战',
+  mage: '法',
+  ranger: '影',
+};
+
+const ZONE_SHORT_NAMES: Record<ZoneId, string> = {
+  sanctuary: '庇护',
+  darkwood: '密林',
+  bonegrave: '墓园',
+  lavacavern: '魔窟',
+};
+
+const ZONE_MINIMAP_TINTS: Record<ZoneId, string> = {
+  sanctuary: '#363028',
+  darkwood: '#1d3021',
+  bonegrave: '#242636',
+  lavacavern: '#3a1d19',
+};
+
+const SVG_POTION_HP = `<svg class="potion-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M9 3h6v2l-1 1v2.2l4.4 5.4A4.5 4.5 0 0 1 14.9 21H9.1a4.5 4.5 0 0 1-3.5-7.4L10 8.2V6L9 5V3Z" fill="#7a111c" stroke="#f0b673" stroke-width="1.4"/>
+  <path d="M7.3 14.2c1.8-.9 3.6.7 5.4 0 1.4-.5 2.7-.6 4 0a3.3 3.3 0 0 1-1.9 5.5H9.2a3.3 3.3 0 0 1-1.9-5.5Z" fill="#ee3c48"/>
+  <rect x="9.5" y="2" width="5" height="2" rx="0.8" fill="#d8b26a"/>
+</svg>`;
+
+const SVG_POTION_MP = `<svg class="potion-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M9 3h6v2l-1 1v2.2l4.4 5.4A4.5 4.5 0 0 1 14.9 21H9.1a4.5 4.5 0 0 1-3.5-7.4L10 8.2V6L9 5V3Z" fill="#102a63" stroke="#9ac9ff" stroke-width="1.4"/>
+  <path d="M7.3 14.2c1.8-.9 3.6.7 5.4 0 1.4-.5 2.7-.6 4 0a3.3 3.3 0 0 1-1.9 5.5H9.2a3.3 3.3 0 0 1-1.9-5.5Z" fill="#4ea2ff"/>
+  <rect x="9.5" y="2" width="5" height="2" rx="0.8" fill="#d8b26a"/>
+</svg>`;
+
+const SVG_SOUND_ON = `<svg class="util-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" opacity="0.25"/>
+  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+  <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+  <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
+</svg>`;
+
+const SVG_SOUND_OFF = `<svg class="util-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+  <line x1="22" y1="9" x2="16" y2="15"/>
+  <line x1="16" y1="9" x2="22" y2="15"/>
+</svg>`;
+
+const SVG_LOCK = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+  <rect x="5" y="11" width="14" height="10" rx="2"/>
+  <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+</svg>`;
+
+interface SkillSlotRefs {
+  button: HTMLButtonElement;
+  keyEl: HTMLElement;
+  manaEl: HTMLElement;
+  glyphEl: HTMLElement;
+  nameEl: HTMLElement;
+  cdCurtainEl: HTMLElement;
+  cdTextEl: HTMLElement;
+  lockTextEl: HTMLElement;
+  ttTitleEl: HTMLElement;
+  ttMetaEl: HTMLElement;
+  ttDescEl: HTMLElement;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export class HudView {
+  private readonly container: HTMLElement;
+  private readonly actions: GameActions;
+  private readonly root: HTMLDivElement;
+
+  // Top-Left refs
+  private readonly heroEmblemEl: HTMLElement;
+  private readonly heroLvEl: HTMLElement;
+  private readonly heroNameEl: HTMLElement;
+  private readonly heroClassEl: HTMLElement;
+  private readonly heroPowerEl: HTMLElement;
+  private readonly heroGoldEl: HTMLElement;
+  private readonly zoneDotEl: HTMLElement;
+  private readonly zoneNameEl: HTMLElement;
+  private readonly zoneDangerEl: HTMLElement;
+  private readonly questListEl: HTMLElement;
+
+  // Top-Center refs
+  private readonly bossPanelEl: HTMLElement;
+  private readonly bossNameEl: HTMLElement;
+  private readonly bossLvEl: HTMLElement;
+  private readonly bossHpFillEl: HTMLElement;
+  private readonly bossHpTextEl: HTMLElement;
+  private readonly zoneBannerEl: HTMLElement;
+  private readonly zoneBannerTitleEl: HTMLElement;
+  private readonly zoneBannerSubEl: HTMLElement;
+  private readonly noticeFeedEl: HTMLElement;
+
+  // Top-Right refs
+  private readonly minimapCanvas: HTMLCanvasElement;
+  private readonly minimapCtx: CanvasRenderingContext2D | null;
+  private readonly minimapCoordsEl: HTMLElement;
+
+  // Bottom-Center refs
+  private readonly npcPromptBtn: HTMLButtonElement;
+  private readonly npcPromptTextEl: HTMLElement;
+  private readonly respawnPillEl: HTMLElement;
+  private readonly hpLiquidEl: HTMLElement;
+  private readonly hpValuesEl: HTMLElement;
+  private readonly mpLiquidEl: HTMLElement;
+  private readonly mpValuesEl: HTMLElement;
+  private readonly hpPotionBtn: HTMLButtonElement;
+  private readonly hpPotionCountEl: HTMLElement;
+  private readonly mpPotionBtn: HTMLButtonElement;
+  private readonly mpPotionCountEl: HTMLElement;
+  private readonly skillSlots: SkillSlotRefs[] = [];
+  private readonly expFillEl: HTMLElement;
+  private readonly expLabelEl: HTMLElement;
+  private readonly lootBadgeEl: HTMLElement;
+  private readonly autoBtn: HTMLButtonElement;
+  private readonly autoLabelEl: HTMLElement;
+  private readonly bagBadgeEl: HTMLElement;
+  private readonly attrBadgeEl: HTMLElement;
+  private readonly muteBtn: HTMLButtonElement;
+  private readonly muteIconEl: HTMLElement;
+  private readonly muteLabelEl: HTMLElement;
+
+  // Diff cache keys to avoid unnecessary DOM writes
+  private lastClassId: HeroClassId | null = null;
+  private lastQuestSig = '';
+  private lastNoticeSig = '';
+  private lastMuted: boolean | null = null;
+
+  constructor(container: HTMLElement, actions: GameActions) {
+    this.container = container;
+    this.actions = actions;
+
+    this.root = document.createElement('div');
+    this.root.className = 'hud-shell hud-hidden';
+    this.root.innerHTML = `
+      <div class="hud-top-left">
+        <div class="hero-badge gothic-panel" data-role="hero-badge" title="点击打开角色属性面板 [C]">
+          <div class="hero-badge-top">
+            <div class="hero-emblem" data-el="hero-emblem">
+              <span data-el="hero-glyph">战</span>
+              <span class="hero-lv-pill tabular-nums" data-el="hero-lv">Lv.1</span>
+            </div>
+            <div class="hero-identity">
+              <div class="hero-name-row">
+                <span class="hero-name" data-el="hero-name">暗影行者</span>
+                <span class="hero-class-tag" data-el="hero-class">狂战士</span>
+              </div>
+              <div class="hero-metrics tabular-nums">
+                <span class="metric-power" data-el="hero-power">战力 0</span>
+                <span class="metric-gold" data-el="hero-gold">0 金</span>
+              </div>
+            </div>
+          </div>
+          <div class="hero-zone-bar">
+            <span class="hero-zone-name">
+              <span class="zone-status-dot is-safe" data-el="zone-dot"></span>
+              <span data-el="zone-name">庇护镇</span>
+            </span>
+            <span class="hero-zone-danger is-safe" data-el="zone-danger">安全区</span>
+          </div>
+        </div>
+
+        <div class="quest-tracker gothic-panel" data-role="quest-tracker" title="点击查看悬赏任务">
+          <div class="quest-tracker-header">
+            <span>圣域悬赏追踪</span>
+            <span class="quest-tracker-hint">点击查看</span>
+          </div>
+          <div class="quest-tracker-list" data-el="quest-list"></div>
+        </div>
+      </div>
+
+      <div class="hud-top-center">
+        <div class="boss-bar-panel is-hidden" data-el="boss-panel">
+          <div class="boss-bar-header">
+            <div class="boss-title-wrap">
+              <span class="boss-tag">世界首领</span>
+              <span class="boss-name" data-el="boss-name"></span>
+            </div>
+            <span class="boss-lv tabular-nums" data-el="boss-lv">Lv.1</span>
+          </div>
+          <div class="boss-hp-track">
+            <div class="boss-hp-fill" data-el="boss-hp-fill" style="width: 100%"></div>
+            <div class="boss-hp-segments"></div>
+            <div class="boss-hp-text tabular-nums" data-el="boss-hp-text">0 / 0</div>
+          </div>
+        </div>
+
+        <div class="zone-banner is-hidden" data-el="zone-banner">
+          <div class="zone-banner-title" data-el="zone-banner-title"></div>
+          <div class="zone-banner-sub" data-el="zone-banner-sub"></div>
+        </div>
+
+        <div class="notice-feed" data-el="notice-feed"></div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="minimap-panel gothic-panel">
+          <div class="minimap-frame" data-role="minimap-open" title="点击打开遗忘圣域大地图 [M]">
+            <canvas class="minimap-canvas" width="176" height="176" data-el="minimap-canvas"></canvas>
+          </div>
+          <div class="minimap-footer">
+            <span class="minimap-coords tabular-nums" data-el="minimap-coords">0, 0</span>
+            <button type="button" class="minimap-open-btn" data-role="minimap-btn">大地图 [M]</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-bottom-center">
+        <div class="respawn-pill is-hidden" data-el="respawn-pill">已在庇护镇重整旗鼓，生命与法力已完全恢复</div>
+
+        <button type="button" class="npc-prompt-btn is-hidden" data-el="npc-prompt">
+          <span class="npc-keycap">F</span>
+          <span data-el="npc-prompt-text"></span>
+        </button>
+
+        <div class="action-console">
+          <div class="globe-wrap globe-hp" title="生命值">
+            <div class="globe-sphere">
+              <div class="globe-liquid" data-el="hp-liquid" style="height: 100%"></div>
+              <div class="globe-gloss"></div>
+              <div class="globe-readout tabular-nums">
+                <span class="globe-label">生命</span>
+                <span class="globe-values" data-el="hp-values">0/0</span>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" class="potion-slot" data-el="hp-potion-btn" title="喝下生命药水 [Q]">
+            <span class="potion-key">Q</span>
+            ${SVG_POTION_HP}
+            <span class="potion-count tabular-nums" data-el="hp-potion-count">0</span>
+          </button>
+
+          <div class="console-center">
+            <div class="skill-bar" data-el="skill-bar"></div>
+
+            <div class="exp-bar-wrap">
+              <div class="exp-bar-fill" data-el="exp-fill"></div>
+              <div class="exp-bar-ticks"></div>
+              <div class="exp-bar-label tabular-nums" data-el="exp-label">Lv.1 · 0%</div>
+            </div>
+
+            <div class="utility-bar">
+              <button type="button" class="util-btn" data-action="pickup" title="拾取周围掉落 [Space]">
+                <span>拾取</span>
+                <span class="util-key">Space</span>
+                <span class="util-badge is-gold tabular-nums" data-el="loot-badge"></span>
+              </button>
+              <button type="button" class="util-btn" data-action="auto" data-el="auto-btn" title="切换自动巡怪挂机">
+                <span data-el="auto-label">自动挂机</span>
+              </button>
+              <button type="button" class="util-btn" data-action="inventory" title="背包与装备 [I]">
+                <span>背包</span>
+                <span class="util-key">I</span>
+                <span class="util-badge tabular-nums" data-el="bag-badge"></span>
+              </button>
+              <button type="button" class="util-btn" data-action="character" title="角色属性 [C]">
+                <span>角色</span>
+                <span class="util-key">C</span>
+                <span class="util-badge is-gold tabular-nums" data-el="attr-badge"></span>
+              </button>
+              <button type="button" class="util-btn" data-action="worldmap" title="大地图传送 [M]">
+                <span>地图</span>
+                <span class="util-key">M</span>
+              </button>
+              <button type="button" class="util-btn" data-action="town" title="传送回庇护镇 [T]">
+                <span>回城</span>
+                <span class="util-key">T</span>
+              </button>
+              <button type="button" class="util-btn" data-action="mute" data-el="mute-btn" title="开启或关闭音效">
+                <span data-el="mute-icon">${SVG_SOUND_ON}</span>
+                <span data-el="mute-label">音效</span>
+              </button>
+            </div>
+          </div>
+
+          <button type="button" class="potion-slot" data-el="mp-potion-btn" title="喝下法力药水 [E]">
+            <span class="potion-key">E</span>
+            ${SVG_POTION_MP}
+            <span class="potion-count tabular-nums" data-el="mp-potion-count">0</span>
+          </button>
+
+          <div class="globe-wrap globe-mp" title="法力值">
+            <div class="globe-sphere">
+              <div class="globe-liquid" data-el="mp-liquid" style="height: 100%"></div>
+              <div class="globe-gloss"></div>
+              <div class="globe-readout tabular-nums">
+                <span class="globe-label">法力</span>
+                <span class="globe-values" data-el="mp-values">0/0</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.container.appendChild(this.root);
+
+    // Query stable refs
+    this.heroEmblemEl = this.mustQuery('[data-el="hero-emblem"]');
+    this.heroLvEl = this.mustQuery('[data-el="hero-lv"]');
+    this.heroNameEl = this.mustQuery('[data-el="hero-name"]');
+    this.heroClassEl = this.mustQuery('[data-el="hero-class"]');
+    this.heroPowerEl = this.mustQuery('[data-el="hero-power"]');
+    this.heroGoldEl = this.mustQuery('[data-el="hero-gold"]');
+    this.zoneDotEl = this.mustQuery('[data-el="zone-dot"]');
+    this.zoneNameEl = this.mustQuery('[data-el="zone-name"]');
+    this.zoneDangerEl = this.mustQuery('[data-el="zone-danger"]');
+    this.questListEl = this.mustQuery('[data-el="quest-list"]');
+
+    this.bossPanelEl = this.mustQuery('[data-el="boss-panel"]');
+    this.bossNameEl = this.mustQuery('[data-el="boss-name"]');
+    this.bossLvEl = this.mustQuery('[data-el="boss-lv"]');
+    this.bossHpFillEl = this.mustQuery('[data-el="boss-hp-fill"]');
+    this.bossHpTextEl = this.mustQuery('[data-el="boss-hp-text"]');
+    this.zoneBannerEl = this.mustQuery('[data-el="zone-banner"]');
+    this.zoneBannerTitleEl = this.mustQuery('[data-el="zone-banner-title"]');
+    this.zoneBannerSubEl = this.mustQuery('[data-el="zone-banner-sub"]');
+    this.noticeFeedEl = this.mustQuery('[data-el="notice-feed"]');
+
+    this.minimapCanvas = this.mustQuery('[data-el="minimap-canvas"]') as HTMLCanvasElement;
+    this.minimapCtx = this.minimapCanvas.getContext('2d');
+    this.minimapCoordsEl = this.mustQuery('[data-el="minimap-coords"]');
+
+    this.npcPromptBtn = this.mustQuery('[data-el="npc-prompt"]') as HTMLButtonElement;
+    this.npcPromptTextEl = this.mustQuery('[data-el="npc-prompt-text"]');
+    this.respawnPillEl = this.mustQuery('[data-el="respawn-pill"]');
+    this.hpLiquidEl = this.mustQuery('[data-el="hp-liquid"]');
+    this.hpValuesEl = this.mustQuery('[data-el="hp-values"]');
+    this.mpLiquidEl = this.mustQuery('[data-el="mp-liquid"]');
+    this.mpValuesEl = this.mustQuery('[data-el="mp-values"]');
+    this.hpPotionBtn = this.mustQuery('[data-el="hp-potion-btn"]') as HTMLButtonElement;
+    this.hpPotionCountEl = this.mustQuery('[data-el="hp-potion-count"]');
+    this.mpPotionBtn = this.mustQuery('[data-el="mp-potion-btn"]') as HTMLButtonElement;
+    this.mpPotionCountEl = this.mustQuery('[data-el="mp-potion-count"]');
+    this.expFillEl = this.mustQuery('[data-el="exp-fill"]');
+    this.expLabelEl = this.mustQuery('[data-el="exp-label"]');
+    this.lootBadgeEl = this.mustQuery('[data-el="loot-badge"]');
+    this.autoBtn = this.mustQuery('[data-el="auto-btn"]') as HTMLButtonElement;
+    this.autoLabelEl = this.mustQuery('[data-el="auto-label"]');
+    this.bagBadgeEl = this.mustQuery('[data-el="bag-badge"]');
+    this.attrBadgeEl = this.mustQuery('[data-el="attr-badge"]');
+    this.muteBtn = this.mustQuery('[data-el="mute-btn"]') as HTMLButtonElement;
+    this.muteIconEl = this.mustQuery('[data-el="mute-icon"]');
+    this.muteLabelEl = this.mustQuery('[data-el="mute-label"]');
+
+    // Build 4 persistent skill slot buttons once
+    const skillBarEl = this.mustQuery('[data-el="skill-bar"]');
+    const keys: Array<'1' | '2' | '3' | '4'> = ['1', '2', '3', '4'];
+    for (const key of keys) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'skill-slot';
+      btn.innerHTML = `
+        <span class="skill-key">${key}</span>
+        <span class="skill-mana tabular-nums"></span>
+        <span class="skill-glyph"></span>
+        <span class="skill-name"></span>
+        <span class="skill-cd-curtain"></span>
+        <span class="skill-cd-text tabular-nums"></span>
+        <span class="skill-lock-overlay">${SVG_LOCK}<span class="skill-lock-lv"></span></span>
+        <div class="skill-tooltip">
+          <div class="skill-tt-head">
+            <span class="skill-tt-title"></span>
+            <span class="skill-tt-key">[${key}]</span>
+          </div>
+          <div class="skill-tt-meta"></div>
+          <div class="skill-tt-desc"></div>
+        </div>
+      `;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.actions.castSkill(key);
+      });
+      skillBarEl.appendChild(btn);
+
+      this.skillSlots.push({
+        button: btn,
+        keyEl: btn.querySelector('.skill-key') as HTMLElement,
+        manaEl: btn.querySelector('.skill-mana') as HTMLElement,
+        glyphEl: btn.querySelector('.skill-glyph') as HTMLElement,
+        nameEl: btn.querySelector('.skill-name') as HTMLElement,
+        cdCurtainEl: btn.querySelector('.skill-cd-curtain') as HTMLElement,
+        cdTextEl: btn.querySelector('.skill-cd-text') as HTMLElement,
+        lockTextEl: btn.querySelector('.skill-lock-lv') as HTMLElement,
+        ttTitleEl: btn.querySelector('.skill-tt-title') as HTMLElement,
+        ttMetaEl: btn.querySelector('.skill-tt-meta') as HTMLElement,
+        ttDescEl: btn.querySelector('.skill-tt-desc') as HTMLElement,
+      });
+    }
+
+    // Bind static UI interactions once
+    this.mustQuery('[data-role="hero-badge"]').addEventListener('click', () => {
+      this.actions.openModal('character');
+    });
+
+    this.mustQuery('[data-role="quest-tracker"]').addEventListener('click', () => {
+      this.actions.openModal('bounty');
+    });
+
+    this.mustQuery('[data-role="minimap-open"]').addEventListener('click', () => {
+      this.actions.openModal('worldmap');
+    });
+
+    this.mustQuery('[data-role="minimap-btn"]').addEventListener('click', () => {
+      this.actions.openModal('worldmap');
+    });
+
+    this.npcPromptBtn.addEventListener('click', () => {
+      this.actions.interactNearestNpc();
+    });
+
+    this.hpPotionBtn.addEventListener('click', () => {
+      this.actions.useHpPotion();
+    });
+
+    this.mpPotionBtn.addEventListener('click', () => {
+      this.actions.useMpPotion();
+    });
+
+    this.mustQuery('[data-action="pickup"]').addEventListener('click', () => {
+      this.actions.pickupNearbyLoot();
+    });
+
+    this.autoBtn.addEventListener('click', () => {
+      this.actions.toggleAutoCombat();
+    });
+
+    this.mustQuery('[data-action="inventory"]').addEventListener('click', () => {
+      this.actions.openModal('inventory');
+    });
+
+    this.mustQuery('[data-action="character"]').addEventListener('click', () => {
+      this.actions.openModal('character');
+    });
+
+    this.mustQuery('[data-action="worldmap"]').addEventListener('click', () => {
+      this.actions.openModal('worldmap');
+    });
+
+    this.mustQuery('[data-action="town"]').addEventListener('click', () => {
+      this.actions.teleportToZone('sanctuary');
+    });
+
+    this.muteBtn.addEventListener('click', () => {
+      this.actions.toggleMute();
+      this.syncMuteState();
+    });
+  }
+
+  private mustQuery(selector: string): HTMLElement {
+    const el = this.root.querySelector(selector);
+    if (!el) {
+      throw new Error(`HudView missing element: ${selector}`);
+    }
+    return el as HTMLElement;
+  }
+
+  public render(state: WorldState): void {
+    if (!state.started) {
+      this.root.classList.add('hud-hidden');
+      return;
+    }
+    this.root.classList.remove('hud-hidden');
+
+    const { player } = state;
+    const classCfg = HERO_CLASSES[player.classId];
+    const zoneCfg = ZONES[state.currentZone];
+
+    // 1. Hero badge
+    if (this.lastClassId !== player.classId) {
+      this.lastClassId = player.classId;
+      const glyphSpan = this.heroEmblemEl.querySelector('[data-el="hero-glyph"]');
+      if (glyphSpan) {
+        glyphSpan.textContent = CLASS_GLYPHS[player.classId];
+      }
+      this.heroEmblemEl.style.borderColor = classCfg.accentColor;
+      this.heroClassEl.textContent = classCfg.name;
+      this.heroClassEl.style.color = classCfg.accentColor;
+      this.syncSkillDefinitions(classCfg.skills);
+    }
+
+    this.heroLvEl.textContent = `Lv.${player.level}`;
+    this.heroNameEl.textContent = player.name;
+    this.heroPowerEl.textContent = `战力 ${player.stats.powerScore.toLocaleString()}`;
+    this.heroGoldEl.textContent = `${player.gold.toLocaleString()} 金`;
+
+    this.zoneNameEl.textContent = zoneCfg.name;
+    this.zoneDotEl.className = `zone-status-dot ${zoneCfg.safeZone ? 'is-safe' : 'is-danger'}`;
+    this.zoneDangerEl.className = `hero-zone-danger ${zoneCfg.safeZone ? 'is-safe' : ''}`;
+    this.zoneDangerEl.textContent = zoneCfg.safeZone
+      ? '安全区'
+      : `推荐 Lv.${zoneCfg.minLevel}-${zoneCfg.maxLevel}`;
+
+    // 2. Quest tracker (diff-guarded)
+    this.renderQuestTracker(state);
+
+    // 3. Boss health bar
+    this.renderBossBar(state);
+
+    // 4. Zone entry banner
+    if (state.zoneBanner && state.zoneBanner.timer > 0) {
+      this.zoneBannerEl.classList.remove('is-hidden');
+      this.zoneBannerTitleEl.textContent = state.zoneBanner.title;
+      this.zoneBannerSubEl.textContent = state.zoneBanner.subtitle;
+      const alpha = Math.min(1, state.zoneBanner.timer / 0.6);
+      this.zoneBannerEl.style.opacity = alpha.toFixed(2);
+    } else {
+      this.zoneBannerEl.classList.add('is-hidden');
+    }
+
+    // 5. Notice feed (diff-guarded)
+    this.renderNotices(state);
+
+    // 6. Minimap + coords
+    this.minimapCoordsEl.textContent = `X:${Math.round(player.x)} Y:${Math.round(player.y)}`;
+    this.drawMinimap(state);
+
+    // 7. NPC prompt & Respawn pill
+    const nearestNpc = this.findNearestNpc(state, 130);
+    if (nearestNpc && state.activeModal === 'none') {
+      this.npcPromptBtn.classList.remove('is-hidden');
+      this.npcPromptTextEl.textContent = `与 ${nearestNpc.name} 交谈（${nearestNpc.title}）`;
+    } else {
+      this.npcPromptBtn.classList.add('is-hidden');
+    }
+
+    if (state.respawnBannerTimer > 0) {
+      this.respawnPillEl.classList.remove('is-hidden');
+    } else {
+      this.respawnPillEl.classList.add('is-hidden');
+    }
+
+    // 8. HP & MP Globes
+    const maxHp = Math.max(1, Math.round(player.stats.maxHp));
+    const curHp = Math.max(0, Math.min(maxHp, Math.ceil(player.hp)));
+    const hpPct = (curHp / maxHp) * 100;
+    this.hpLiquidEl.style.height = `${hpPct.toFixed(1)}%`;
+    this.hpValuesEl.textContent = `${curHp}/${maxHp}`;
+
+    const maxMp = Math.max(1, Math.round(player.stats.maxMp));
+    const curMp = Math.max(0, Math.min(maxMp, Math.floor(player.mp)));
+    const mpPct = (curMp / maxMp) * 100;
+    this.mpLiquidEl.style.height = `${mpPct.toFixed(1)}%`;
+    this.mpValuesEl.textContent = `${curMp}/${maxMp}`;
+
+    // 9. Potions
+    this.hpPotionCountEl.textContent = String(player.hpPotions);
+    this.hpPotionBtn.classList.toggle('is-empty', player.hpPotions <= 0);
+    this.mpPotionCountEl.textContent = String(player.mpPotions);
+    this.mpPotionBtn.classList.toggle('is-empty', player.mpPotions <= 0);
+
+    // 10. Skills
+    this.updateSkillStates(state, classCfg.skills);
+
+    // 11. EXP Bar
+    if (player.level >= MAX_LEVEL) {
+      this.expFillEl.style.width = '100%';
+      this.expLabelEl.textContent = `Lv.${player.level} · 已达满级`;
+    } else {
+      const expNeed = Math.max(1, player.expToNext);
+      const expPct = Math.min(100, (player.exp / expNeed) * 100);
+      this.expFillEl.style.width = `${expPct.toFixed(1)}%`;
+      this.expLabelEl.textContent = `Lv.${player.level} · EXP ${Math.floor(expPct)}% (${player.exp}/${expNeed})`;
+    }
+
+    // 12. Utility bar badges & toggles
+    let nearbyLoots = 0;
+    for (const loot of state.loots) {
+      if (Math.hypot(loot.x - player.x, loot.y - player.y) <= 240) {
+        nearbyLoots += 1;
+      }
+    }
+    if (nearbyLoots > 0) {
+      this.lootBadgeEl.textContent = String(nearbyLoots);
+      this.lootBadgeEl.classList.add('is-visible');
+    } else {
+      this.lootBadgeEl.classList.remove('is-visible');
+    }
+
+    this.autoBtn.classList.toggle('is-active', player.autoCombat);
+    this.autoLabelEl.textContent = player.autoCombat ? '挂机中' : '自动挂机';
+
+    const bagCount = player.inventory.length;
+    if (bagCount >= INVENTORY_CAPACITY - 6) {
+      this.bagBadgeEl.textContent = `${bagCount}/${INVENTORY_CAPACITY}`;
+      this.bagBadgeEl.classList.add('is-visible');
+    } else {
+      this.bagBadgeEl.classList.remove('is-visible');
+    }
+
+    if (player.unspentAttrPoints > 0) {
+      this.attrBadgeEl.textContent = `+${player.unspentAttrPoints}`;
+      this.attrBadgeEl.classList.add('is-visible');
+    } else {
+      this.attrBadgeEl.classList.remove('is-visible');
+    }
+
+    this.syncMuteState();
+  }
+
+  private syncSkillDefinitions(skills: SkillDefinition[]): void {
+    for (let i = 0; i < this.skillSlots.length; i++) {
+      const ref = this.skillSlots[i];
+      const skill = skills[i];
+      if (!skill) continue;
+
+      ref.keyEl.textContent = skill.key;
+      ref.manaEl.textContent = String(skill.manaCost);
+      ref.glyphEl.textContent = skill.iconGlyph;
+      ref.glyphEl.style.color = skill.accentColor;
+      ref.glyphEl.style.textShadow = `0 0 10px ${skill.color}`;
+      ref.nameEl.textContent = skill.name;
+      ref.lockTextEl.textContent = `Lv.${skill.unlockLevel}`;
+
+      ref.ttTitleEl.textContent = skill.name;
+      ref.ttMetaEl.textContent = `法力 ${skill.manaCost} · 冷却 ${skill.cooldown}秒 · Lv.${skill.unlockLevel} 解锁`;
+      ref.ttDescEl.textContent = skill.description;
+    }
+  }
+
+  private updateSkillStates(state: WorldState, skills: SkillDefinition[]): void {
+    const { player } = state;
+    const cdrScale = Math.max(0.4, 1 - player.stats.cdr / 100);
+
+    for (let i = 0; i < this.skillSlots.length; i++) {
+      const ref = this.skillSlots[i];
+      const skill = skills[i];
+      if (!skill) continue;
+
+      const locked = player.level < skill.unlockLevel;
+      const cd = Math.max(0, player.skillCooldowns[skill.id] ?? 0);
+      const effectiveMaxCd = Math.max(0.2, skill.cooldown * cdrScale);
+      const oom = !locked && player.mp < skill.manaCost;
+      const active = skill.kind === 'whirlwind' && player.whirlwindTimer > 0;
+
+      ref.button.classList.toggle('is-locked', locked);
+      ref.button.classList.toggle('is-oom', oom);
+      ref.button.classList.toggle('is-cooldown', !locked && cd > 0.05);
+      ref.button.classList.toggle('is-active', active);
+
+      if (!locked && cd > 0.05) {
+        const pct = Math.min(100, (cd / effectiveMaxCd) * 100);
+        ref.cdCurtainEl.style.height = `${pct.toFixed(1)}%`;
+        ref.cdTextEl.textContent = cd >= 10 ? String(Math.ceil(cd)) : cd.toFixed(1);
+      } else {
+        ref.cdCurtainEl.style.height = '0%';
+        ref.cdTextEl.textContent = '';
+      }
+    }
+  }
+
+  private renderQuestTracker(state: WorldState): void {
+    const sig = state.quests
+      .map((q) => `${q.id}:${q.progress}:${q.completed ? 1 : 0}:${q.claimed ? 1 : 0}`)
+      .join('|');
+    if (sig === this.lastQuestSig) return;
+    this.lastQuestSig = sig;
+
+    const entries = QUEST_DEFINITIONS.map((def) => {
+      const prog = state.quests.find((q) => q.id === def.id) ?? {
+        id: def.id,
+        progress: 0,
+        completed: false,
+        claimed: false,
+      };
+      return { def, prog };
+    }).filter((e) => !e.prog.claimed);
+
+    // Claimable quests surface first
+    entries.sort((a, b) => Number(b.prog.completed) - Number(a.prog.completed));
+    const visible = entries.slice(0, 3);
+
+    if (visible.length === 0) {
+      this.questListEl.innerHTML = `<div class="quest-mini-empty">全部圣域悬赏已完成</div>`;
+      return;
+    }
+
+    this.questListEl.innerHTML = visible
+      .map(({ def, prog }) => {
+        const pct = Math.min(100, Math.round((prog.progress / def.requiredCount) * 100));
+        const statusHtml = prog.completed
+          ? `<span class="quest-mini-status is-claimable">可领取</span>`
+          : `<span class="quest-mini-status tabular-nums">${prog.progress}/${def.requiredCount}</span>`;
+        return `
+          <div class="quest-mini-item">
+            <div class="quest-mini-row">
+              <span class="quest-mini-title">${escapeHtml(def.title)}</span>
+              ${statusHtml}
+            </div>
+            <div class="quest-mini-bar">
+              <div class="quest-mini-bar-fill ${prog.completed ? 'is-done' : ''}" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  private renderBossBar(state: WorldState): void {
+    const boss = this.findFeaturedBoss(state);
+    if (!boss) {
+      this.bossPanelEl.classList.add('is-hidden');
+      return;
+    }
+    this.bossPanelEl.classList.remove('is-hidden');
+    this.bossNameEl.textContent = boss.name;
+    this.bossLvEl.textContent = `Lv.${boss.level}`;
+    const maxHp = Math.max(1, boss.maxHp);
+    const curHp = Math.max(0, Math.ceil(boss.hp));
+    const pct = Math.max(0, Math.min(100, (boss.hp / maxHp) * 100));
+    this.bossHpFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.bossHpTextEl.textContent = `${curHp.toLocaleString()} / ${Math.ceil(maxHp).toLocaleString()} (${Math.ceil(pct)}%)`;
+  }
+
+  private findFeaturedBoss(state: WorldState): EnemyEntity | null {
+    const { player } = state;
+    if (state.selectedTargetId) {
+      const selected = state.enemies.find(
+        (e) => e.id === state.selectedTargetId && e.tier === 'boss' && e.hp > 0,
+      );
+      if (selected) return selected;
+    }
+
+    let nearest: EnemyEntity | null = null;
+    let bestDist = 900;
+    for (const enemy of state.enemies) {
+      if (enemy.tier !== 'boss' || enemy.hp <= 0) continue;
+      const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        nearest = enemy;
+      }
+    }
+    return nearest;
+  }
+
+  private renderNotices(state: WorldState): void {
+    const recent = state.notices.slice(-4);
+    const sig = recent.map((n) => `${n.id}:${n.tone}`).join('|');
+    if (sig === this.lastNoticeSig) return;
+    this.lastNoticeSig = sig;
+
+    this.noticeFeedEl.innerHTML = recent
+      .map(
+        (n) => `<div class="notice-toast tone-${n.tone}">${escapeHtml(n.text)}</div>`,
+      )
+      .join('');
+  }
+
+  private findNearestNpc(state: WorldState, maxDist: number): NpcEntity | null {
+    let best: NpcEntity | null = null;
+    let bestD = maxDist;
+    for (const npc of state.npcs) {
+      const d = Math.hypot(npc.x - state.player.x, npc.y - state.player.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = npc;
+      }
+    }
+    return best;
+  }
+
+  private syncMuteState(): void {
+    const muted = this.actions.isMuted();
+    if (muted === this.lastMuted) return;
+    this.lastMuted = muted;
+    this.muteIconEl.innerHTML = muted ? SVG_SOUND_OFF : SVG_SOUND_ON;
+    this.muteLabelEl.textContent = muted ? '静音' : '音效';
+    this.muteBtn.classList.toggle('is-active', !muted);
+  }
+
+  private drawMinimap(state: WorldState): void {
+    const ctx = this.minimapCtx;
+    if (!ctx) return;
+
+    const w = this.minimapCanvas.width;
+    const h = this.minimapCanvas.height;
+    const sx = w / WORLD_WIDTH;
+    const sy = h / WORLD_HEIGHT;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. Draw 4 zones
+    for (const zoneId of ZONE_ORDER) {
+      const z = ZONES[zoneId];
+      const rx = z.bounds.x * sx;
+      const ry = z.bounds.y * sy;
+      const rw = z.bounds.w * sx;
+      const rh = z.bounds.h * sy;
+
+      ctx.fillStyle = ZONE_MINIMAP_TINTS[zoneId];
+      ctx.fillRect(rx, ry, rw, rh);
+
+      ctx.strokeStyle = 'rgba(216, 178, 106, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+
+      ctx.fillStyle = 'rgba(240, 230, 210, 0.42)';
+      ctx.font = 'bold 10px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.fillText(ZONE_SHORT_NAMES[zoneId], rx + 5, ry + 13);
+    }
+
+    // 2. Stylized roads linking Sanctuary to outer waypoints
+    const wpS = ZONES.sanctuary.waypoint;
+    const wpD = ZONES.darkwood.waypoint;
+    const wpB = ZONES.bonegrave.waypoint;
+    const wpL = ZONES.lavacavern.waypoint;
+
+    ctx.strokeStyle = 'rgba(180, 148, 96, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(wpS.x * sx, wpS.y * sy);
+    ctx.lineTo(wpD.x * sx, wpD.y * sy);
+    ctx.moveTo(wpS.x * sx, wpS.y * sy);
+    ctx.lineTo(wpB.x * sx, wpB.y * sy);
+    ctx.moveTo(wpD.x * sx, wpD.y * sy);
+    ctx.lineTo(wpL.x * sx, wpL.y * sy);
+    ctx.moveTo(wpB.x * sx, wpB.y * sy);
+    ctx.lineTo(wpL.x * sx, wpL.y * sy);
+    ctx.stroke();
+
+    // 3. Waypoints
+    for (const wp of state.waypoints) {
+      const unlocked =
+        wp.id === 'sanctuary' || state.player.unlockedWaypoints.includes(wp.id);
+      const wx = wp.x * sx;
+      const wy = wp.y * sy;
+
+      ctx.save();
+      ctx.translate(wx, wy);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = unlocked ? '#6ce0ff' : '#5e5a64';
+      ctx.strokeStyle = unlocked ? '#ffffff' : '#2a2630';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+      ctx.strokeRect(-3.2, -3.2, 6.4, 6.4);
+      ctx.restore();
+    }
+
+    // 4. NPCs
+    for (const npc of state.npcs) {
+      ctx.fillStyle = '#f5d04c';
+      ctx.beginPath();
+      ctx.arc(npc.x * sx, npc.y * sy, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Loot beacons (epic & legendary)
+    const pulse = 0.65 + 0.35 * Math.sin(state.time * 6);
+    for (const loot of state.loots) {
+      if (loot.kind !== 'equipment' || !loot.item) continue;
+      if (loot.item.rarity === 'legendary') {
+        const lx = loot.x * sx;
+        const ly = loot.y * sy;
+        ctx.fillStyle = `rgba(255, 138, 36, ${pulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff0b3';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lx - 4, ly);
+        ctx.lineTo(lx + 4, ly);
+        ctx.moveTo(lx, ly - 4);
+        ctx.lineTo(lx, ly + 4);
+        ctx.stroke();
+      } else if (loot.item.rarity === 'epic') {
+        ctx.fillStyle = '#c678ff';
+        ctx.beginPath();
+        ctx.arc(loot.x * sx, loot.y * sy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 6. Enemies (nearby normal/elite + all living bosses)
+    const { player } = state;
+    for (const enemy of state.enemies) {
+      if (enemy.hp <= 0) continue;
+      const ex = enemy.x * sx;
+      const ey = enemy.y * sy;
+
+      if (enemy.tier === 'boss') {
+        ctx.fillStyle = '#ff3b30';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 4.2 + pulse * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffd88a';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        continue;
+      }
+
+      const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+      if (dist > 1400) continue;
+
+      ctx.fillStyle = enemy.tier === 'elite' ? '#d47cff' : '#d44848';
+      ctx.beginPath();
+      ctx.arc(ex, ey, enemy.tier === 'elite' ? 2.5 : 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 7. Player direction arrow
+    const px = player.x * sx;
+    const py = player.y * sy;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(player.facing);
+    ctx.fillStyle = '#66ffae';
+    ctx.strokeStyle = '#0a1f14';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(6.5, 0);
+    ctx.lineTo(-4.5, -4);
+    ctx.lineTo(-2.5, 0);
+    ctx.lineTo(-4.5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  public destroy(): void {
+    this.root.remove();
+  }
+}

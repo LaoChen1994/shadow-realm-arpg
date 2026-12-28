@@ -1,0 +1,482 @@
+import {
+  AFFIX_POOL,
+  ENEMY_TEMPLATES,
+  EQUIP_SLOTS,
+  HERO_CLASSES,
+  LEGENDARY_EFFECTS,
+  MAX_ENHANCE_LEVEL,
+  MAX_LEVEL,
+  RARITY_META,
+  SLOT_BASE_NAMES,
+  SLOT_META,
+  SLOT_PREFIXES,
+} from '../shared/config.ts';
+import type {
+  ComputedStats,
+  EnemyEntity,
+  EquipSlot,
+  EquipmentItem,
+  GroundLoot,
+  ItemAffix,
+  ItemRarity,
+  PlayerState,
+  StatKey,
+} from '../shared/types.ts';
+
+let lootUidCounter = 1;
+
+function nextId(prefix: string): string {
+  lootUidCounter += 1;
+  return `${prefix}_${lootUidCounter}`;
+}
+
+const STAT_POWER_WEIGHT: Record<StatKey, number> = {
+  atk: 4.2,
+  def: 3.2,
+  maxHp: 0.45,
+  maxMp: 0.3,
+  critRate: 9.5,
+  critDmg: 2.4,
+  lifeSteal: 11.0,
+  moveSpeed: 1.4,
+  atkSpeed: 6.0,
+  cdr: 7.0,
+};
+
+function roundStat(value: number, isPercent?: boolean): number {
+  if (isPercent) {
+    return Math.max(0.5, Math.round(value * 10) / 10);
+  }
+  return Math.max(1, Math.round(value));
+}
+
+function pick<T>(arr: readonly T[], rng: () => number): T {
+  const idx = Math.min(arr.length - 1, Math.floor(rng() * arr.length));
+  return arr[idx];
+}
+
+function rollDefaultRarity(rng: () => number): ItemRarity {
+  const r = rng();
+  if (r < 0.44) return 'common';
+  if (r < 0.74) return 'magic';
+  if (r < 0.91) return 'rare';
+  if (r < 0.98) return 'epic';
+  return 'legendary';
+}
+
+export function calculateItemPower(item: EquipmentItem): number {
+  let score = item.baseStat.value * STAT_POWER_WEIGHT[item.baseStat.stat];
+  for (const affix of item.affixes) {
+    score += affix.value * STAT_POWER_WEIGHT[affix.stat];
+  }
+  const rarityBonus = RARITY_META[item.rarity].statMult * 12;
+  const enhanceBonus = item.enhanceLevel * 8;
+  const legendaryBonus = item.legendaryEffect ? 65 : 0;
+  return Math.max(1, Math.round(score + rarityBonus + enhanceBonus + legendaryBonus));
+}
+
+function buildBaseStat(
+  slot: EquipSlot,
+  level: number,
+  statMult: number,
+  rng: () => number,
+): ItemAffix {
+  const meta = SLOT_META[slot];
+  const variance = 0.92 + rng() * 0.18;
+  let raw = 0;
+  let isPercent = false;
+
+  switch (slot) {
+    case 'weapon':
+      raw = (10 + level * 4.2) * statMult * variance;
+      break;
+    case 'helmet':
+      raw = (50 + level * 22) * statMult * variance;
+      break;
+    case 'armor':
+      raw = (7 + level * 2.8) * statMult * variance;
+      break;
+    case 'gloves':
+      raw = (6 + level * 2.4) * statMult * variance;
+      break;
+    case 'boots':
+      raw = (12 + level * 1.4) * statMult * variance;
+      break;
+    case 'amulet':
+      raw = (32 + level * 14) * statMult * variance;
+      break;
+    case 'ring':
+      raw = (3 + level * 0.45) * statMult * variance;
+      isPercent = true;
+      break;
+  }
+
+  return {
+    stat: meta.baseStat,
+    label: meta.baseLabel,
+    value: roundStat(raw, isPercent),
+    isPercent: isPercent || undefined,
+  };
+}
+
+export function generateEquipment(
+  level: number,
+  forcedRarity?: ItemRarity,
+  forcedSlot?: EquipSlot,
+  rng: () => number = Math.random,
+): EquipmentItem {
+  const clampedLevel = Math.max(1, Math.min(MAX_LEVEL, Math.round(level)));
+  const rarity = forcedRarity ?? rollDefaultRarity(rng);
+  const slot = forcedSlot ?? pick(EQUIP_SLOTS, rng);
+  const meta = RARITY_META[rarity];
+
+  const baseStat = buildBaseStat(slot, clampedLevel, meta.statMult, rng);
+
+  const [minAffixes, maxAffixes] = meta.affixCount;
+  const affixCount =
+    minAffixes + Math.floor(rng() * (maxAffixes - minAffixes + 1));
+
+  const available = [...AFFIX_POOL];
+  const affixes: ItemAffix[] = [];
+
+  for (let i = 0; i < affixCount && available.length > 0; i += 1) {
+    const idx = Math.min(available.length - 1, Math.floor(rng() * available.length));
+    const chosen = available.splice(idx, 1)[0];
+    const variance = 0.85 + rng() * 0.3;
+    const rawVal = (chosen.base + chosen.perLevel * clampedLevel) * meta.statMult * variance;
+    affixes.push({
+      stat: chosen.stat,
+      label: chosen.label,
+      value: roundStat(rawVal, chosen.isPercent),
+      isPercent: chosen.isPercent,
+    });
+  }
+
+  const prefix = pick(SLOT_PREFIXES[rarity], rng);
+  const baseName = pick(SLOT_BASE_NAMES[slot], rng);
+  const legendaryEffect =
+    rarity === 'legendary' ? pick(LEGENDARY_EFFECTS, rng) : undefined;
+
+  const sellPrice = Math.max(
+    10,
+    Math.round((18 + clampedLevel * 11) * meta.sellMult),
+  );
+
+  const item: EquipmentItem = {
+    id: nextId('eq'),
+    name: `${prefix}${baseName}`,
+    slot,
+    rarity,
+    level: clampedLevel,
+    enhanceLevel: 0,
+    baseStat,
+    affixes,
+    legendaryEffect,
+    powerScore: 0,
+    sellPrice,
+    iconKey: `${slot}_${rarity}`,
+  };
+
+  item.powerScore = calculateItemPower(item);
+  return item;
+}
+
+export function computePlayerStats(
+  player: Pick<PlayerState, 'classId' | 'level' | 'attrs' | 'equipment'>,
+): ComputedStats {
+  const cls = HERO_CLASSES[player.classId];
+  const lvlGain = Math.max(0, player.level - 1);
+  const { str, agi, int: intel, vit } = player.attrs;
+  const primaryVal = player.attrs[cls.primaryAttr];
+
+  let maxHp = cls.baseHp + lvlGain * 26 + vit * 14 + str * 3;
+  let maxMp = cls.baseMp + lvlGain * 14 + intel * 10;
+  let atk =
+    cls.baseAtk +
+    lvlGain * 4.2 +
+    primaryVal * 2.2 +
+    (cls.primaryAttr !== 'str' ? str * 0.5 : 0);
+  let def = cls.baseDef + lvlGain * 1.8 + vit * 1.1 + str * 0.4;
+  let critRate = 8 + agi * 0.55 + (cls.id === 'ranger' ? 5 : 0);
+  let critDmg = 160 + agi * 1.2 + (cls.id === 'warrior' ? 10 : 0);
+  let lifeSteal = 0;
+  let moveSpeed = cls.baseMoveSpeed + agi * 0.9;
+  let atkSpeed = 100 + agi * 0.6;
+  let cdr = 0;
+  let legendaryBonus = 0;
+
+  const applyAffix = (affix: ItemAffix): void => {
+    switch (affix.stat) {
+      case 'atk':
+        atk += affix.value;
+        break;
+      case 'def':
+        def += affix.value;
+        break;
+      case 'maxHp':
+        maxHp += affix.value;
+        break;
+      case 'maxMp':
+        maxMp += affix.value;
+        break;
+      case 'critRate':
+        critRate += affix.value;
+        break;
+      case 'critDmg':
+        critDmg += affix.value;
+        break;
+      case 'lifeSteal':
+        lifeSteal += affix.value;
+        break;
+      case 'moveSpeed':
+        moveSpeed += affix.value;
+        break;
+      case 'atkSpeed':
+        atkSpeed += affix.value;
+        break;
+      case 'cdr':
+        cdr += affix.value;
+        break;
+    }
+  };
+
+  for (const slot of EQUIP_SLOTS) {
+    const item = player.equipment[slot];
+    if (!item) continue;
+    applyAffix(item.baseStat);
+    for (const affix of item.affixes) {
+      applyAffix(affix);
+    }
+    if (item.legendaryEffect) {
+      legendaryBonus += 65;
+    }
+  }
+
+  const finalStats: ComputedStats = {
+    maxHp: Math.round(maxHp),
+    maxMp: Math.round(maxMp),
+    atk: Math.round(atk),
+    def: Math.round(def),
+    critRate: Math.min(85, Math.round(critRate * 10) / 10),
+    critDmg: Math.round(critDmg * 10) / 10,
+    lifeSteal: Math.min(35, Math.round(lifeSteal * 10) / 10),
+    moveSpeed: Math.min(440, Math.round(moveSpeed)),
+    atkSpeed: Math.min(240, Math.round(atkSpeed * 10) / 10),
+    cdr: Math.min(50, Math.round(cdr * 10) / 10),
+    powerScore: 0,
+  };
+
+  finalStats.powerScore = Math.round(
+    finalStats.atk * STAT_POWER_WEIGHT.atk +
+      finalStats.def * STAT_POWER_WEIGHT.def +
+      finalStats.maxHp * STAT_POWER_WEIGHT.maxHp +
+      finalStats.maxMp * STAT_POWER_WEIGHT.maxMp +
+      finalStats.critRate * STAT_POWER_WEIGHT.critRate +
+      (finalStats.critDmg - 100) * STAT_POWER_WEIGHT.critDmg +
+      finalStats.lifeSteal * STAT_POWER_WEIGHT.lifeSteal +
+      (finalStats.moveSpeed - 180) * STAT_POWER_WEIGHT.moveSpeed +
+      (finalStats.atkSpeed - 100) * STAT_POWER_WEIGHT.atkSpeed +
+      finalStats.cdr * STAT_POWER_WEIGHT.cdr +
+      legendaryBonus,
+  );
+
+  return finalStats;
+}
+
+export function getEnhanceCost(item: EquipmentItem): number {
+  const rarityMult = RARITY_META[item.rarity].sellMult;
+  const levelFactor = 1 + item.level * 0.16;
+  const stepFactor = Math.pow(1.48, item.enhanceLevel);
+  return Math.max(30, Math.round(35 * levelFactor * stepFactor * (0.7 + rarityMult * 0.22)));
+}
+
+export function getEnhanceSuccessRate(item: EquipmentItem): number {
+  if (item.enhanceLevel >= MAX_ENHANCE_LEVEL) return 0;
+  if (item.enhanceLevel < 3) return 1.0; // +0 -> +1, +1 -> +2, +2 -> +3
+  if (item.enhanceLevel < 5) return 0.85; // +3 -> +4, +4 -> +5
+  if (item.enhanceLevel < 7) return 0.65; // +5 -> +6, +6 -> +7
+  if (item.enhanceLevel < 9) return 0.45; // +7 -> +8, +8 -> +9
+  return 0.35; // +9 -> +10
+}
+
+function boostAffix(affix: ItemAffix, ratio: number): ItemAffix {
+  if (affix.isPercent) {
+    const delta = Math.max(0.3, affix.value * ratio);
+    return {
+      ...affix,
+      value: Math.round((affix.value + delta) * 10) / 10,
+    };
+  }
+  const delta = Math.max(1, Math.round(affix.value * ratio));
+  return {
+    ...affix,
+    value: affix.value + delta,
+  };
+}
+
+export function enhanceItem(
+  item: EquipmentItem,
+  rng: () => number = Math.random,
+): { ok: boolean; item: EquipmentItem } {
+  if (item.enhanceLevel >= MAX_ENHANCE_LEVEL) {
+    return { ok: false, item };
+  }
+
+  const rate = getEnhanceSuccessRate(item);
+  const ok = rng() < rate;
+  if (!ok) {
+    // Never breaks or downgrades item on fail
+    return { ok: false, item };
+  }
+
+  const cost = getEnhanceCost(item);
+  const upgraded: EquipmentItem = {
+    ...item,
+    enhanceLevel: item.enhanceLevel + 1,
+    baseStat: boostAffix(item.baseStat, 0.12),
+    affixes: item.affixes.map((affix) => boostAffix(affix, 0.08)),
+    sellPrice: Math.round(item.sellPrice * 1.2 + cost * 0.25),
+    powerScore: 0,
+  };
+  upgraded.powerScore = calculateItemPower(upgraded);
+
+  return { ok: true, item: upgraded };
+}
+
+function makeLootDrop(
+  x: number,
+  y: number,
+  kind: GroundLoot['kind'],
+  rng: () => number,
+  extra?: { amount?: number; item?: EquipmentItem },
+): GroundLoot {
+  const angle = rng() * Math.PI * 2;
+  const speed = 75 + rng() * 95;
+  return {
+    id: nextId('loot'),
+    x,
+    y,
+    vx: Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed,
+    age: 0,
+    kind,
+    amount: extra?.amount,
+    item: extra?.item,
+  };
+}
+
+function rollTierEquipmentRarity(tier: EnemyEntity['tier'], rng: () => number): ItemRarity {
+  const r = rng();
+  if (tier === 'boss') {
+    if (r < 0.35) return 'rare';
+    if (r < 0.72) return 'epic';
+    return 'legendary';
+  }
+  if (tier === 'elite') {
+    if (r < 0.12) return 'magic';
+    if (r < 0.54) return 'rare';
+    if (r < 0.86) return 'epic';
+    return 'legendary';
+  }
+  if (r < 0.45) return 'common';
+  if (r < 0.78) return 'magic';
+  if (r < 0.94) return 'rare';
+  if (r < 0.99) return 'epic';
+  return 'legendary';
+}
+
+export function rollMonsterDrops(
+  enemy: EnemyEntity,
+  rng: () => number = Math.random,
+): GroundLoot[] {
+  const drops: GroundLoot[] = [];
+  const tpl = ENEMY_TEMPLATES[enemy.templateId];
+  const goldMin = tpl ? tpl.goldMin : 12 + enemy.level * 5;
+  const goldMax = tpl ? tpl.goldMax : 24 + enemy.level * 10;
+  const totalGold = Math.round(goldMin + rng() * (goldMax - goldMin));
+
+  if (enemy.tier === 'boss') {
+    // High gold split across 3 satisfying piles
+    const piles = 3;
+    for (let i = 0; i < piles; i += 1) {
+      const part = Math.max(25, Math.round((totalGold / piles) * (0.85 + rng() * 0.3)));
+      drops.push(makeLootDrop(enemy.x, enemy.y, 'gold', rng, { amount: part }));
+    }
+
+    // Guaranteed potions
+    drops.push(makeLootDrop(enemy.x, enemy.y, 'hp_potion', rng, { amount: 2 }));
+    drops.push(makeLootDrop(enemy.x, enemy.y, 'mp_potion', rng, { amount: 1 }));
+
+    // 2-3 equipment items with guaranteed Epic or Legendary
+    const equipCount = rng() < 0.5 ? 2 : 3;
+    const guaranteedRarity: ItemRarity = rng() < 0.48 ? 'legendary' : 'epic';
+    drops.push(
+      makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
+        item: generateEquipment(enemy.level + 1, guaranteedRarity, undefined, rng),
+      }),
+    );
+
+    for (let i = 1; i < equipCount; i += 1) {
+      const rarity = rollTierEquipmentRarity('boss', rng);
+      drops.push(
+        makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
+          item: generateEquipment(enemy.level, rarity, undefined, rng),
+        }),
+      );
+    }
+
+    return drops;
+  }
+
+  if (enemy.tier === 'elite') {
+    // Generous gold (2 piles)
+    const part1 = Math.max(15, Math.round(totalGold * 0.55));
+    const part2 = Math.max(15, totalGold - part1);
+    drops.push(makeLootDrop(enemy.x, enemy.y, 'gold', rng, { amount: part1 }));
+    drops.push(makeLootDrop(enemy.x, enemy.y, 'gold', rng, { amount: part2 }));
+
+    // High chance of potion
+    if (rng() < 0.65) {
+      const potKind = rng() < 0.6 ? 'hp_potion' : 'mp_potion';
+      drops.push(makeLootDrop(enemy.x, enemy.y, potKind, rng, { amount: 1 }));
+    }
+
+    // Guaranteed 1 equipment (high chance Rare/Epic/Legendary) + 35% chance of 2nd
+    const firstRarity = rollTierEquipmentRarity('elite', rng);
+    drops.push(
+      makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
+        item: generateEquipment(enemy.level, firstRarity, undefined, rng),
+      }),
+    );
+
+    if (rng() < 0.35) {
+      const secondRarity = rollTierEquipmentRarity('elite', rng);
+      drops.push(
+        makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
+          item: generateEquipment(enemy.level, secondRarity, undefined, rng),
+        }),
+      );
+    }
+
+    return drops;
+  }
+
+  // Normal monster: gold + decent chance of potion/equipment
+  drops.push(makeLootDrop(enemy.x, enemy.y, 'gold', rng, { amount: Math.max(5, totalGold) }));
+
+  if (rng() < 0.28) {
+    const potKind = rng() < 0.62 ? 'hp_potion' : 'mp_potion';
+    drops.push(makeLootDrop(enemy.x, enemy.y, potKind, rng, { amount: 1 }));
+  }
+
+  if (rng() < 0.44) {
+    const rarity = rollTierEquipmentRarity('normal', rng);
+    drops.push(
+      makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
+        item: generateEquipment(enemy.level, rarity, undefined, rng),
+      }),
+    );
+  }
+
+  return drops;
+}

@@ -1,0 +1,477 @@
+export type HeroClassId = 'warrior' | 'mage' | 'ranger';
+
+export type ZoneId = 'sanctuary' | 'darkwood' | 'bonegrave' | 'lavacavern';
+
+export type ItemRarity = 'common' | 'magic' | 'rare' | 'epic' | 'legendary';
+
+export type EquipSlot =
+  | 'weapon'
+  | 'helmet'
+  | 'armor'
+  | 'gloves'
+  | 'boots'
+  | 'amulet'
+  | 'ring';
+
+export type StatKey =
+  | 'atk'
+  | 'def'
+  | 'maxHp'
+  | 'maxMp'
+  | 'critRate'
+  | 'critDmg'
+  | 'lifeSteal'
+  | 'moveSpeed'
+  | 'atkSpeed'
+  | 'cdr';
+
+export type PrimaryAttrKey = 'str' | 'agi' | 'int' | 'vit';
+
+export type EnemyTier = 'normal' | 'elite' | 'boss';
+
+export type QaSceneId = 'title' | 'town' | 'combat' | 'loot' | 'inventory' | 'boss';
+
+export type SoundEvent =
+  | 'slash'
+  | 'fireball'
+  | 'lightning'
+  | 'arrow'
+  | 'hit'
+  | 'crit'
+  | 'loot_coin'
+  | 'loot_rare'
+  | 'loot_legendary'
+  | 'level_up'
+  | 'potion'
+  | 'enhance_ok'
+  | 'enhance_fail'
+  | 'teleport'
+  | 'quest_complete'
+  | 'boss_roar';
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface ItemAffix {
+  stat: StatKey;
+  label: string;
+  value: number;
+  isPercent?: boolean;
+}
+
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  slot: EquipSlot;
+  rarity: ItemRarity;
+  level: number;
+  enhanceLevel: number;
+  baseStat: ItemAffix;
+  affixes: ItemAffix[];
+  legendaryEffect?: string;
+  powerScore: number;
+  sellPrice: number;
+  iconKey: string;
+}
+
+export interface GroundLoot {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  kind: 'gold' | 'hp_potion' | 'mp_potion' | 'equipment';
+  amount?: number;
+  item?: EquipmentItem;
+}
+
+export interface SkillDefinition {
+  id: string;
+  key: '1' | '2' | '3' | '4';
+  name: string;
+  description: string;
+  manaCost: number;
+  cooldown: number;
+  range: number;
+  damageMultiplier: number;
+  kind: 'melee_arc' | 'dash' | 'projectile' | 'nova' | 'lightning' | 'aoe_zone' | 'whirlwind' | 'summon' | 'multishot';
+  color: string;
+  accentColor: string;
+  radius?: number;
+  duration?: number;
+  unlockLevel: number;
+  iconGlyph: string;
+}
+
+export interface HeroClassConfig {
+  id: HeroClassId;
+  name: string;
+  title: string;
+  description: string;
+  accentColor: string;
+  primaryAttr: PrimaryAttrKey;
+  baseStats: Record<PrimaryAttrKey, number>;
+  baseHp: number;
+  baseMp: number;
+  baseAtk: number;
+  baseDef: number;
+  baseMoveSpeed: number;
+  attackRange: number;
+  attackCooldown: number;
+  skills: SkillDefinition[];
+}
+
+export interface ComputedStats {
+  maxHp: number;
+  maxMp: number;
+  atk: number;
+  def: number;
+  critRate: number;
+  critDmg: number;
+  lifeSteal: number;
+  moveSpeed: number;
+  atkSpeed: number;
+  cdr: number;
+  powerScore: number;
+}
+
+export interface PlayerState {
+  name: string;
+  classId: HeroClassId;
+  level: number;
+  exp: number;
+  expToNext: number;
+  gold: number;
+  hpPotions: number;
+  mpPotions: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  radius: number;
+  hp: number;
+  mp: number;
+  attrs: Record<PrimaryAttrKey, number>;
+  unspentAttrPoints: number;
+  equipment: Partial<Record<EquipSlot, EquipmentItem>>;
+  inventory: EquipmentItem[];
+  skillCooldowns: Record<string, number>;
+  basicAttackCd: number;
+  hitFlash: number;
+  attackAnim: number;
+  whirlwindTimer: number;
+  invulnTimer: number;
+  autoCombat: boolean;
+  stats: ComputedStats;
+  kills: number;
+  bossKills: number;
+  legendaryDrops: number;
+  unlockedWaypoints: ZoneId[];
+}
+
+export interface EnemyTemplate {
+  id: string;
+  name: string;
+  zone: ZoneId;
+  tier: EnemyTier;
+  level: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  moveSpeed: number;
+  attackRange: number;
+  attackCooldown: number;
+  aggroRange: number;
+  radius: number;
+  expReward: number;
+  goldMin: number;
+  goldMax: number;
+  bodyColor: string;
+  accentColor: string;
+  shape: 'goblin' | 'wolf' | 'treant' | 'skeleton' | 'necromancer' | 'knight' | 'bonelord' | 'imp' | 'golem' | 'abysslord';
+  ranged?: boolean;
+}
+
+export interface EnemyEntity {
+  id: string;
+  templateId: string;
+  name: string;
+  zone: ZoneId;
+  tier: EnemyTier;
+  level: number;
+  x: number;
+  y: number;
+  spawnX: number;
+  spawnY: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  def: number;
+  moveSpeed: number;
+  attackRange: number;
+  attackCooldown: number;
+  aggroRange: number;
+  attackTimer: number;
+  specialTimer: number;
+  hitFlash: number;
+  slowTimer: number;
+  poisonTimer: number;
+  poisonDps: number;
+  stunTimer: number;
+  bodyColor: string;
+  accentColor: string;
+  shape: EnemyTemplate['shape'];
+  ranged: boolean;
+  bossPhase: number;
+  telegraph?: {
+    x: number;
+    y: number;
+    radius: number;
+    timer: number;
+    maxTimer: number;
+  };
+}
+
+export interface SummonEntity {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  facing: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  attackTimer: number;
+  lifeTimer: number;
+  maxLife: number;
+}
+
+export interface ProjectileEntity {
+  id: string;
+  fromPlayer: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  color: string;
+  glowColor: string;
+  life: number;
+  maxLife: number;
+  pierce: number;
+  hitIds: string[];
+  splashRadius?: number;
+  applySlow?: number;
+  applyPoison?: number;
+}
+
+export interface GroundEffect {
+  id: string;
+  kind: 'meteor' | 'poison_cloud' | 'nova' | 'slash_arc' | 'lightning_bolt' | 'level_up' | 'teleport' | 'boss_slam';
+  x: number;
+  y: number;
+  targetX?: number;
+  targetY?: number;
+  angle?: number;
+  radius: number;
+  color: string;
+  timer: number;
+  maxTimer: number;
+  tickTimer?: number;
+  dps?: number;
+  fromPlayer: boolean;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface FloatingText {
+  id: string;
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface NpcEntity {
+  id: string;
+  name: string;
+  role: 'blacksmith' | 'merchant' | 'bounty';
+  title: string;
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  greeting: string;
+}
+
+export interface WaypointEntity {
+  id: ZoneId;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+}
+
+export interface WorldObstacle {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'pillar' | 'tree' | 'rock' | 'ruin' | 'torch' | 'lava_vent';
+  zone: ZoneId;
+  blocksMovement: boolean;
+}
+
+export interface ZoneConfig {
+  id: ZoneId;
+  name: string;
+  subtitle: string;
+  minLevel: number;
+  maxLevel: number;
+  safeZone: boolean;
+  bounds: { x: number; y: number; w: number; h: number };
+  groundTint: string;
+  ambientColor: string;
+  ambientAlpha: number;
+  waypoint: Vec2;
+}
+
+export interface QuestDefinition {
+  id: string;
+  title: string;
+  description: string;
+  targetZone?: ZoneId;
+  targetTemplateId?: string;
+  targetTier?: EnemyTier;
+  requiredCount: number;
+  rewardGold: number;
+  rewardExp: number;
+  rewardRarity?: ItemRarity;
+}
+
+export interface QuestProgress {
+  id: string;
+  progress: number;
+  completed: boolean;
+  claimed: boolean;
+}
+
+export interface SpawnCamp {
+  id: string;
+  zone: ZoneId;
+  x: number;
+  y: number;
+  radius: number;
+  templateIds: string[];
+  maxCount: number;
+  respawnDelay: number;
+  respawnTimer: number;
+  bossCamp?: boolean;
+}
+
+export interface ToastNotice {
+  id: string;
+  text: string;
+  tone: 'info' | 'gold' | 'legendary' | 'danger' | 'level';
+  age: number;
+}
+
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap';
+
+export interface WorldState {
+  started: boolean;
+  time: number;
+  worldWidth: number;
+  worldHeight: number;
+  currentZone: ZoneId;
+  player: PlayerState;
+  enemies: EnemyEntity[];
+  summons: SummonEntity[];
+  projectiles: ProjectileEntity[];
+  effects: GroundEffect[];
+  particles: Particle[];
+  floatingTexts: FloatingText[];
+  loots: GroundLoot[];
+  npcs: NpcEntity[];
+  waypoints: WaypointEntity[];
+  obstacles: WorldObstacle[];
+  camps: SpawnCamp[];
+  quests: QuestProgress[];
+  notices: ToastNotice[];
+  activeModal: ActiveModal;
+  selectedTargetId: string | null;
+  moveTarget: Vec2 | null;
+  screenShake: number;
+  soundQueue: SoundEvent[];
+  respawnBannerTimer: number;
+  zoneBanner: { title: string; subtitle: string; timer: number } | null;
+}
+
+export interface SavePayload {
+  version: 1;
+  savedAt: number;
+  player: Omit<PlayerState, 'stats' | 'hitFlash' | 'attackAnim' | 'whirlwindTimer' | 'invulnTimer' | 'vx' | 'vy'>;
+  quests: QuestProgress[];
+}
+
+export interface InputState {
+  up: boolean;
+  down: boolean;
+  left: boolean;
+  right: boolean;
+  mouseWorldX: number;
+  mouseWorldY: number;
+  mouseDown: boolean;
+}
+
+export interface GameActions {
+  startNewGame: (classId: HeroClassId, heroName?: string) => void;
+  continueSavedGame: () => boolean;
+  hasSavedGame: () => boolean;
+  castSkill: (slotKey: '1' | '2' | '3' | '4') => void;
+  useHpPotion: () => void;
+  useMpPotion: () => void;
+  pickupNearbyLoot: () => void;
+  pickupLootById: (lootId: string) => void;
+  toggleAutoCombat: () => void;
+  teleportToZone: (zoneId: ZoneId) => void;
+  openModal: (modal: ActiveModal) => void;
+  closeModal: () => void;
+  equipItem: (itemId: string) => void;
+  unequipSlot: (slot: EquipSlot) => void;
+  sellItem: (itemId: string) => void;
+  salvageLowRarity: (maxRarity: 'common' | 'magic' | 'rare') => { count: number; gold: number };
+  enhanceEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
+  buyPotion: (kind: 'hp' | 'mp', qty: number) => boolean;
+  allocateAttr: (attr: PrimaryAttrKey) => boolean;
+  claimQuest: (questId: string) => boolean;
+  interactNearestNpc: () => boolean;
+  resetSaveAndReturnTitle: () => void;
+  toggleMute: () => boolean;
+  isMuted: () => boolean;
+}
