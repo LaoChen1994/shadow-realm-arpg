@@ -10,6 +10,7 @@ import {
   RARITY_ORDER,
   RIFT_ARENA,
   SHRINE_META,
+  TALENT_RESET_COST,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
@@ -40,6 +41,8 @@ import {
   damageEnemy,
   damagePlayer,
   grantExpAndCheckLevelUp,
+  spawnCombatDecal,
+  spawnEnemyProjectile,
 } from '../src/core/combat.ts';
 import { GameEngine } from '../src/core/engine.ts';
 
@@ -570,6 +573,8 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(st.enemies.some((e) => e.eliteModifier === 'molten')).toBe(true);
         expect(st.interactables.some((i) => i.id === 'shrine_dw_1' && !i.opened)).toBe(true);
         expect(st.interactables.some((i) => i.id === 'chest_dw_1' && !i.opened)).toBe(true);
+        expect(st.decals.length).toBeGreaterThanOrEqual(2);
+        expect(st.player.unspentTalentPoints).toBe(3);
       }
 
       if (scene === 'loot') {
@@ -605,6 +610,8 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(boss!.hp / boss!.maxHp).toBeGreaterThan(0.55);
         expect(boss!.hp / boss!.maxHp).toBeLessThan(0.7);
         expect(boss!.telegraph).toBeDefined();
+        expect(st.decals.length).toBeGreaterThanOrEqual(2);
+        expect(st.player.unspentTalentPoints).toBe(3);
       }
 
       if (scene === 'rift') {
@@ -1024,5 +1031,159 @@ describe('M5: Equipment Sets & Endless Rift', () => {
     expect(st.rift.active).toBe(false);
     expect(st.currentZone).toBe('sanctuary');
     expect(st.enemies.length).toBe(overworldEnemyCount);
+  });
+});
+
+describe('M6: Talent Tree, Combat Juice (Decals & Hitstop) & Boss Fan Barrage', () => {
+  it('upgrades all 6 talents with accurate stat scaling, grants points on level up, and resets talents for gold', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+
+    // New character starts with 1 unspent talent point
+    expect(st.player.unspentTalentPoints).toBe(1);
+
+    // Leveling up grants +1 talent point per level
+    grantExpAndCheckLevelUp(st, 6000);
+    expect(st.player.unspentTalentPoints).toBeGreaterThanOrEqual(6);
+
+    const baseStats = { ...st.player.stats };
+
+    expect(engine.upgradeTalent('brutal_force')).toBe(true);
+    expect(st.player.stats.atk).toBeGreaterThan(baseStats.atk);
+    expect(st.player.stats.critRate).toBeGreaterThanOrEqual(baseStats.critRate + 2);
+
+    const afterBrutal = { ...st.player.stats };
+    expect(engine.upgradeTalent('executioner')).toBe(true);
+    expect(st.player.stats.critDmg).toBeGreaterThanOrEqual(afterBrutal.critDmg + 12);
+
+    const afterExec = { ...st.player.stats };
+    expect(engine.upgradeTalent('arcane_flow')).toBe(true);
+    expect(st.player.stats.skillDmgBonus).toBe(afterExec.skillDmgBonus + 7);
+    expect(st.player.stats.cdr).toBeGreaterThanOrEqual(afterExec.cdr + 3);
+
+    const afterArcane = { ...st.player.stats };
+    expect(engine.upgradeTalent('blood_pact')).toBe(true);
+    expect(st.player.stats.lifeSteal).toBeGreaterThanOrEqual(afterArcane.lifeSteal + 1.5);
+
+    const afterBlood = { ...st.player.stats };
+    expect(engine.upgradeTalent('iron_bastion')).toBe(true);
+    expect(st.player.stats.maxHp).toBeGreaterThan(afterBlood.maxHp);
+    expect(st.player.stats.def).toBeGreaterThan(afterBlood.def);
+
+    const afterBastion = { ...st.player.stats };
+    expect(engine.upgradeTalent('treasure_hunter')).toBe(true);
+    expect(st.player.stats.moveSpeed).toBeGreaterThan(afterBastion.moveSpeed);
+
+    // Insufficient gold prevents reset
+    st.player.gold = TALENT_RESET_COST - 10;
+    expect(engine.resetTalents()).toBe(false);
+
+    // Sufficient gold deducts cost, refunds all 6 spent points, and restores base stats
+    const unspentBeforeReset = st.player.unspentTalentPoints;
+    st.player.gold = TALENT_RESET_COST + 100;
+    expect(engine.resetTalents()).toBe(true);
+    expect(st.player.gold).toBe(100);
+    expect(st.player.unspentTalentPoints).toBe(unspentBeforeReset + 6);
+    expect(Object.keys(st.player.talents).length).toBe(0);
+    expect(st.player.stats.atk).toBe(baseStats.atk);
+  });
+
+  it('applies executioner low-HP damage bonus and blood_pact kill heal', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+    st.player.talents = { executioner: 5, blood_pact: 4 };
+    st.player.stats = computePlayerStats(st.player);
+
+    // Compare damage on high-HP vs low-HP (<40%) identical targets
+    const highHpEnemy = spawnEnemyFromTemplate('lava_golem', 2200, 760, 'molten');
+    const lowHpEnemy = spawnEnemyFromTemplate('lava_golem', 2250, 760, 'molten');
+    lowHpEnemy.hp = Math.round(lowHpEnemy.maxHp * 0.3);
+    st.enemies = [highHpEnemy, lowHpEnemy];
+
+    const resHigh = damageEnemy(st, highHpEnemy, 1.0, { rng: () => 0.99 });
+    const resLow = damageEnemy(st, lowHpEnemy, 1.0, { rng: () => 0.99 });
+    expect(resLow.damage).toBeGreaterThan(resHigh.damage);
+
+    // Blood pact heals on kill
+    st.player.hp = Math.round(st.player.stats.maxHp * 0.4);
+    const hpBeforeKill = st.player.hp;
+    const victim = spawnEnemyFromTemplate('goblin', 2210, 760);
+    victim.hp = 1;
+    st.enemies = [victim];
+    damageEnemy(st, victim, 3.0, { rng: () => 0.99 });
+    expect(st.player.hp).toBeGreaterThan(hpBeforeKill);
+  });
+
+  it('triggers hitstop freeze frames and spawns/caps/decays combat decals', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage');
+    const st = engine.getState();
+    st.player.x = 2200;
+    st.player.y = 760;
+    st.currentZone = 'darkwood';
+
+    // Heavy crit against boss triggers hitstop & blood decal
+    const boss = spawnEnemyFromTemplate('treant_boss', 2260, 760);
+    st.enemies = [boss];
+    damageEnemy(st, boss, 1.0, { bonusCritRate: 100, rng: () => 0 });
+    expect(st.hitstopTimer).toBeGreaterThanOrEqual(0.03);
+    expect(st.decals.some((d) => d.kind === 'blood')).toBe(true);
+
+    // During hitstop, player position freezes while hitstopTimer counts down
+    const pxBefore = st.player.x;
+    engine.update(0.02, { ...IDLE_INPUT, right: true });
+    expect(st.player.x).toBe(pxBefore);
+    expect(st.hitstopTimer).toBeLessThan(0.032);
+
+    // Frost nova spawns frost decal, cap enforced at 42
+    engine.castSkill('2');
+    expect(st.decals.some((d) => d.kind === 'frost')).toBe(true);
+    for (let i = 0; i < 50; i += 1) {
+      spawnCombatDecal(st, 'scorch', 2200 + i, 760, 24);
+    }
+    expect(st.decals.length).toBeLessThanOrEqual(42);
+
+    // Expiring decals get removed during update
+    for (const d of st.decals) {
+      d.life = 0.01;
+    }
+    st.hitstopTimer = 0;
+    engine.update(0.05, IDLE_INPUT);
+    expect(st.decals.length).toBe(0);
+  });
+
+  it('fires a 3-way fireball fan barrage during Boss Phase 2+', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+    st.player.x = 3620;
+    st.player.y = 3860;
+    st.currentZone = 'lavacavern';
+
+    const boss = spawnEnemyFromTemplate('abyss_lord', 3840, 3860);
+    boss.hp = Math.round(boss.maxHp * 0.5);
+    boss.bossPhase = 2;
+    boss.attackTimer = 0;
+    boss.specialTimer = 5.0; // avoid telegraph so fan barrage fires cleanly
+    st.enemies = [boss];
+    st.projectiles = [];
+
+    updateWorldCampsAndEnemies(
+      st,
+      0.05,
+      () => {},
+      (e) => {
+        spawnEnemyProjectile(st, e);
+      },
+    );
+
+    const enemyProjs = st.projectiles.filter((p) => !p.fromPlayer);
+    expect(enemyProjs.length).toBe(3);
+    // Verify 3 distinct fan directions
+    const angles = enemyProjs.map((p) => Math.atan2(p.vy, p.vx)).sort((a, b) => a - b);
+    expect(angles[1] - angles[0]).toBeGreaterThan(0.3);
+    expect(angles[2] - angles[1]).toBeGreaterThan(0.3);
   });
 });

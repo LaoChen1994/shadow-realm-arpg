@@ -9,6 +9,7 @@ import {
   ZONES,
 } from '../shared/config.ts';
 import type {
+  CombatDecal,
   EnemyEntity,
   FloatingText,
   GroundEffect,
@@ -179,11 +180,13 @@ export class GameRenderer {
     // 1. World Arena: Abyssal Rift Sanctum vs Overworld Terrain
     if (state.rift.active) {
       this.drawRiftArena(ctx, state, left, top);
+      this.drawCombatDecals(ctx, state, left, top);
       this.drawMoveTarget(ctx, state);
     } else {
       this.drawTerrain(ctx, state, left, top);
       this.drawRoadsAndPlazas(ctx, state, left, top);
       this.drawSafeZoneAura(ctx, state, left, top);
+      this.drawCombatDecals(ctx, state, left, top);
       this.drawMoveTarget(ctx, state);
 
       // 2. Waypoints (flat stone dais + rotating arcane circle)
@@ -563,6 +566,148 @@ export class GameRenderer {
     ctx.lineTo(0, bound);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    ctx.restore();
+  }
+
+  private drawCombatDecals(
+    ctx: CanvasRenderingContext2D,
+    state: WorldState,
+    left: number,
+    top: number,
+  ): void {
+    if (state.decals.length === 0) return;
+
+    for (const decal of state.decals) {
+      if (!this.inView(decal.x, decal.y, decal.radius + 32, left, top)) continue;
+      this.drawSingleDecal(ctx, decal, state.time);
+    }
+  }
+
+  private drawSingleDecal(
+    ctx: CanvasRenderingContext2D,
+    decal: CombatDecal,
+    time: number,
+  ): void {
+    const fade = clamp(decal.life / 2.2, 0, 1);
+    if (fade <= 0.01) return;
+
+    const r = decal.radius;
+    const seed = hashString(decal.id);
+
+    ctx.save();
+    ctx.translate(decal.x, decal.y);
+    ctx.rotate(decal.angle);
+    ctx.globalAlpha = fade;
+
+    if (decal.kind === 'scorch') {
+      // Charred radial blast crater
+      const soot = ctx.createRadialGradient(0, 0, r * 0.08, 0, 0, r);
+      soot.addColorStop(0, 'rgba(8, 5, 4, 0.78)');
+      soot.addColorStop(0.55, 'rgba(18, 11, 9, 0.56)');
+      soot.addColorStop(0.85, 'rgba(28, 16, 12, 0.24)');
+      soot.addColorStop(1, 'rgba(12, 8, 6, 0)');
+      ctx.fillStyle = soot;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Radial jagged blast char rays
+      ctx.strokeStyle = 'rgba(12, 8, 6, 0.52)';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + (seed % 17) * 0.09;
+        const len = r * (0.65 + ((seed + i * 19) % 35) * 0.01);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.16, Math.sin(a) * r * 0.16);
+        ctx.lineTo(Math.cos(a + 0.09) * len * 0.55, Math.sin(a + 0.09) * len * 0.55);
+        ctx.lineTo(Math.cos(a - 0.05) * len, Math.sin(a - 0.05) * len);
+        ctx.stroke();
+      }
+
+      // Faint dying ember cracks inside fresh craters
+      const lifeRatio = clamp(decal.life / Math.max(0.001, decal.maxLife), 0, 1);
+      const emberAlpha = lifeRatio * (0.38 + 0.14 * Math.sin(time * 5 + seed));
+      if (emberAlpha > 0.04) {
+        ctx.strokeStyle = `rgba(255, 114, 34, ${emberAlpha})`;
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2 + 0.3;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * r * 0.34, Math.sin(a) * r * 0.34);
+          ctx.lineTo(Math.cos(a + 0.16) * r * 0.54, Math.sin(a + 0.16) * r * 0.54);
+          ctx.stroke();
+        }
+      }
+    } else if (decal.kind === 'blood') {
+      // Dark gothic crimson splatter blotches
+      const pool = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 0.9);
+      pool.addColorStop(0, 'rgba(72, 6, 12, 0.72)');
+      pool.addColorStop(0.55, 'rgba(116, 14, 22, 0.52)');
+      pool.addColorStop(1, 'rgba(92, 10, 16, 0)');
+      ctx.fillStyle = pool;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.85, r * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Irregular crimson droplets flung around center
+      ctx.fillStyle = 'rgba(104, 12, 18, 0.64)';
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + (seed % 31) * 0.11;
+        const dist = r * (0.36 + ((seed + i * 23) % 52) * 0.01);
+        const dr = Math.max(2.2, r * (0.1 + ((seed + i * 11) % 14) * 0.01));
+        ctx.beginPath();
+        ctx.ellipse(
+          Math.cos(a) * dist,
+          Math.sin(a) * dist * 0.78,
+          dr * 1.25,
+          dr * 0.82,
+          a,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+    } else {
+      // Crystalline icy radial frost star patch
+      const frostBase = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
+      frostBase.addColorStop(0, 'rgba(182, 240, 255, 0.34)');
+      frostBase.addColorStop(0.55, 'rgba(92, 198, 255, 0.22)');
+      frostBase.addColorStop(1, 'rgba(72, 174, 245, 0)');
+      ctx.fillStyle = frostBase;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 6 branched crystalline frost spears
+      ctx.strokeStyle = 'rgba(196, 246, 255, 0.62)';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const len = r * (0.76 + (i % 2) * 0.16);
+        const ex = Math.cos(a) * len;
+        const ey = Math.sin(a) * len;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(ex, ey);
+        // Side crystal barbs
+        const mx = Math.cos(a) * len * 0.56;
+        const my = Math.sin(a) * len * 0.56;
+        ctx.moveTo(mx, my);
+        ctx.lineTo(mx + Math.cos(a + 0.6) * r * 0.24, my + Math.sin(a + 0.6) * r * 0.24);
+        ctx.moveTo(mx, my);
+        ctx.lineTo(mx + Math.cos(a - 0.6) * r * 0.24, my + Math.sin(a - 0.6) * r * 0.24);
+        ctx.stroke();
+      }
+
+      // Frosted central crystal core
+      ctx.fillStyle = 'rgba(232, 252, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(3, r * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
   }
@@ -3091,6 +3236,39 @@ export class GameRenderer {
 
     // Class-distinct armored silhouette + weapon
     const atkRatio = clamp(player.attackAnim / 0.25, 0, 1);
+    const weaponEnhance = player.equipment.weapon?.enhanceLevel ?? 0;
+
+    // +10 Celestial Golden-Crimson Divine Halo pulsing around Hero's shoulders (Legend of Mir iconic!)
+    if (weaponEnhance >= 10) {
+      const divPulse = 0.84 + 0.16 * Math.sin(time * 6.2);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const haloGrad = ctx.createRadialGradient(0, -18 + bob, 6, 0, -18 + bob, 38 * divPulse);
+      haloGrad.addColorStop(0, 'rgba(255, 240, 178, 0.42)');
+      haloGrad.addColorStop(0.45, 'rgba(255, 114, 34, 0.28)');
+      haloGrad.addColorStop(0.8, 'rgba(220, 32, 28, 0.14)');
+      haloGrad.addColorStop(1, 'rgba(220, 28, 24, 0)');
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(0, -18 + bob, 38 * divPulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(255, 214, 96, ${0.72 * divPulse})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, -18 + bob, 26, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Orbiting celestial divine embers around shoulders
+      for (let i = 0; i < 4; i++) {
+        const a = time * 3.4 + (i * Math.PI) / 2;
+        ctx.fillStyle = i % 2 === 0 ? '#ffe788' : '#ff5626';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 26, -18 + bob + Math.sin(a) * 18, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     if (player.classId === 'warrior') {
       // Heavy breastplate & crimson-trimmed pauldrons
@@ -3132,6 +3310,34 @@ export class GameRenderer {
       ctx.save();
       ctx.translate(0, -14 + bob);
       const swingAngle = facing + (atkRatio > 0 ? (0.5 - atkRatio) * 2.4 : -0.65 * flipX);
+
+      // Subtle weapon slash motion smear during attack swing
+      if (atkRatio > 0.05) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const smearColor =
+          weaponEnhance >= 10
+            ? 'rgba(255, 198, 72, 0.55)'
+            : weaponEnhance >= 7
+              ? 'rgba(196, 120, 255, 0.5)'
+              : weaponEnhance >= 4
+                ? 'rgba(84, 192, 255, 0.5)'
+                : 'rgba(255, 210, 140, 0.45)';
+        ctx.strokeStyle = smearColor;
+        ctx.lineWidth = 14 * atkRatio;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, 34, swingAngle - 0.95, swingAngle + 0.08);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 250, 224, 0.72)';
+        ctx.lineWidth = 3.5 * atkRatio;
+        ctx.beginPath();
+        ctx.arc(0, 0, 40, swingAngle - 0.72, swingAngle + 0.05);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.rotate(swingAngle);
       // Crossguard
       ctx.fillStyle = '#d8a64a';
@@ -3150,6 +3356,11 @@ export class GameRenderer {
       ctx.lineTo(14, 3.6);
       ctx.closePath();
       ctx.fill();
+
+      // Legend of Mir weapon enhancement aura along sword blade
+      if (weaponEnhance >= 1) {
+        this.drawWeaponEnhanceAura(ctx, weaponEnhance, 16, 46, 13, time);
+      }
       ctx.restore();
     } else if (player.classId === 'mage') {
       // Ornate arcane mantle & gilded robe
@@ -3206,6 +3417,23 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(34 + thrust, 0, 12, 0, Math.PI * 2);
       ctx.fill();
+
+      // Cast motion flare burst
+      if (atkRatio > 0.05) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(130, 224, 255, ${0.72 * atkRatio})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(34 + thrust, 0, 10 + (1 - atkRatio) * 14, -1.1, 1.1);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Legend of Mir weapon enhancement aura on staff tip
+      if (weaponEnhance >= 1) {
+        this.drawWeaponEnhanceAura(ctx, weaponEnhance, 24 + thrust, 42 + thrust, 15, time);
+      }
       ctx.restore();
     } else {
       // Ranger: sleek dark-emerald leather brigandine & shadow hood
@@ -3252,6 +3480,25 @@ export class GameRenderer {
       ctx.moveTo(10 - pull, 0);
       ctx.lineTo(31 - pull * 0.4, 0);
       ctx.stroke();
+
+      // Bow release motion wind streak
+      if (atkRatio > 0.05) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(116, 255, 186, ${0.75 * atkRatio})`;
+        ctx.lineWidth = 3 * atkRatio;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(22, 0);
+        ctx.lineTo(46, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Legend of Mir weapon enhancement aura along bow & arrow
+      if (weaponEnhance >= 1) {
+        this.drawWeaponEnhanceAura(ctx, weaponEnhance, 16, 36, 13, time);
+      }
       ctx.restore();
     }
 
@@ -3273,6 +3520,137 @@ export class GameRenderer {
       ctx.fillRect(-bw * 0.5 - 1, by - 1, bw + 2, bh + 2);
       ctx.fillStyle = '#e03c42';
       ctx.fillRect(-bw * 0.5, by, bw * hpRatio, bh);
+    }
+
+    ctx.restore();
+  }
+
+  // --- Legend of Mir Weapon Enhancement Glow (+1..+3 / +4..+6 / +7..+9 / +10) ---
+  private drawWeaponEnhanceAura(
+    ctx: CanvasRenderingContext2D,
+    enhanceLevel: number,
+    x0: number,
+    x1: number,
+    radius: number,
+    time: number,
+  ): void {
+    const midX = (x0 + x1) * 0.5;
+    const pulse = 0.82 + 0.18 * Math.sin(time * 7.5);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    if (enhanceLevel <= 3) {
+      // +1..+3: Subtle silver-white edge glint
+      const glintT = (time * 1.8) % 1;
+      const gx = x0 + (x1 - x0) * glintT;
+      ctx.strokeStyle = 'rgba(235, 245, 255, 0.55)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      ctx.lineTo(x1, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath();
+      ctx.arc(gx, 0, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (enhanceLevel <= 6) {
+      // +4..+6: Radiant sapphire / azure flame aura trailing along blade/tip
+      const grad = ctx.createRadialGradient(midX, 0, 2, midX, 0, radius * 1.45);
+      grad.addColorStop(0, `rgba(180, 240, 255, ${0.72 * pulse})`);
+      grad.addColorStop(0.5, `rgba(54, 162, 255, ${0.48 * pulse})`);
+      grad.addColorStop(1, 'rgba(32, 110, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(midX, 0, (x1 - x0) * 0.65, radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flickering azure flame edge
+      ctx.strokeStyle = `rgba(116, 218, 255, ${0.88 * pulse})`;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      ctx.quadraticCurveTo(midX, Math.sin(time * 14) * 4.5, x1 + 2, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = '#e8fbff';
+      ctx.beginPath();
+      ctx.arc(x1, 0, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (enhanceLevel <= 9) {
+      // +7..+9: Crackling violet-gold lightning aura + orbiting spark motes
+      const grad = ctx.createRadialGradient(midX, 0, 2, midX, 0, radius * 1.65);
+      grad.addColorStop(0, `rgba(255, 232, 148, ${0.78 * pulse})`);
+      grad.addColorStop(0.45, `rgba(186, 102, 255, ${0.56 * pulse})`);
+      grad.addColorStop(1, 'rgba(130, 52, 220, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(midX, 0, (x1 - x0) * 0.72, radius * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Jagged crackling miniature lightning arc along weapon
+      ctx.strokeStyle = '#f3d4ff';
+      ctx.lineWidth = 2;
+      const segs = 4;
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs;
+        const lx = x0 + (x1 - x0) * f;
+        const ly = i === 0 || i === segs ? 0 : Math.sin(time * 32 + i * 5.7) * 6;
+        if (i === 0) ctx.moveTo(lx, ly);
+        else ctx.lineTo(lx, ly);
+      }
+      ctx.stroke();
+
+      // Orbiting violet-gold spark motes
+      for (let i = 0; i < 3; i++) {
+        const a = time * 6.5 + (i * Math.PI * 2) / 3;
+        const sx = midX + Math.cos(a) * ((x1 - x0) * 0.45);
+        const sy = Math.sin(a) * (radius * 0.65);
+        ctx.fillStyle = i % 2 === 0 ? '#ffe066' : '#d284ff';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // +10: Blazing celestial golden-crimson divine aura!
+      const grad = ctx.createRadialGradient(midX, 0, 3, midX, 0, radius * 2.0);
+      grad.addColorStop(0, `rgba(255, 250, 214, ${0.95 * pulse})`);
+      grad.addColorStop(0.35, `rgba(255, 198, 66, ${0.72 * pulse})`);
+      grad.addColorStop(0.7, `rgba(255, 62, 28, ${0.45 * pulse})`);
+      grad.addColorStop(1, 'rgba(220, 20, 14, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(midX, 0, (x1 - x0) * 0.82, radius * 1.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dual celestial gold + crimson flame ribbons
+      ctx.strokeStyle = `rgba(255, 86, 32, ${0.85 * pulse})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      ctx.quadraticCurveTo(midX, Math.sin(time * 16) * 6, x1 + 4, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff5c4';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      ctx.lineTo(x1 + 3, 0);
+      ctx.stroke();
+
+      // Orbiting golden-crimson divine sparks
+      for (let i = 0; i < 4; i++) {
+        const a = time * 8 + (i * Math.PI) / 2;
+        const sx = midX + Math.cos(a) * ((x1 - x0) * 0.52);
+        const sy = Math.sin(a) * (radius * 0.78);
+        ctx.fillStyle = i % 2 === 0 ? '#fff09c' : '#ff5626';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
@@ -4233,16 +4611,41 @@ export class GameRenderer {
   }
 
   private drawSingleFloatingText(ctx: CanvasRenderingContext2D, ft: FloatingText): void {
-    const ratio = clamp(ft.life / Math.max(0.001, ft.maxLife), 0, 1);
-    const alpha = ratio < 0.3 ? ratio / 0.3 : 1;
-    const popScale = ratio > 0.85 ? 1 + (ratio - 0.85) * 1.4 : 1;
-    const fontSize = Math.round(clamp(15 * ft.scale * popScale, 12, 34));
+    const maxLife = Math.max(0.001, ft.maxLife);
+    const ratio = clamp(ft.life / maxLife, 0, 1);
+    const elapsed = Math.max(0, maxLife - ft.life);
+    const alpha = ratio < 0.28 ? ratio / 0.28 : 1;
+
+    // Elastic pop-in curve over first 0.14s (1.38x -> 1.0x for crits, 1.18x -> 1.0x for normal)
+    const isCritPop = ft.scale >= 1.2;
+    let popScale = 1;
+    if (elapsed < 0.14) {
+      const p = elapsed / 0.14;
+      const peak = isCritPop ? 0.38 : 0.18;
+      if (p < 0.22) {
+        popScale = 1 + peak * (0.45 + 0.55 * (p / 0.22));
+      } else {
+        const settle = (p - 0.22) / 0.78;
+        const easeOut = 1 - settle;
+        popScale = 1 + peak * easeOut * easeOut;
+      }
+    }
+
+    const fontSize = Math.round(clamp(15 * ft.scale * popScale, 12, 42));
 
     ctx.globalAlpha = alpha;
     ctx.font = `900 ${fontSize}px "PingFang SC", "Microsoft YaHei", sans-serif`;
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(8, 6, 10, 0.92)';
-    ctx.lineWidth = Math.max(3, fontSize * 0.22);
+
+    // Subtle explosive golden outer rim on high-scale crits
+    if (isCritPop) {
+      ctx.strokeStyle = 'rgba(255, 168, 36, 0.36)';
+      ctx.lineWidth = Math.max(7, fontSize * 0.34);
+      ctx.strokeText(ft.text, ft.x, ft.y);
+    }
+
+    ctx.strokeStyle = 'rgba(6, 4, 9, 0.96)';
+    ctx.lineWidth = Math.max(3.4, fontSize * 0.24);
     ctx.strokeText(ft.text, ft.x, ft.y);
 
     ctx.fillStyle = ft.color;
