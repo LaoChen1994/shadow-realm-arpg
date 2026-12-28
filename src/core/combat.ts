@@ -8,6 +8,7 @@ import {
   expForLevel,
 } from '../shared/config.ts';
 import type {
+  CombatDecal,
   EnemyEntity,
   ItemSetId,
   PlayerState,
@@ -136,6 +137,29 @@ export function spawnParticles(
   }
 }
 
+export function spawnCombatDecal(
+  state: WorldState,
+  kind: CombatDecal['kind'],
+  x: number,
+  y: number,
+  radius: number,
+): void {
+  const maxLife = 7 + Math.random() * 3;
+  state.decals.push({
+    id: nextId('decal'),
+    kind,
+    x,
+    y,
+    radius,
+    angle: Math.random() * Math.PI * 2,
+    life: maxLife,
+    maxLife,
+  });
+  if (state.decals.length > 42) {
+    state.decals.shift();
+  }
+}
+
 export function hasLegendaryEffect(
   player: Pick<PlayerState, 'equipment'>,
   keyword: string,
@@ -161,6 +185,7 @@ export function grantExpAndCheckLevelUp(state: WorldState, expAmount: number): n
     player.level += 1;
     player.expToNext = expForLevel(player.level);
     player.unspentAttrPoints += 5;
+    player.unspentTalentPoints += 1;
     levelsGained += 1;
 
     player.stats = computePlayerStats(player);
@@ -316,6 +341,38 @@ export function handleEnemyDeath(
   grantExpAndCheckLevelUp(state, tplExp);
   advanceQuestProgressOnKill(state, enemy);
 
+  // Blood decal on monster death + tactile hitstop on elite/boss kills
+  spawnCombatDecal(
+    state,
+    'blood',
+    enemy.x,
+    enemy.y,
+    enemy.tier === 'boss' ? 46 : enemy.tier === 'elite' ? 32 : 22,
+  );
+  if (enemy.tier === 'elite' || enemy.tier === 'boss') {
+    state.hitstopTimer = Math.max(state.hitstopTimer, 0.032);
+  }
+
+  // Talent: blood_pact kill heal (maxHp * 2% * rank)
+  const bloodPactRank = Math.max(0, player.talents?.blood_pact ?? 0);
+  if (bloodPactRank > 0 && player.hp > 0 && player.hp < player.stats.maxHp) {
+    const heal = Math.max(2, Math.round(player.stats.maxHp * 0.02 * bloodPactRank));
+    const actualHeal = Math.min(player.stats.maxHp - player.hp, heal);
+    if (actualHeal > 0) {
+      player.hp += actualHeal;
+      if (actualHeal >= 6) {
+        spawnFloatingText(
+          state,
+          player.x,
+          player.y - player.radius - 18,
+          `+${actualHeal}`,
+          '#5cff88',
+          0.95,
+        );
+      }
+    }
+  }
+
   // Molten elite death explosion
   if (enemy.eliteModifier === 'molten') {
     const blastRadius = 115;
@@ -330,8 +387,9 @@ export function handleEnemyDeath(
       maxTimer: 0.55,
       fromPlayer: false,
     });
+    spawnCombatDecal(state, 'scorch', enemy.x, enemy.y, blastRadius * 0.65);
     spawnParticles(state, enemy.x, enemy.y, '#ff771c', 22, 165, 5.5);
-    state.screenShake = Math.max(state.screenShake, 0.2);
+    state.screenShake = Math.max(state.screenShake, 5);
     pushSound(state, 'fireball');
 
     const distToPlayer = Math.hypot(player.x - enemy.x, player.y - enemy.y);
@@ -413,10 +471,12 @@ export function handleEnemyDeath(
     }
   }
 
+  const treasureRank = Math.max(0, player.talents?.treasure_hunter ?? 0);
   const fortuneBonus =
     hasShadow4pc ||
+    treasureRank >= 2 ||
     player.activeBuffs.some((b) => b.kind === 'fortune' && b.timer > 0);
-  const drops = rollMonsterDrops(enemy, rng, fortuneBonus);
+  const drops = rollMonsterDrops(enemy, rng, fortuneBonus, treasureRank * 0.12);
   let hasLegendary = false;
   let hasHighRarity = false;
 
@@ -484,6 +544,12 @@ export function damageEnemy(
     hasLegendaryEffect(player, '精英与首领')
   ) {
     raw *= 1.18;
+  }
+
+  // Talent: executioner deals +8% * rank damage to targets below 40% HP
+  const execRank = Math.max(0, player.talents?.executioner ?? 0);
+  if (!opts.fromSummon && execRank > 0 && enemy.hp / Math.max(1, enemy.maxHp) < 0.4) {
+    raw *= 1 + 0.08 * execRank;
   }
 
   const critChance =
@@ -601,7 +667,11 @@ export function damageEnemy(
   );
   pushSound(state, isCrit ? 'crit' : 'hit');
   if (isCrit) {
-    state.screenShake = Math.max(state.screenShake, 0.12);
+    state.screenShake = Math.max(state.screenShake, enemy.tier === 'boss' ? 4.5 : 2.5);
+    spawnCombatDecal(state, 'blood', enemy.x, enemy.y, 16 + Math.min(18, enemy.radius * 0.45));
+    if (enemy.tier === 'elite' || enemy.tier === 'boss') {
+      state.hitstopTimer = Math.max(state.hitstopTimer, 0.032);
+    }
   }
 
   let killed = false;
@@ -718,15 +788,43 @@ export function performBasicAttack(state: WorldState, targetAngle: number): void
 }
 
 export function spawnEnemyProjectile(state: WorldState, enemy: EnemyEntity): void {
-  const angle = Math.atan2(state.player.y - enemy.y, state.player.x - enemy.x);
+  const baseAngle = Math.atan2(state.player.y - enemy.y, state.player.x - enemy.x);
+
+  // Boss Phase 2+ fires a blazing 3-way fan barrage (±22°)
+  if (enemy.tier === 'boss' && enemy.bossPhase >= 2) {
+    const spreadRad = (22 * Math.PI) / 180;
+    const angles = [baseAngle - spreadRad, baseAngle, baseAngle + spreadRad];
+    const speed = 310;
+    for (const angle of angles) {
+      state.projectiles.push({
+        id: nextId('eproj'),
+        fromPlayer: false,
+        x: enemy.x + Math.cos(angle) * (enemy.radius + 8),
+        y: enemy.y + Math.sin(angle) * (enemy.radius + 8),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius: 10,
+        damage: Math.round(enemy.atk * 0.85),
+        color: '#ff6624',
+        glowColor: '#ffd257',
+        life: 1.9,
+        maxLife: 1.9,
+        pierce: 0,
+        hitIds: [],
+      });
+    }
+    pushSound(state, 'fireball');
+    return;
+  }
+
   const speed = 340;
   state.projectiles.push({
     id: nextId('eproj'),
     fromPlayer: false,
-    x: enemy.x + Math.cos(angle) * (enemy.radius + 6),
-    y: enemy.y + Math.sin(angle) * (enemy.radius + 6),
-    vx: Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
+    x: enemy.x + Math.cos(baseAngle) * (enemy.radius + 6),
+    y: enemy.y + Math.sin(baseAngle) * (enemy.radius + 6),
+    vx: Math.cos(baseAngle) * speed,
+    vy: Math.sin(baseAngle) * speed,
     radius: 8,
     damage: enemy.atk,
     color: enemy.accentColor,
@@ -900,6 +998,11 @@ export function executeSkill(
         maxTimer: 0.45,
         fromPlayer: true,
       });
+      if (isFrost) {
+        spawnCombatDecal(state, 'frost', player.x, player.y, r * 0.72);
+      } else if (isFlame) {
+        spawnCombatDecal(state, 'scorch', player.x, player.y, r * 0.72);
+      }
       spawnParticles(state, player.x, player.y, skill.accentColor, 24, 190, 5);
       pushSound(state, isFrost ? 'lightning' : 'fireball');
       state.screenShake = Math.max(state.screenShake, isFlame ? 0.24 : 0.16);
@@ -1015,6 +1118,9 @@ export function executeSkill(
         dps: effectiveMult,
         fromPlayer: true,
       });
+      if (!isPoison) {
+        spawnCombatDecal(state, 'scorch', zx, zy, radius * 0.78);
+      }
 
       pushSound(state, isPoison ? 'arrow' : 'fireball');
       spawnParticles(state, zx, zy, skill.accentColor, 20, 160, 5);

@@ -101,6 +101,14 @@ function bootstrap(): void {
       sound.unlock();
       return engine.allocateAttr(attr);
     },
+    upgradeTalent: (talentId) => {
+      sound.unlock();
+      return engine.upgradeTalent(talentId);
+    },
+    resetTalents: () => {
+      sound.unlock();
+      return engine.resetTalents();
+    },
     claimQuest: (questId) => {
       sound.unlock();
       return engine.claimQuest(questId);

@@ -11,6 +11,8 @@ import {
   RARITY_ORDER,
   RIFT_ARENA,
   SHRINE_META,
+  TALENT_DEFINITIONS,
+  TALENT_RESET_COST,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
@@ -37,6 +39,7 @@ import type {
   RiftState,
   SavePayload,
   SoundEvent,
+  TalentId,
   WaypointEntity,
   WorldInteractable,
   WorldState,
@@ -50,6 +53,7 @@ import {
   performBasicAttack,
   pushNotice,
   pushSound,
+  spawnCombatDecal,
   spawnEnemyProjectile,
   spawnFloatingText,
   spawnParticles,
@@ -217,6 +221,8 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     mp: stats.maxMp,
     attrs,
     unspentAttrPoints: 0,
+    talents: {},
+    unspentTalentPoints: 1,
     equipment,
     inventory: [],
     skillCooldowns,
@@ -293,6 +299,7 @@ export class GameEngine implements GameActions {
       summons: [],
       projectiles: [],
       effects: [],
+      decals: [],
       particles: [],
       floatingTexts: [],
       loots: [],
@@ -307,6 +314,7 @@ export class GameEngine implements GameActions {
       selectedTargetId: null,
       moveTarget: null,
       screenShake: 0,
+      hitstopTimer: 0,
       soundQueue: [],
       respawnBannerTimer: 0,
       zoneBanner: started
@@ -398,12 +406,17 @@ export class GameEngine implements GameActions {
       const savedBuffs = Array.isArray(savedPlayer.activeBuffs)
         ? savedPlayer.activeBuffs.filter((b) => b && b.timer > 0)
         : [];
+      const savedTalents =
+        savedPlayer.talents && typeof savedPlayer.talents === 'object'
+          ? { ...savedPlayer.talents }
+          : {};
       const stats = computePlayerStats({
         classId: savedPlayer.classId,
         level: savedPlayer.level,
         attrs: savedPlayer.attrs,
         equipment: savedPlayer.equipment ?? {},
         activeBuffs: savedBuffs,
+        talents: savedTalents,
       });
 
       const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)
@@ -412,6 +425,11 @@ export class GameEngine implements GameActions {
 
       fresh.player = {
         ...savedPlayer,
+        talents: savedTalents,
+        unspentTalentPoints:
+          typeof savedPlayer.unspentTalentPoints === 'number'
+            ? savedPlayer.unspentTalentPoints
+            : Math.max(1, savedPlayer.level),
         equipment: savedPlayer.equipment ?? {},
         inventory: Array.isArray(savedPlayer.inventory) ? savedPlayer.inventory : [],
         skillCooldowns: savedPlayer.skillCooldowns ?? {},
@@ -986,6 +1004,69 @@ export class GameEngine implements GameActions {
     return true;
   }
 
+  public upgradeTalent(talentId: TalentId): boolean {
+    const player = this.state.player;
+    if (player.unspentTalentPoints <= 0) return false;
+
+    const def = TALENT_DEFINITIONS.find((t) => t.id === talentId);
+    if (!def) return false;
+
+    const currentRank = player.talents[talentId] ?? 0;
+    if (currentRank >= def.maxRank) return false;
+
+    player.unspentTalentPoints -= 1;
+    player.talents[talentId] = currentRank + 1;
+
+    const prevMaxHp = player.stats.maxHp;
+    const prevMaxMp = player.stats.maxMp;
+    player.stats = computePlayerStats(player);
+    const hpGain = Math.max(0, player.stats.maxHp - prevMaxHp);
+    const mpGain = Math.max(0, player.stats.maxMp - prevMaxMp);
+    player.hp = Math.min(player.stats.maxHp, player.hp + hpGain);
+    player.mp = Math.min(player.stats.maxMp, player.mp + mpGain);
+
+    pushSound(this.state, 'level_up');
+    pushSound(this.state, 'enhance_ok');
+    pushNotice(
+      this.state,
+      `天赋「${def.name}」提升至 Lv.${currentRank + 1}/${def.maxRank}！`,
+      'gold',
+    );
+    this.saveGame();
+    return true;
+  }
+
+  public resetTalents(): boolean {
+    const player = this.state.player;
+    let totalSpent = 0;
+    for (const def of TALENT_DEFINITIONS) {
+      totalSpent += Math.max(0, player.talents[def.id] ?? 0);
+    }
+    if (totalSpent <= 0) return false;
+
+    if (player.gold < TALENT_RESET_COST) {
+      pushNotice(
+        this.state,
+        `重置天赋需要 ${TALENT_RESET_COST} 金币，当前金币不足！`,
+        'danger',
+      );
+      return false;
+    }
+
+    player.gold -= TALENT_RESET_COST;
+    player.talents = {};
+    player.unspentTalentPoints += totalSpent;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'teleport');
+    pushNotice(
+      this.state,
+      `已消耗 ${TALENT_RESET_COST} 金币重置天赋，返还 ${totalSpent} 点天赋点！`,
+      'info',
+    );
+    this.saveGame();
+    return true;
+  }
+
   public claimQuest(questId: string): boolean {
     const quest = this.state.quests.find((q) => q.id === questId);
     const def = QUEST_DEFINITIONS.find((d) => d.id === questId);
@@ -1129,6 +1210,7 @@ export class GameEngine implements GameActions {
     this.state.interactables = [];
     this.state.projectiles = [];
     this.state.effects = [];
+    this.state.decals = [];
     this.state.selectedTargetId = null;
     this.state.moveTarget = null;
     this.state.activeModal = 'none';
@@ -1188,6 +1270,7 @@ export class GameEngine implements GameActions {
 
     this.state.projectiles = [];
     this.state.effects = [];
+    this.state.decals = [];
     this.state.selectedTargetId = null;
     this.state.moveTarget = null;
     this.state.activeModal = 'none';
@@ -1448,9 +1531,35 @@ export class GameEngine implements GameActions {
       this.state.screenShake = Math.max(0, this.state.screenShake - clampedDt * 24);
     }
 
+    // Tick persistent combat decals
+    for (let i = this.state.decals.length - 1; i >= 0; i -= 1) {
+      this.state.decals[i].life -= clampedDt;
+      if (this.state.decals[i].life <= 0) {
+        this.state.decals.splice(i, 1);
+      }
+    }
+
     if (!this.state.started) {
       // Gentle ambient motion on title screen
       updateCombatSystems(this.state, clampedDt);
+      return;
+    }
+
+    // Brief tactile hitstop freeze frame on heavy crits / elite & boss kills
+    if (this.state.hitstopTimer > 0) {
+      this.state.hitstopTimer = Math.max(0, this.state.hitstopTimer - clampedDt);
+      const particleDt = clampedDt * 0.5;
+      for (let i = this.state.particles.length - 1; i >= 0; i -= 1) {
+        const p = this.state.particles[i];
+        p.life -= particleDt;
+        if (p.life <= 0) {
+          this.state.particles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * particleDt;
+        p.y += p.vy * particleDt;
+        p.alpha = Math.max(0, p.life / p.maxLife);
+      }
       return;
     }
 
@@ -1828,11 +1937,20 @@ export class GameEngine implements GameActions {
         this.state.player.killStreak = 18;
         this.state.player.killStreakTimer = 5.4;
         this.state.player.bestKillStreak = 18;
+        this.state.player.talents = {
+          arcane_flow: 3,
+          executioner: 2,
+          treasure_hunter: 2,
+        };
+        this.state.player.unspentTalentPoints = 3;
         this.state.player.stats = computePlayerStats(this.state.player);
         this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.84);
         this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.72);
         this.state.currentZone = 'darkwood';
         this.state.zoneBanner = null;
+        spawnCombatDecal(this.state, 'scorch', px + 205, py + 25, 108);
+        spawnCombatDecal(this.state, 'blood', px + 175, py - 35, 34);
+        spawnCombatDecal(this.state, 'frost', px + 95, py + 40, 74);
 
         // Stage unopened shrine & chest nearby for M2 visual QA
         const dwShrine = this.state.interactables.find((i) => i.id === 'shrine_dw_1');
@@ -2105,10 +2223,20 @@ export class GameEngine implements GameActions {
           amulet: { rarity: 'legendary', enhance: 5 },
           ring: { rarity: 'legendary', enhance: 5 },
         });
+        this.state.player.talents = {
+          brutal_force: 4,
+          executioner: 3,
+          blood_pact: 3,
+          iron_bastion: 3,
+        };
+        this.state.player.unspentTalentPoints = 3;
+        this.state.player.stats = computePlayerStats(this.state.player);
         this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.78);
         this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.65);
         this.state.currentZone = 'lavacavern';
         this.state.zoneBanner = null;
+        spawnCombatDecal(this.state, 'scorch', bossX - 65, bossY + 24, 96);
+        spawnCombatDecal(this.state, 'blood', bossX + 18, bossY - 12, 42);
 
         // Ensure abyss_lord is positioned cleanly at ~66% HP with active telegraph ring
         this.state.enemies = this.state.enemies.filter((e) => e.templateId !== 'abyss_lord');

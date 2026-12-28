@@ -11,6 +11,7 @@ import type {
   ShrineKind,
   SpawnCamp,
   StatKey,
+  TalentId,
   WorldInteractable,
   ZoneConfig,
   ZoneId,
@@ -922,3 +923,72 @@ export const ITEM_SETS: Record<ItemSetId, ItemSetDefinition> = {
     bonus4Label: '(4件) 生命偷取 +8%，连斩经验与掉宝大幅提升',
   },
 };
+
+export interface TalentDefinition {
+  id: TalentId;
+  name: string;
+  glyph: string;
+  category: 'offense' | 'defense' | 'utility';
+  maxRank: number;
+  color: string;
+  summaryPerRank: string;
+}
+
+export const TALENT_DEFINITIONS: TalentDefinition[] = [
+  {
+    id: 'brutal_force',
+    name: '狂怒利刃',
+    glyph: '刃',
+    category: 'offense',
+    maxRank: 5,
+    color: '#ff6e42',
+    summaryPerRank: '每级：攻击力 +6%，暴击率 +2%',
+  },
+  {
+    id: 'executioner',
+    name: '死神处决',
+    glyph: '斩',
+    category: 'offense',
+    maxRank: 5,
+    color: '#ff425e',
+    summaryPerRank: '每级：暴击伤害 +12%，对低血量目标额外增伤 +8%',
+  },
+  {
+    id: 'arcane_flow',
+    name: '奥术涌流',
+    glyph: '法',
+    category: 'offense',
+    maxRank: 5,
+    color: '#5ec4ff',
+    summaryPerRank: '每级：技能伤害 +7%，冷却缩减 +3%',
+  },
+  {
+    id: 'blood_pact',
+    name: '嗜血契约',
+    glyph: '血',
+    category: 'defense',
+    maxRank: 5,
+    color: '#e8437f',
+    summaryPerRank: '每级：生命偷取 +1.6%，击杀回复 2% 生命',
+  },
+  {
+    id: 'iron_bastion',
+    name: '不屈铁壁',
+    glyph: '壁',
+    category: 'defense',
+    maxRank: 5,
+    color: '#f5c542',
+    summaryPerRank: '每级：最大生命 +9%，防御力 +8%',
+  },
+  {
+    id: 'treasure_hunter',
+    name: '传奇寻宝',
+    glyph: '宝',
+    category: 'utility',
+    maxRank: 5,
+    color: '#4de89b',
+    summaryPerRank: '每级：移速 +4%，金币与高阶装备掉率显著提升',
+  },
+];
+
+export const TALENT_RESET_COST = 180;

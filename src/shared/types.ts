@@ -60,6 +60,25 @@ export type QaSceneId = 'title' | 'town' | 'combat' | 'loot' | 'inventory' | 'bo
 
 export type ItemSetId = 'crimson_warlord' | 'arcane_tempest' | 'shadow_stalker';
 
+export type TalentId =
+  | 'brutal_force'
+  | 'executioner'
+  | 'arcane_flow'
+  | 'blood_pact'
+  | 'iron_bastion'
+  | 'treasure_hunter';
+
+export interface CombatDecal {
+  id: string;
+  kind: 'scorch' | 'blood' | 'frost';
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+}
+
 export interface ActiveSetBonus {
   setId: ItemSetId;
   name: string;
@@ -211,6 +230,8 @@ export interface PlayerState {
   mp: number;
   attrs: Record<PrimaryAttrKey, number>;
   unspentAttrPoints: number;
+  talents: Partial<Record<TalentId, number>>;
+  unspentTalentPoints: number;
   equipment: Partial<Record<EquipSlot, EquipmentItem>>;
   inventory: EquipmentItem[];
   skillCooldowns: Record<string, number>;
@@ -475,6 +496,7 @@ export interface WorldState {
   summons: SummonEntity[];
   projectiles: ProjectileEntity[];
   effects: GroundEffect[];
+  decals: CombatDecal[];
   particles: Particle[];
   floatingTexts: FloatingText[];
   loots: GroundLoot[];
@@ -489,6 +511,7 @@ export interface WorldState {
   selectedTargetId: string | null;
   moveTarget: Vec2 | null;
   screenShake: number;
+  hitstopTimer: number;
   soundQueue: SoundEvent[];
   respawnBannerTimer: number;
   zoneBanner: { title: string; subtitle: string; timer: number } | null;
@@ -532,6 +555,8 @@ export interface GameActions {
   reforgeEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
   buyPotion: (kind: 'hp' | 'mp', qty: number) => boolean;
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
+  upgradeTalent: (talentId: TalentId) => boolean;
+  resetTalents: () => boolean;
   claimQuest: (questId: string) => boolean;
   interactNearestNpc: () => boolean;
   enterRift: (tier: number) => void;

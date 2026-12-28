@@ -27,6 +27,7 @@ import type {
   ItemSetId,
   PlayerState,
   StatKey,
+  TalentId,
   ZoneId,
 } from '../shared/types.ts';
 
@@ -206,6 +207,7 @@ export function generateEquipment(
 export function computePlayerStats(
   player: Pick<PlayerState, 'classId' | 'level' | 'attrs' | 'equipment'> & {
     activeBuffs?: ActiveBuff[];
+    talents?: Partial<Record<TalentId, number>>;
   },
 ): ComputedStats {
   const cls = HERO_CLASSES[player.classId];
@@ -350,11 +352,53 @@ export function computePlayerStats(
     atk *= 1.35;
     atkSpeed += 30;
   }
+
+  // Apply Talent Tree ranks
+  const t = player.talents;
+  let hasArcaneFlow = false;
+  let hasTreasureSpeed = false;
+  if (t) {
+    const brutal = Math.max(0, t.brutal_force ?? 0);
+    if (brutal > 0) {
+      atk *= 1 + 0.06 * brutal;
+      critRate += 2 * brutal;
+    }
+
+    const exec = Math.max(0, t.executioner ?? 0);
+    if (exec > 0) {
+      critDmg += 12 * exec;
+    }
+
+    const arcane = Math.max(0, t.arcane_flow ?? 0);
+    if (arcane > 0) {
+      skillDmgBonus += 7 * arcane;
+      cdr += 3 * arcane;
+      hasArcaneFlow = true;
+    }
+
+    const blood = Math.max(0, t.blood_pact ?? 0);
+    if (blood > 0) {
+      lifeSteal += 1.6 * blood;
+    }
+
+    const bastion = Math.max(0, t.iron_bastion ?? 0);
+    if (bastion > 0) {
+      maxHp *= 1 + 0.09 * bastion;
+      def *= 1 + 0.08 * bastion;
+    }
+
+    const hunter = Math.max(0, t.treasure_hunter ?? 0);
+    if (hunter > 0) {
+      moveSpeed *= 1 + 0.04 * hunter;
+      hasTreasureSpeed = true;
+    }
+  }
+
   if (hasHaste) {
     moveSpeed *= 1.32;
     cdr = Math.min(60, cdr + 30);
   } else {
-    cdr = Math.min(hasArcane2pc ? 60 : 50, cdr);
+    cdr = Math.min(hasArcane2pc || hasArcaneFlow ? 60 : 50, cdr);
   }
 
   const finalStats: ComputedStats = {
@@ -365,7 +409,10 @@ export function computePlayerStats(
     critRate: Math.min(85, Math.round(critRate * 10) / 10),
     critDmg: Math.round(critDmg * 10) / 10,
     lifeSteal: Math.min(35, Math.round(lifeSteal * 10) / 10),
-    moveSpeed: Math.min(hasHaste ? 560 : hasShadow2pc ? 485 : 440, Math.round(moveSpeed)),
+    moveSpeed: Math.min(
+      hasHaste ? 560 : hasShadow2pc || hasTreasureSpeed ? 510 : 440,
+      Math.round(moveSpeed),
+    ),
     atkSpeed: Math.min(hasFrenzy ? 270 : hasShadow2pc ? 260 : 240, Math.round(atkSpeed * 10) / 10),
     cdr: Math.round(cdr * 10) / 10,
     skillDmgBonus: Math.round(skillDmgBonus * 10) / 10,
@@ -544,12 +591,16 @@ export function rollMonsterDrops(
   enemy: EnemyEntity,
   rng: () => number = Math.random,
   fortuneBonus = false,
+  goldBonusRatio = 0,
 ): GroundLoot[] {
   const drops: GroundLoot[] = [];
   const tpl = ENEMY_TEMPLATES[enemy.templateId];
   const goldMin = tpl ? tpl.goldMin : 12 + enemy.level * 5;
   const goldMax = tpl ? tpl.goldMax : 24 + enemy.level * 10;
-  const goldMult = (fortuneBonus ? 1.6 : 1.0) * (enemy.eliteModifier ? 1.2 : 1.0);
+  const goldMult =
+    (fortuneBonus ? 1.6 : 1.0) *
+    (enemy.eliteModifier ? 1.2 : 1.0) *
+    (1 + Math.max(0, goldBonusRatio));
   const luckBoost = (fortuneBonus ? 0.16 : 0) + (enemy.eliteModifier ? 0.08 : 0);
   const totalGold = Math.round((goldMin + rng() * (goldMax - goldMin)) * goldMult);
 

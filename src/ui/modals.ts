@@ -17,6 +17,8 @@ import {
   RIFT_ARENA,
   SHRINE_META,
   SLOT_META,
+  TALENT_DEFINITIONS,
+  TALENT_RESET_COST,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONE_ORDER,
@@ -30,6 +32,7 @@ import type {
   HeroClassId,
   ItemAffix,
   PrimaryAttrKey,
+  TalentId,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
@@ -48,6 +51,12 @@ const ATTR_META: Array<{ key: PrimaryAttrKey; label: string; code: string; desc:
   { key: 'int', label: '智力', code: 'INT', desc: '提升法术攻击、法力上限与冷却缩减（烈焰法师主属性）' },
   { key: 'vit', label: '体力', code: 'VIT', desc: '大幅提升生命上限与物理防御力，增强生存能力' },
 ];
+
+const TALENT_CATEGORY_LABELS: Record<'offense' | 'defense' | 'utility', string> = {
+  offense: '进攻',
+  defense: '生存',
+  utility: '奇遇',
+};
 
 const SVG_CREST = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
   <path d="M12 2L14.8 7.5L21 8.5L16.5 13L17.6 19.2L12 16.2L6.4 19.2L7.5 13L3 8.5L9.2 7.5L12 2Z" stroke="#d8b26a" stroke-width="1.5" fill="rgba(216,178,106,0.22)"/>
@@ -115,6 +124,7 @@ export class ModalView {
   private selectedEquipSlot: EquipSlot = 'weapon';
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
   private selectedRiftTier = 1;
+  private characterTab: 'stats' | 'talents' = 'stats';
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
   private feedbackSeq = 0;
@@ -219,7 +229,8 @@ export class ModalView {
       case 'character': {
         const s = player.stats;
         const setSig = s.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
-        return `char|${player.level}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}`;
+        const talSig = TALENT_DEFINITIONS.map((t) => player.talents[t.id] ?? 0).join(',');
+        return `char|${this.characterTab}|${player.level}|${player.gold}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${player.unspentTalentPoints}|${talSig}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}|${this.feedbackSeq}`;
       }
       case 'blacksmith': {
         const eqSig = EQUIP_SLOTS.map((s) => {
@@ -797,79 +808,183 @@ export class ModalView {
             .join('');
 
     return this.wrapModal(
-      '角色属性与冒险战绩',
-      `<span class="metric-power tabular-nums">综合战力 ${stats.powerScore.toLocaleString()}</span>`,
+      '角色属性与天赋专精',
       `
-        <div class="char-banner">
-          <div class="char-banner-id">
-            <div class="class-seal" style="color:${classCfg.accentColor}">${CLASS_GLYPHS[player.classId]}</div>
-            <div>
-              <div style="font-size:16px; font-weight:700; color:var(--text-primary)">
-                ${escapeHtml(player.name)}
-                <span style="font-size:12px; color:${classCfg.accentColor}; margin-left:6px">Lv.${player.level} ${classCfg.name}</span>
-              </div>
-              <div style="font-size:11px; color:var(--text-secondary)">${classCfg.title}</div>
-            </div>
-          </div>
-
-          <div class="char-exp-box">
-            <div class="section-heading" style="margin-bottom:4px">
-              <span>成长经验</span>
-              <span class="tabular-nums">${player.level >= MAX_LEVEL ? '已满级' : `${player.exp} / ${player.expToNext} (${expPct}%)`}</span>
-            </div>
-            <div class="exp-bar-wrap" style="min-width:0">
-              <div class="exp-bar-fill" style="width:${expPct}%"></div>
-              <div class="exp-bar-ticks"></div>
-            </div>
-          </div>
-
-          <div class="char-points-pill tabular-nums">
-            可分配属性点：${player.unspentAttrPoints}
-          </div>
+        <span class="metric-power tabular-nums">综合战力 ${stats.powerScore.toLocaleString()}</span>
+        <span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>
+      `,
+      `
+        <div class="char-tabs">
+          <button
+            type="button"
+            class="char-tab-btn ${this.characterTab === 'stats' ? 'is-active' : ''}"
+            data-action="char-tab"
+            data-tab="stats"
+          >
+            <span>基础属性与战绩</span>
+            ${player.unspentAttrPoints > 0 ? `<span class="char-tab-pill tabular-nums">+${player.unspentAttrPoints}</span>` : ''}
+          </button>
+          <button
+            type="button"
+            class="char-tab-btn ${this.characterTab === 'talents' ? 'is-active' : ''}"
+            data-action="char-tab"
+            data-tab="talents"
+          >
+            <span>职业天赋专精</span>
+            ${player.unspentTalentPoints > 0 ? `<span class="char-tab-pill tabular-nums">+${player.unspentTalentPoints}</span>` : ''}
+          </button>
         </div>
 
-        <div class="char-grid">
-          <div>
-            <div class="section-heading"><span>四维基础属性</span></div>
-            <div class="attr-list">${attrRows}</div>
+        ${this.renderFeedbackBanner()}
 
-            <div class="section-heading" style="margin-top:12px"><span>已激活套装羁绊</span></div>
-            <div class="active-sets-panel" style="margin-top:0">${charSetsHtml}</div>
-          </div>
+        ${
+          this.characterTab === 'talents'
+            ? this.renderTalentTab(state)
+            : `
+              <div class="char-banner">
+                <div class="char-banner-id">
+                  <div class="class-seal" style="color:${classCfg.accentColor}">${CLASS_GLYPHS[player.classId]}</div>
+                  <div>
+                    <div style="font-size:16px; font-weight:700; color:var(--text-primary)">
+                      ${escapeHtml(player.name)}
+                      <span style="font-size:12px; color:${classCfg.accentColor}; margin-left:6px">Lv.${player.level} ${classCfg.name}</span>
+                    </div>
+                    <div style="font-size:11px; color:var(--text-secondary)">${classCfg.title}</div>
+                  </div>
+                </div>
 
-          <div>
-            <div class="section-heading"><span>综合战斗属性</span></div>
-            <div class="combat-stats-grid">${combatHtml}</div>
+                <div class="char-exp-box">
+                  <div class="section-heading" style="margin-bottom:4px">
+                    <span>成长经验</span>
+                    <span class="tabular-nums">${player.level >= MAX_LEVEL ? '已满级' : `${player.exp} / ${player.expToNext} (${expPct}%)`}</span>
+                  </div>
+                  <div class="exp-bar-wrap" style="min-width:0">
+                    <div class="exp-bar-fill" style="width:${expPct}%"></div>
+                    <div class="exp-bar-ticks"></div>
+                  </div>
+                </div>
 
-            <div class="section-heading" style="margin-top:12px"><span>圣域冒险战绩</span></div>
-            <div class="record-grid tabular-nums">
-              <div class="record-card">
-                <div class="record-val">${player.kills.toLocaleString()}</div>
-                <div class="record-label">击杀怪物</div>
+                <div class="char-points-pill tabular-nums">
+                  可分配属性点：${player.unspentAttrPoints}
+                </div>
               </div>
-              <div class="record-card">
-                <div class="record-val" style="color:#ff7e6b">${player.bossKills.toLocaleString()}</div>
-                <div class="record-label">斩杀首领</div>
-              </div>
-              <div class="record-card">
-                <div class="record-val" style="color:#ff9c3b">${player.legendaryDrops.toLocaleString()}</div>
-                <div class="record-label">爆出传奇暗金</div>
-              </div>
-              <div class="record-card">
-                <div class="record-val" style="color:#ffdf73">${player.bestKillStreak.toLocaleString()}</div>
-                <div class="record-label">最高连斩</div>
-              </div>
-              <div class="record-card">
-                <div class="record-val" style="color:#d499ff">${player.highestRiftTier > 0 ? `第 ${player.highestRiftTier} 层` : '未通关'}</div>
-                <div class="record-label">最高秘境</div>
-              </div>
-            </div>
-          </div>
-        </div>
 
-        <div class="char-footer">${resetFooterHtml}</div>
+              <div class="char-grid">
+                <div>
+                  <div class="section-heading"><span>四维基础属性</span></div>
+                  <div class="attr-list">${attrRows}</div>
+
+                  <div class="section-heading" style="margin-top:12px"><span>已激活套装羁绊</span></div>
+                  <div class="active-sets-panel" style="margin-top:0">${charSetsHtml}</div>
+                </div>
+
+                <div>
+                  <div class="section-heading"><span>综合战斗属性</span></div>
+                  <div class="combat-stats-grid">${combatHtml}</div>
+
+                  <div class="section-heading" style="margin-top:12px"><span>圣域冒险战绩</span></div>
+                  <div class="record-grid tabular-nums">
+                    <div class="record-card">
+                      <div class="record-val">${player.kills.toLocaleString()}</div>
+                      <div class="record-label">击杀怪物</div>
+                    </div>
+                    <div class="record-card">
+                      <div class="record-val" style="color:#ff7e6b">${player.bossKills.toLocaleString()}</div>
+                      <div class="record-label">斩杀首领</div>
+                    </div>
+                    <div class="record-card">
+                      <div class="record-val" style="color:#ff9c3b">${player.legendaryDrops.toLocaleString()}</div>
+                      <div class="record-label">爆出传奇暗金</div>
+                    </div>
+                    <div class="record-card">
+                      <div class="record-val" style="color:#ffdf73">${player.bestKillStreak.toLocaleString()}</div>
+                      <div class="record-label">最高连斩</div>
+                    </div>
+                    <div class="record-card">
+                      <div class="record-val" style="color:#d499ff">${player.highestRiftTier > 0 ? `第 ${player.highestRiftTier} 层` : '未通关'}</div>
+                      <div class="record-label">最高秘境</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="char-footer">${resetFooterHtml}</div>
+            `
+        }
       `,
     );
+  }
+
+  private renderTalentTab(state: WorldState): string {
+    const { player } = state;
+    let totalSpent = 0;
+    for (const def of TALENT_DEFINITIONS) {
+      totalSpent += player.talents[def.id] ?? 0;
+    }
+    const canReset = totalSpent > 0 && player.gold >= TALENT_RESET_COST;
+
+    const cardsHtml = TALENT_DEFINITIONS.map((def) => {
+      const rank = player.talents[def.id] ?? 0;
+      const isMaxed = rank >= def.maxRank;
+      const canUpgrade = player.unspentTalentPoints > 0 && !isMaxed;
+
+      let pipsHtml = '';
+      for (let i = 0; i < def.maxRank; i++) {
+        pipsHtml += `<span class="talent-pip ${i < rank ? 'is-filled' : ''}"></span>`;
+      }
+
+      return `
+        <div class="talent-card ${rank > 0 ? 'is-invested' : ''} ${isMaxed ? 'is-maxed' : ''}" style="--talent-color:${def.color}">
+          <div class="talent-card-head">
+            <div class="talent-glyph">${escapeHtml(def.glyph)}</div>
+            <div class="talent-title-col">
+              <div class="talent-name">${escapeHtml(def.name)}</div>
+              <span class="talent-cat cat-${def.category}">${TALENT_CATEGORY_LABELS[def.category]}</span>
+            </div>
+          </div>
+
+          <div class="talent-pips-row">
+            <div class="talent-pips">${pipsHtml}</div>
+            <span class="talent-rank-text tabular-nums">(${rank}/${def.maxRank})</span>
+          </div>
+
+          <div class="talent-summary">${escapeHtml(def.summaryPerRank)}</div>
+
+          <button
+            type="button"
+            class="gothic-btn gothic-btn-sm ${canUpgrade ? 'gothic-btn-gold' : ''} talent-upgrade-btn"
+            data-action="upgrade-talent"
+            data-talent-id="${def.id}"
+            ${!canUpgrade ? 'disabled' : ''}
+          >
+            ${isMaxed ? '已修至满级' : '+ 升级天赋'}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="talent-toolbar">
+        <div class="talent-toolbar-left">
+          <div class="char-points-pill tabular-nums">
+            可用天赋点：${player.unspentTalentPoints}
+          </div>
+          <span style="font-size:12px; color:var(--text-secondary)" class="tabular-nums">
+            已投入 ${totalSpent} 点 · 每升 2 级自动获得 1 点专精天赋
+          </span>
+        </div>
+        <button
+          type="button"
+          class="gothic-btn gothic-btn-sm gothic-btn-danger"
+          data-action="reset-talents"
+          ${!canReset ? 'disabled' : ''}
+        >
+          洗点重置 (${TALENT_RESET_COST}金)
+        </button>
+      </div>
+
+      <div class="talent-grid">${cardsHtml}</div>
+    `;
   }
 
   /* --------------------------------------------------------------------------
@@ -1687,6 +1802,40 @@ export class ModalView {
         if (attr) {
           this.actions.allocateAttr(attr);
           this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'char-tab': {
+        const tab = actionEl.dataset.tab as 'stats' | 'talents' | undefined;
+        if (tab && tab !== this.characterTab) {
+          this.characterTab = tab;
+          this.feedback = null;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'upgrade-talent': {
+        const talentId = actionEl.dataset.talentId as TalentId | undefined;
+        if (talentId) {
+          const ok = this.actions.upgradeTalent(talentId);
+          const def = TALENT_DEFINITIONS.find((t) => t.id === talentId);
+          if (ok && def) {
+            this.setFeedback(true, `天赋「${def.name}」已提升，战斗属性已同步强化！`);
+          } else {
+            this.setFeedback(false, '可用天赋点不足或该天赋已达最高等级。');
+          }
+        }
+        break;
+      }
+
+      case 'reset-talents': {
+        const ok = this.actions.resetTalents();
+        if (ok) {
+          this.setFeedback(true, `已消耗 ${TALENT_RESET_COST} 金币重置天赋，所有专精天赋点已返还！`);
+        } else {
+          this.setFeedback(false, `洗点失败：需要 ${TALENT_RESET_COST} 金币且至少已投入 1 点天赋。`);
         }
         break;
       }

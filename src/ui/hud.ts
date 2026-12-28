@@ -797,8 +797,9 @@ export class HudView {
       this.bagBadgeEl.classList.remove('is-visible', 'is-upgrade');
     }
 
-    if (player.unspentAttrPoints > 0) {
-      this.attrBadgeEl.textContent = `+${player.unspentAttrPoints}`;
+    const totalUnspent = player.unspentAttrPoints + player.unspentTalentPoints;
+    if (totalUnspent > 0) {
+      this.attrBadgeEl.textContent = `+${totalUnspent}`;
       this.attrBadgeEl.classList.add('is-visible');
     } else {
       this.attrBadgeEl.classList.remove('is-visible');

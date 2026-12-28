@@ -663,7 +663,20 @@ export function updateWorldCampsAndEnemies(
             maxTimer: 0.55,
             fromPlayer: false,
           });
-          state.screenShake = Math.max(state.screenShake, 0.36);
+          state.decals.push({
+            id: nextFxId('decal'),
+            kind: 'scorch',
+            x: tg.x,
+            y: tg.y,
+            radius: tg.radius * 0.78,
+            angle: Math.random() * Math.PI * 2,
+            life: 9.0,
+            maxLife: 9.0,
+          });
+          if (state.decals.length > 42) {
+            state.decals.shift();
+          }
+          state.screenShake = Math.max(state.screenShake, 8);
           state.soundQueue.push('boss_roar');
 
           for (let i = 0; i < 24; i += 1) {
@@ -789,8 +802,20 @@ export function updateWorldCampsAndEnemies(
         enemy.vy = 0;
       }
 
-      // Attack when in range & off cooldown
-      if (targetDist <= enemy.attackRange + targetRadius + 6 && enemy.attackTimer <= 0) {
+      // Boss Phase 2+ mid-range fan barrage of blazing fireballs
+      if (
+        enemy.tier === 'boss' &&
+        enemy.bossPhase >= 2 &&
+        targetSummonIndex === -1 &&
+        !playerInSafeZone &&
+        enemy.attackTimer <= 0 &&
+        targetDist > enemy.attackRange + targetRadius + 6 &&
+        targetDist <= enemy.aggroRange
+      ) {
+        const cdScale = 1 + (enemy.bossPhase - 1) * 0.12;
+        enemy.attackTimer = Math.max(1.25, (enemy.attackCooldown * 1.2) / cdScale);
+        onEnemyShoot(enemy);
+      } else if (targetDist <= enemy.attackRange + targetRadius + 6 && enemy.attackTimer <= 0) {
         const cdScale =
           enemy.tier === 'boss' ? 1 + (enemy.bossPhase - 1) * 0.12 : 1;
         enemy.attackTimer = enemy.attackCooldown / cdScale;
@@ -817,6 +842,10 @@ export function updateWorldCampsAndEnemies(
         } else {
           const hpBefore = state.player.hp;
           onEnemyDamagePlayer(enemy, enemy.atk);
+          // Boss Phase 2+ occasionally unleashes a 3-way fireball fan even up close
+          if (enemy.tier === 'boss' && enemy.bossPhase >= 2 && enemy.specialTimer < 2.4) {
+            onEnemyShoot(enemy);
+          }
           const actualDealt = Math.max(0, hpBefore - state.player.hp);
           const vampBase = actualDealt > 0 ? actualDealt : enemy.atk;
           if (enemy.eliteModifier === 'vampiric' && enemy.hp < enemy.maxHp) {
