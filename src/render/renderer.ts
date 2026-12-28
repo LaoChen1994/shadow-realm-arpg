@@ -1,4 +1,11 @@
-import { HERO_CLASSES, RARITY_META, ZONE_ORDER, ZONES } from '../shared/config.ts';
+import {
+  ELITE_MODIFIER_META,
+  HERO_CLASSES,
+  RARITY_META,
+  SHRINE_META,
+  ZONE_ORDER,
+  ZONES,
+} from '../shared/config.ts';
 import type {
   EnemyEntity,
   FloatingText,
@@ -10,6 +17,7 @@ import type {
   SummonEntity,
   Vec2,
   WaypointEntity,
+  WorldInteractable,
   WorldObstacle,
   WorldState,
   ZoneId,
@@ -18,6 +26,7 @@ import { createZonePatterns } from './textures.ts';
 
 type DrawableEntry =
   | { sortY: number; kind: 'obstacle'; data: WorldObstacle }
+  | { sortY: number; kind: 'interactable'; data: WorldInteractable }
   | { sortY: number; kind: 'npc'; data: NpcEntity }
   | { sortY: number; kind: 'enemy'; data: EnemyEntity }
   | { sortY: number; kind: 'summon'; data: SummonEntity }
@@ -745,6 +754,30 @@ export class GameRenderer {
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(obs.x, obs.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Soft glowing floor illumination around unopened Treasure Chests & Ancient Shrines
+    for (const inter of state.interactables) {
+      if (inter.opened) continue;
+      const maxR = inter.kind === 'shrine' ? 118 : 88;
+      if (!this.inView(inter.x, inter.y, maxR, left, top)) continue;
+
+      const phase = hashString(inter.id) * 0.11;
+      const pulse = 0.88 + 0.12 * Math.sin(state.time * 3.6 + phase);
+      const r = maxR * pulse;
+      const baseColor =
+        inter.kind === 'shrine' && inter.shrineKind
+          ? SHRINE_META[inter.shrineKind].color
+          : '#ffd24d';
+
+      const grad = ctx.createRadialGradient(inter.x, inter.y, 4, inter.x, inter.y, r);
+      grad.addColorStop(0, `${baseColor}44`);
+      grad.addColorStop(0.5, `${baseColor}1a`);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(inter.x, inter.y, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1547,6 +1580,12 @@ export class GameRenderer {
       }
     }
 
+    for (const inter of state.interactables) {
+      if (this.inView(inter.x, inter.y, inter.radius + 115, left, top)) {
+        queue.push({ sortY: inter.y, kind: 'interactable', data: inter });
+      }
+    }
+
     for (const npc of state.npcs) {
       if (this.inView(npc.x, npc.y, 110, left, top)) {
         queue.push({ sortY: npc.y, kind: 'npc', data: npc });
@@ -1578,6 +1617,9 @@ export class GameRenderer {
         case 'obstacle':
           this.drawObstacle(ctx, entry.data, state.time);
           break;
+        case 'interactable':
+          this.drawInteractable(ctx, entry.data, state.time);
+          break;
         case 'npc':
           this.drawNpc(ctx, entry.data, state.time, hasClaimableQuest);
           break;
@@ -1592,6 +1634,316 @@ export class GameRenderer {
           break;
       }
     }
+  }
+
+  // --- Treasure Chests & Ancient Shrines (M2 Interactables) ---
+  private drawInteractable(
+    ctx: CanvasRenderingContext2D,
+    inter: WorldInteractable,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(inter.x, inter.y);
+    const seed = hashString(inter.id);
+    const pulse = 0.8 + 0.2 * Math.sin(time * 3.8 + seed * 0.07);
+
+    if (inter.kind === 'chest') {
+      // Ground drop shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.beginPath();
+      ctx.ellipse(0, 7, 22, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!inter.opened) {
+        // Gleaming warm golden aura pulse underfoot
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const aura = ctx.createRadialGradient(0, 2, 4, 0, 2, 36 * pulse);
+        aura.addColorStop(0, 'rgba(255, 222, 108, 0.55)');
+        aura.addColorStop(0.55, 'rgba(245, 168, 42, 0.22)');
+        aura.addColorStop(1, 'rgba(245, 168, 42, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 36 * pulse, 23 * pulse, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Subtle golden selection ring
+        ctx.strokeStyle = `rgba(255, 214, 96, ${0.72 * pulse})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 24, 13, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Ornate dark-iron & gold-banded treasure chest (closed)
+        // Lower chest body
+        ctx.fillStyle = '#3b2416';
+        drawRoundedRectPath(ctx, -16, -10, 32, 17, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#18100c';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Curved domed lid
+        ctx.fillStyle = '#52321e';
+        ctx.beginPath();
+        ctx.moveTo(-17, -9);
+        ctx.quadraticCurveTo(-17, -23, 0, -23);
+        ctx.quadraticCurveTo(17, -23, 17, -9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#d9a441';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Gold vertical reinforcement straps
+        ctx.fillStyle = '#e8b954';
+        ctx.fillRect(-11, -21, 3.5, 27);
+        ctx.fillRect(7.5, -21, 3.5, 27);
+        // Horizontal seam trim
+        ctx.fillStyle = '#f5cb66';
+        ctx.fillRect(-16.5, -10.5, 33, 2.5);
+
+        // Glowing golden lock clasp
+        ctx.fillStyle = '#fff0a8';
+        drawRoundedRectPath(ctx, -3.5, -12, 7, 8, 2);
+        ctx.fill();
+        ctx.strokeStyle = '#8c5a14';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // Floating golden sparkle particles rising from chest
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 5; i++) {
+          const cycle = (time * 0.95 + i * 0.21 + seed * 0.01) % 1;
+          const sx = Math.sin(cycle * 7 + i * 1.8) * 16;
+          const sy = -14 - cycle * 32;
+          const sr = (1 - Math.abs(cycle - 0.45)) * 2.4;
+          ctx.fillStyle = i % 2 === 0 ? '#fff5c2' : '#ffbf3b';
+          ctx.globalAlpha = Math.sin(cycle * Math.PI) * 0.92;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(0.8, sr), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Crisp ground pill tag
+        const label = '✦ 秘境宝箱';
+        ctx.font = 'bold 11.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+        const tw = ctx.measureText(label).width;
+        const pw = tw + 14;
+        const ph = 20;
+        drawRoundedRectPath(ctx, -pw * 0.5, -48, pw, ph, 4);
+        ctx.fillStyle = 'rgba(22, 16, 8, 0.88)';
+        ctx.fill();
+        ctx.strokeStyle = '#f2c14e';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffe07d';
+        ctx.fillText(label, 0, -37.5);
+      } else {
+        // Opened chest: tilted open dark lid + empty interior + subtle respawn cooldown arc
+        const cdProgress = clamp(
+          1 - inter.respawnTimer / Math.max(1, inter.respawnDelay),
+          0,
+          1,
+        );
+        ctx.strokeStyle = 'rgba(130, 124, 110, 0.28)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 22, 12, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(232, 184, 82, 0.58)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 22, 12, 0, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cdProgress);
+        ctx.stroke();
+
+        // Open back lid tilted behind
+        ctx.fillStyle = '#241914';
+        drawRoundedRectPath(ctx, -16, -24, 32, 12, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#5e4c36';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+
+        // Dark empty interior recess
+        ctx.fillStyle = '#100c0a';
+        ctx.fillRect(-14, -12, 28, 7);
+
+        // Lower chest base (dimmed)
+        ctx.fillStyle = '#2b1e16';
+        drawRoundedRectPath(ctx, -16, -8, 32, 15, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#5c4b34';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.fillStyle = '#6e5a3a';
+        ctx.fillRect(-11, -8, 3, 15);
+        ctx.fillRect(8, -8, 3, 15);
+      }
+
+      ctx.restore();
+      return;
+    }
+
+    // Ancient Shrine Obelisk
+    const shrineMeta = inter.shrineKind ? SHRINE_META[inter.shrineKind] : SHRINE_META.fortune;
+    const accent = shrineMeta.color;
+
+    // Ground drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.beginPath();
+    ctx.ellipse(4, 7, 25, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!inter.opened) {
+      // Rotating runic circle tinted by shrine color
+      ctx.save();
+      ctx.scale(1, 0.68);
+      ctx.rotate(time * 0.95);
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.78 * pulse;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 6, 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Vibrant pulsing vertical beacon behind obelisk
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const beaconH = 128;
+      const beam = ctx.createLinearGradient(0, 4, 0, -beaconH);
+      beam.addColorStop(0, `${accent}78`);
+      beam.addColorStop(0.55, `${accent}26`);
+      beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = beam;
+      ctx.fillRect(-15, -beaconH, 30, beaconH + 4);
+      ctx.restore();
+    } else {
+      // Dormant monolith cooldown ring
+      const cdProgress = clamp(
+        1 - inter.respawnTimer / Math.max(1, inter.respawnDelay),
+        0,
+        1,
+      );
+      ctx.strokeStyle = 'rgba(110, 118, 134, 0.26)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 25, 14, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `${accent}77`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 25, 14, 0, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cdProgress);
+      ctx.stroke();
+    }
+
+    // Stepped stone plinth
+    ctx.fillStyle = inter.opened ? '#22242c' : '#2d2f3c';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 19, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = inter.opened ? '#14151b' : `${accent}88`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Carved obsidian tapering obelisk spire
+    ctx.fillStyle = inter.opened ? '#1e2028' : '#262834';
+    ctx.beginPath();
+    ctx.moveTo(-12, 3);
+    ctx.lineTo(-8, -40);
+    ctx.lineTo(0, -49);
+    ctx.lineTo(8, -40);
+    ctx.lineTo(12, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = inter.opened ? '#121318' : '#10121a';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Etched glowing rune grooves along obelisk face
+    ctx.strokeStyle = inter.opened ? 'rgba(96, 102, 120, 0.3)' : accent;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -37);
+    ctx.lineTo(0, -8);
+    ctx.moveTo(-5, -28);
+    ctx.lineTo(5, -23);
+    ctx.moveTo(5, -28);
+    ctx.lineTo(-5, -23);
+    ctx.moveTo(-4, -15);
+    ctx.lineTo(4, -15);
+    ctx.stroke();
+
+    // Floating glowing crystal above obelisk apex
+    const crystalY = -61 + (inter.opened ? 5 : Math.sin(time * 3.4 + seed) * 4);
+    if (!inter.opened) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(0, crystalY, 2, 0, crystalY, 22 * pulse);
+      glow.addColorStop(0, '#ffffff');
+      glow.addColorStop(0.35, accent);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, crystalY, 22 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(0, crystalY - 10);
+      ctx.lineTo(7, crystalY);
+      ctx.lineTo(0, crystalY + 10);
+      ctx.lineTo(-7, crystalY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Crisp shrine pill label
+      const label = `✦ ${inter.name || shrineMeta.name}`;
+      ctx.font = 'bold 11.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const pw = tw + 16;
+      const ph = 20;
+      const ly = -94;
+      drawRoundedRectPath(ctx, -pw * 0.5, ly, pw, ph, 4);
+      ctx.fillStyle = 'rgba(10, 11, 18, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = accent;
+      ctx.fillText(label, 0, ly + 10.5);
+    } else {
+      // Dormant unlit stone crystal
+      ctx.fillStyle = '#3b3e4a';
+      ctx.beginPath();
+      ctx.moveTo(0, crystalY - 7);
+      ctx.lineTo(5, crystalY);
+      ctx.lineTo(0, crystalY + 7);
+      ctx.lineTo(-5, crystalY);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   // --- Obstacles (2.5D depth props) ---
@@ -2095,6 +2447,74 @@ export class GameRenderer {
     ctx.ellipse(0, 4, 34, 21, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Active Shrine Buff orbiting runic/energy ring underfoot
+    if (player.activeBuffs.length > 0) {
+      const primaryBuff = player.activeBuffs[0];
+      const buffColor = primaryBuff.color;
+      const buffPulse = 0.8 + 0.2 * Math.sin(time * 5.2);
+      const remainRatio = clamp(primaryBuff.timer / Math.max(0.001, primaryBuff.maxTimer), 0, 1);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Soft pulsing energy wash
+      const buffGlow = ctx.createRadialGradient(0, 4, 8, 0, 4, 42);
+      buffGlow.addColorStop(0, `${buffColor}42`);
+      buffGlow.addColorStop(0.65, `${buffColor}18`);
+      buffGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = buffGlow;
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 42, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating runic ring
+      ctx.save();
+      ctx.translate(0, 4);
+      ctx.scale(1, 0.64);
+      ctx.rotate(time * 1.9);
+      ctx.strokeStyle = buffColor;
+      ctx.globalAlpha = 0.78 * buffPulse;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([10, 7]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 32, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Remaining duration outer arc
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        4,
+        36,
+        23,
+        0,
+        -Math.PI * 0.5,
+        -Math.PI * 0.5 + Math.PI * 2 * remainRatio,
+      );
+      ctx.stroke();
+
+      // Orbiting energy motes (supports multiple stacked shrine buffs visibly!)
+      const orbCount = Math.max(3, player.activeBuffs.length * 2);
+      for (let i = 0; i < orbCount; i++) {
+        const b = player.activeBuffs[i % player.activeBuffs.length];
+        const a = time * 2.8 + (i * Math.PI * 2) / orbCount;
+        const ox = Math.cos(a) * 33;
+        const oy = 4 + Math.sin(a) * 20;
+        ctx.fillStyle = b.color;
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
     // Directional facing chevron arc on ground
     ctx.strokeStyle = `${cls.accentColor}cc`;
     ctx.lineWidth = 2.2;
@@ -2460,11 +2880,14 @@ export class GameRenderer {
       ctx.setLineDash([]);
       ctx.restore();
     } else if (isElite) {
+      const modColor = enemy.eliteModifier
+        ? ELITE_MODIFIER_META[enemy.eliteModifier].color
+        : '#d784ff';
       ctx.save();
       ctx.scale(1, 0.7);
       ctx.rotate(-time * 1.1);
-      ctx.strokeStyle = '#d784ff';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = modColor;
+      ctx.lineWidth = 2.4;
       ctx.setLineDash([8, 6]);
       ctx.beginPath();
       ctx.arc(0, 6, r * 1.28, 0, Math.PI * 2);
@@ -2547,18 +2970,38 @@ export class GameRenderer {
       ctx.fillRect(-bw * 0.5, by, bw * hpRatio, bh);
 
       if (isBoss || isElite) {
-        const prefix = isBoss ? '♛ ' : '★ ';
-        const label = `${prefix}Lv.${enemy.level} ${enemy.name}`;
+        const modMeta =
+          isElite && enemy.eliteModifier ? ELITE_MODIFIER_META[enemy.eliteModifier] : null;
         ctx.font = isBoss
           ? 'bold 12px "PingFang SC", "Microsoft YaHei", sans-serif'
           : 'bold 11px "PingFang SC", "Microsoft YaHei", sans-serif';
-        ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        ctx.strokeStyle = 'rgba(6, 6, 10, 0.92)';
+        ctx.strokeStyle = 'rgba(6, 6, 10, 0.94)';
         ctx.lineWidth = 3.2;
-        ctx.strokeText(label, 0, by - 4);
-        ctx.fillStyle = isBoss ? '#ffb454' : '#deb0ff';
-        ctx.fillText(label, 0, by - 4);
+
+        if (modMeta) {
+          const modTag = `★ [${modMeta.label}] `;
+          const rest = `Lv.${enemy.level} ${enemy.name}`;
+          const tagW = ctx.measureText(modTag).width;
+          const restW = ctx.measureText(rest).width;
+          const startX = -(tagW + restW) * 0.5;
+
+          ctx.textAlign = 'left';
+          ctx.strokeText(modTag, startX, by - 4);
+          ctx.fillStyle = modMeta.color;
+          ctx.fillText(modTag, startX, by - 4);
+
+          ctx.strokeText(rest, startX + tagW, by - 4);
+          ctx.fillStyle = '#deb0ff';
+          ctx.fillText(rest, startX + tagW, by - 4);
+        } else {
+          const prefix = isBoss ? '♛ ' : '★ ';
+          const label = `${prefix}Lv.${enemy.level} ${enemy.name}`;
+          ctx.textAlign = 'center';
+          ctx.strokeText(label, 0, by - 4);
+          ctx.fillStyle = isBoss ? '#ffb454' : '#deb0ff';
+          ctx.fillText(label, 0, by - 4);
+        }
       }
     }
 

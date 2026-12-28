@@ -3,17 +3,21 @@ import {
   INVENTORY_CAPACITY,
   MAX_LEVEL,
   QUEST_DEFINITIONS,
+  SHRINE_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONE_ORDER,
   ZONES,
 } from '../shared/config.ts';
 import type {
+  ActiveBuff,
   EnemyEntity,
   GameActions,
   HeroClassId,
   NpcEntity,
+  ShrineKind,
   SkillDefinition,
+  WorldInteractable,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
@@ -22,6 +26,12 @@ const CLASS_GLYPHS: Record<HeroClassId, string> = {
   warrior: '战',
   mage: '法',
   ranger: '影',
+};
+
+const SHRINE_GLYPHS: Record<ShrineKind, string> = {
+  frenzy: '狂',
+  haste: '疾',
+  fortune: '宝',
 };
 
 const ZONE_SHORT_NAMES: Record<ZoneId, string> = {
@@ -122,11 +132,16 @@ export class HudView {
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
   private readonly minimapCoordsEl: HTMLElement;
+  private readonly streakBannerEl: HTMLElement;
+  private readonly streakCountEl: HTMLElement;
+  private readonly streakRankEl: HTMLElement;
+  private readonly streakFillEl: HTMLElement;
 
   // Bottom-Center refs
   private readonly npcPromptBtn: HTMLButtonElement;
   private readonly npcPromptTextEl: HTMLElement;
   private readonly respawnPillEl: HTMLElement;
+  private readonly buffsStripEl: HTMLElement;
   private readonly hpLiquidEl: HTMLElement;
   private readonly hpValuesEl: HTMLElement;
   private readonly mpLiquidEl: HTMLElement;
@@ -151,7 +166,10 @@ export class HudView {
   private lastClassId: HeroClassId | null = null;
   private lastQuestSig = '';
   private lastNoticeSig = '';
+  private lastBuffSig = '';
   private lastMuted: boolean | null = null;
+  private maxStreakTimerSeen = 6;
+  private buffRefs: Map<ShrineKind, { timeEl: HTMLElement; fillEl: HTMLElement }> = new Map();
 
   constructor(container: HTMLElement, actions: GameActions) {
     this.container = container;
@@ -230,6 +248,16 @@ export class HudView {
             <button type="button" class="minimap-open-btn" data-role="minimap-btn">大地图 [M]</button>
           </div>
         </div>
+
+        <div class="streak-banner is-hidden" data-el="streak-banner">
+          <div class="streak-top">
+            <span class="streak-count tabular-nums" data-el="streak-count">3 连斩</span>
+            <span class="streak-rank" data-el="streak-rank">连击</span>
+          </div>
+          <div class="streak-bar-track">
+            <div class="streak-bar-fill" data-el="streak-fill"></div>
+          </div>
+        </div>
       </div>
 
       <div class="hud-bottom-center">
@@ -239,6 +267,8 @@ export class HudView {
           <span class="npc-keycap">F</span>
           <span data-el="npc-prompt-text"></span>
         </button>
+
+        <div class="buffs-strip is-hidden" data-el="buffs-strip"></div>
 
         <div class="action-console">
           <div class="globe-wrap globe-hp" title="生命值">
@@ -348,10 +378,15 @@ export class HudView {
     this.minimapCanvas = this.mustQuery('[data-el="minimap-canvas"]') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d');
     this.minimapCoordsEl = this.mustQuery('[data-el="minimap-coords"]');
+    this.streakBannerEl = this.mustQuery('[data-el="streak-banner"]');
+    this.streakCountEl = this.mustQuery('[data-el="streak-count"]');
+    this.streakRankEl = this.mustQuery('[data-el="streak-rank"]');
+    this.streakFillEl = this.mustQuery('[data-el="streak-fill"]');
 
     this.npcPromptBtn = this.mustQuery('[data-el="npc-prompt"]') as HTMLButtonElement;
     this.npcPromptTextEl = this.mustQuery('[data-el="npc-prompt-text"]');
     this.respawnPillEl = this.mustQuery('[data-el="respawn-pill"]');
+    this.buffsStripEl = this.mustQuery('[data-el="buffs-strip"]');
     this.hpLiquidEl = this.mustQuery('[data-el="hp-liquid"]');
     this.hpValuesEl = this.mustQuery('[data-el="hp-values"]');
     this.mpLiquidEl = this.mustQuery('[data-el="mp-liquid"]');
@@ -539,18 +574,14 @@ export class HudView {
     // 5. Notice feed (diff-guarded)
     this.renderNotices(state);
 
-    // 6. Minimap + coords
+    // 6. Minimap + coords + Kill Streak Banner
     this.minimapCoordsEl.textContent = `X:${Math.round(player.x)} Y:${Math.round(player.y)}`;
     this.drawMinimap(state);
+    this.renderKillStreak(state);
 
-    // 7. NPC prompt & Respawn pill
-    const nearestNpc = this.findNearestNpc(state, 130);
-    if (nearestNpc && state.activeModal === 'none') {
-      this.npcPromptBtn.classList.remove('is-hidden');
-      this.npcPromptTextEl.textContent = `与 ${nearestNpc.name} 交谈（${nearestNpc.title}）`;
-    } else {
-      this.npcPromptBtn.classList.add('is-hidden');
-    }
+    // 7. NPC / Interactable prompt, Active Buffs & Respawn pill
+    this.renderInteractPrompt(state);
+    this.renderActiveBuffs(player.activeBuffs);
 
     if (state.respawnBannerTimer > 0) {
       this.respawnPillEl.classList.remove('is-hidden');
@@ -775,7 +806,7 @@ export class HudView {
       .join('');
   }
 
-  private findNearestNpc(state: WorldState, maxDist: number): NpcEntity | null {
+  private findNearestNpc(state: WorldState, maxDist: number): { npc: NpcEntity; dist: number } | null {
     let best: NpcEntity | null = null;
     let bestD = maxDist;
     for (const npc of state.npcs) {
@@ -785,7 +816,137 @@ export class HudView {
         best = npc;
       }
     }
-    return best;
+    return best ? { npc: best, dist: bestD } : null;
+  }
+
+  private findNearestInteractable(
+    state: WorldState,
+    maxDist: number,
+  ): { item: WorldInteractable; dist: number } | null {
+    let best: WorldInteractable | null = null;
+    let bestD = maxDist;
+    for (const item of state.interactables) {
+      if (item.opened) continue;
+      const d = Math.hypot(item.x - state.player.x, item.y - state.player.y);
+      if (d <= bestD) {
+        bestD = d;
+        best = item;
+      }
+    }
+    return best ? { item: best, dist: bestD } : null;
+  }
+
+  private renderInteractPrompt(state: WorldState): void {
+    if (state.activeModal !== 'none') {
+      this.npcPromptBtn.classList.add('is-hidden');
+      return;
+    }
+
+    const nearNpc = this.findNearestNpc(state, 130);
+    const nearInter = this.findNearestInteractable(state, 115);
+
+    if (nearNpc && (!nearInter || nearNpc.dist <= nearInter.dist)) {
+      this.npcPromptBtn.classList.remove('is-hidden', 'is-interactable', 'is-chest');
+      this.npcPromptTextEl.textContent = `与 ${nearNpc.npc.name} 交谈（${nearNpc.npc.title}）`;
+      return;
+    }
+
+    if (nearInter) {
+      const { item } = nearInter;
+      this.npcPromptBtn.classList.remove('is-hidden');
+      this.npcPromptBtn.classList.toggle('is-chest', item.kind === 'chest');
+      this.npcPromptBtn.classList.toggle('is-interactable', item.kind === 'shrine');
+      if (item.kind === 'chest') {
+        this.npcPromptTextEl.textContent = `开启 ${item.name}`;
+      } else {
+        const meta = item.shrineKind ? SHRINE_META[item.shrineKind] : null;
+        this.npcPromptTextEl.textContent = meta
+          ? `激活 ${item.name}（${meta.description}）`
+          : `激活 ${item.name}`;
+      }
+      return;
+    }
+
+    this.npcPromptBtn.classList.add('is-hidden');
+  }
+
+  private renderActiveBuffs(buffs: ActiveBuff[]): void {
+    const active = buffs.filter((b) => b.timer > 0);
+    if (active.length === 0) {
+      if (this.lastBuffSig !== '') {
+        this.lastBuffSig = '';
+        this.buffRefs.clear();
+        this.buffsStripEl.innerHTML = '';
+        this.buffsStripEl.classList.add('is-hidden');
+      }
+      return;
+    }
+
+    this.buffsStripEl.classList.remove('is-hidden');
+    const sig = active.map((b) => b.kind).join('|');
+    if (sig !== this.lastBuffSig) {
+      this.lastBuffSig = sig;
+      this.buffRefs.clear();
+      this.buffsStripEl.innerHTML = '';
+
+      for (const buff of active) {
+        const pill = document.createElement('div');
+        pill.className = 'buff-pill';
+        pill.style.setProperty('--buff-color', buff.color);
+        pill.title = `${buff.name}：${buff.description}`;
+        pill.innerHTML = `
+          <span class="buff-glyph">${SHRINE_GLYPHS[buff.kind]}</span>
+          <span class="buff-name">${escapeHtml(buff.name)}</span>
+          <span class="buff-time tabular-nums"></span>
+          <span class="buff-bar-track"><span class="buff-bar-fill"></span></span>
+        `;
+        this.buffsStripEl.appendChild(pill);
+        this.buffRefs.set(buff.kind, {
+          timeEl: pill.querySelector('.buff-time') as HTMLElement,
+          fillEl: pill.querySelector('.buff-bar-fill') as HTMLElement,
+        });
+      }
+    }
+
+    for (const buff of active) {
+      const ref = this.buffRefs.get(buff.kind);
+      if (!ref) continue;
+      ref.timeEl.textContent = `${Math.ceil(buff.timer)}s`;
+      const pct = Math.max(0, Math.min(100, (buff.timer / Math.max(0.1, buff.maxTimer)) * 100));
+      ref.fillEl.style.width = `${pct.toFixed(1)}%`;
+    }
+  }
+
+  private renderKillStreak(state: WorldState): void {
+    const { killStreak, killStreakTimer } = state.player;
+    if (killStreak < 3 || killStreakTimer <= 0) {
+      this.streakBannerEl.classList.add('is-hidden');
+      this.maxStreakTimerSeen = 6;
+      return;
+    }
+
+    if (killStreakTimer > this.maxStreakTimerSeen) {
+      this.maxStreakTimerSeen = killStreakTimer;
+    }
+
+    let rankLabel = '连击';
+    let rankClass = 'rank-1';
+    if (killStreak >= 30) {
+      rankLabel = '毁天灭地';
+      rankClass = 'rank-4';
+    } else if (killStreak >= 15) {
+      rankLabel = '无双';
+      rankClass = 'rank-3';
+    } else if (killStreak >= 8) {
+      rankLabel = '屠戮';
+      rankClass = 'rank-2';
+    }
+
+    this.streakBannerEl.className = `streak-banner ${rankClass}`;
+    this.streakCountEl.textContent = `${killStreak} 连斩`;
+    this.streakRankEl.textContent = rankLabel;
+    const pct = Math.max(0, Math.min(100, (killStreakTimer / Math.max(1, this.maxStreakTimerSeen)) * 100));
+    this.streakFillEl.style.width = `${pct.toFixed(1)}%`;
   }
 
   private syncMuteState(): void {
@@ -873,8 +1034,48 @@ export class HudView {
       ctx.fill();
     }
 
-    // 5. Loot beacons (epic & legendary)
+    // 4b. Unopened World Interactables (Chests & Shrines)
     const pulse = 0.65 + 0.35 * Math.sin(state.time * 6);
+    for (const inter of state.interactables) {
+      if (inter.opened) continue;
+      const ix = inter.x * sx;
+      const iy = inter.y * sy;
+
+      if (inter.kind === 'chest') {
+        ctx.save();
+        ctx.translate(ix, iy);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = '#ffd85e';
+        ctx.strokeStyle = '#fff9d6';
+        ctx.lineWidth = 1;
+        ctx.fillRect(-3, -3, 6, 6);
+        ctx.strokeRect(-3, -3, 6, 6);
+        ctx.restore();
+      } else {
+        const shrineColor = (inter.shrineKind && SHRINE_META[inter.shrineKind]?.color) || '#4de0ff';
+        const rOuter = 4.6 + pulse * 0.9;
+        const rInner = 1.8;
+        ctx.save();
+        ctx.translate(ix, iy);
+        ctx.fillStyle = shrineColor;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const r = i % 2 === 0 ? rOuter : rInner;
+          const a = (i * Math.PI) / 4;
+          if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 5. Loot beacons (epic & legendary)
     for (const loot of state.loots) {
       if (loot.kind !== 'equipment' || !loot.item) continue;
       if (loot.item.rarity === 'legendary') {

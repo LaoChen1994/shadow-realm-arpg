@@ -88,6 +88,10 @@ function bootstrap(): void {
       sound.unlock();
       return engine.enhanceEquipped(slot);
     },
+    reforgeEquipped: (slot) => {
+      sound.unlock();
+      return engine.reforgeEquipped(slot);
+    },
     buyPotion: (kind, qty) => {
       sound.unlock();
       return engine.buyPotion(kind, qty);

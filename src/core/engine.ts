@@ -9,11 +9,13 @@ import {
   QUEST_DEFINITIONS,
   RARITY_META,
   RARITY_ORDER,
+  SHRINE_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
   ZONE_ORDER,
   expForLevel,
+  getReforgeCost,
   getZoneAt,
 } from '../shared/config.ts';
 import type {
@@ -32,6 +34,7 @@ import type {
   SavePayload,
   SoundEvent,
   WaypointEntity,
+  WorldInteractable,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
@@ -53,9 +56,12 @@ import {
   enhanceItem,
   generateEquipment,
   getEnhanceCost,
+  reforgeItemAffixes,
+  rollChestDrops,
 } from './loot.ts';
 import {
   createInitialCamps,
+  createInitialInteractables,
   generateWorldObstacles,
   populateInitialEnemies,
   resolveObstacleCollisions,
@@ -203,6 +209,10 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     bossKills: 0,
     legendaryDrops: 0,
     unlockedWaypoints: ['sanctuary'],
+    activeBuffs: [],
+    killStreak: 0,
+    killStreakTimer: 0,
+    bestKillStreak: 0,
   };
 }
 
@@ -258,6 +268,7 @@ export class GameEngine implements GameActions {
       npcs: INITIAL_NPCS.map((n) => ({ ...n })),
       waypoints: buildWaypoints(),
       obstacles,
+      interactables: createInitialInteractables(),
       camps,
       quests: createInitialQuests(),
       notices: [],
@@ -351,11 +362,15 @@ export class GameEngine implements GameActions {
 
       const fresh = this.createWorldState(parsed.player.classId, true);
       const savedPlayer = parsed.player;
+      const savedBuffs = Array.isArray(savedPlayer.activeBuffs)
+        ? savedPlayer.activeBuffs.filter((b) => b && b.timer > 0)
+        : [];
       const stats = computePlayerStats({
         classId: savedPlayer.classId,
         level: savedPlayer.level,
         attrs: savedPlayer.attrs,
         equipment: savedPlayer.equipment ?? {},
+        activeBuffs: savedBuffs,
       });
 
       const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)
@@ -368,6 +383,12 @@ export class GameEngine implements GameActions {
         inventory: Array.isArray(savedPlayer.inventory) ? savedPlayer.inventory : [],
         skillCooldowns: savedPlayer.skillCooldowns ?? {},
         unlockedWaypoints: unlocked,
+        activeBuffs: savedBuffs,
+        killStreak: typeof savedPlayer.killStreak === 'number' ? savedPlayer.killStreak : 0,
+        killStreakTimer:
+          typeof savedPlayer.killStreakTimer === 'number' ? savedPlayer.killStreakTimer : 0,
+        bestKillStreak:
+          typeof savedPlayer.bestKillStreak === 'number' ? savedPlayer.bestKillStreak : 0,
         vx: 0,
         vy: 0,
         hitFlash: 0,
@@ -784,6 +805,106 @@ export class GameEngine implements GameActions {
     return { ok: false, message: msg };
   }
 
+  public reforgeEquipped(slot: EquipSlot): { ok: boolean; message: string } {
+    const player = this.state.player;
+    const item = player.equipment[slot];
+    if (!item) {
+      return { ok: false, message: '该部位尚未穿戴装备。' };
+    }
+
+    const cost = getReforgeCost(item.level, item.rarity);
+    if (player.gold < cost) {
+      return { ok: false, message: `金币不足！本次重铸需要 ${cost} 金币。` };
+    }
+
+    player.gold -= cost;
+    const reforged = reforgeItemAffixes(item);
+    player.equipment[slot] = reforged;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'enhance_ok');
+    const msg = `重铸完成！「${reforged.name}」词条已刷新（战力 ${reforged.powerScore}）`;
+    pushNotice(this.state, msg, 'gold');
+    this.saveGame();
+    return { ok: true, message: msg };
+  }
+
+  private activateInteractable(inter: WorldInteractable): boolean {
+    if (inter.opened) return false;
+    const player = this.state.player;
+
+    inter.opened = true;
+    inter.respawnTimer = inter.respawnDelay;
+
+    if (inter.kind === 'chest') {
+      const hasFortune = player.activeBuffs.some(
+        (b) => b.kind === 'fortune' && b.timer > 0,
+      );
+      const drops = rollChestDrops(inter.zone, inter.x, inter.y, hasFortune);
+      let hasLegendary = false;
+      for (const drop of drops) {
+        this.state.loots.push(drop);
+        if (drop.kind === 'equipment' && drop.item?.rarity === 'legendary') {
+          hasLegendary = true;
+          player.legendaryDrops += 1;
+        }
+      }
+      pushSound(this.state, hasLegendary ? 'loot_legendary' : 'loot_rare');
+      spawnParticles(this.state, inter.x, inter.y, '#ffd859', 22, 150, 5);
+      spawnFloatingText(this.state, inter.x, inter.y - 30, '开启秘境宝箱!', '#ffe27a', 1.25);
+      pushNotice(
+        this.state,
+        hasLegendary
+          ? `开启「${inter.name}」，爆出了传奇暗金宝物！`
+          : `开启「${inter.name}」，满地金币与装备等你拾取！`,
+        hasLegendary ? 'legendary' : 'gold',
+      );
+      this.state.screenShake = Math.max(this.state.screenShake, 0.16);
+      return true;
+    }
+
+    if (inter.kind === 'shrine' && inter.shrineKind) {
+      const meta = SHRINE_META[inter.shrineKind];
+      const existing = player.activeBuffs.find((b) => b.kind === inter.shrineKind);
+      if (existing) {
+        existing.timer = meta.duration;
+        existing.maxTimer = meta.duration;
+      } else {
+        player.activeBuffs.push({
+          kind: inter.shrineKind,
+          name: meta.name,
+          description: meta.description,
+          color: meta.color,
+          timer: meta.duration,
+          maxTimer: meta.duration,
+        });
+      }
+      this.recomputePlayerStats(false);
+      pushSound(this.state, 'level_up');
+      pushSound(this.state, 'teleport');
+      this.state.effects.push({
+        id: nextEngineId('efx'),
+        kind: 'level_up',
+        x: inter.x,
+        y: inter.y,
+        radius: 105,
+        color: meta.color,
+        timer: 0.8,
+        maxTimer: 0.8,
+        fromPlayer: true,
+      });
+      spawnParticles(this.state, inter.x, inter.y, meta.color, 24, 155, 5);
+      spawnFloatingText(this.state, inter.x, inter.y - 36, meta.name, meta.color, 1.3);
+      pushNotice(
+        this.state,
+        `激活「${meta.name}」：${meta.description}（持续 ${meta.duration} 秒）`,
+        'gold',
+      );
+      return true;
+    }
+
+    return false;
+  }
+
   public buyPotion(kind: 'hp' | 'mp', qty: number): boolean {
     if (qty <= 0) return false;
     const player = this.state.player;
@@ -902,6 +1023,12 @@ export class GameEngine implements GameActions {
       }
     }
 
+    for (const inter of this.state.interactables) {
+      if (!inter.opened && Math.hypot(inter.x - player.x, inter.y - player.y) <= 115) {
+        return this.activateInteractable(inter);
+      }
+    }
+
     return false;
   }
 
@@ -916,6 +1043,20 @@ export class GameEngine implements GameActions {
           this.pickupLootById(loot.id);
         } else {
           this.state.moveTarget = { x: loot.x, y: loot.y };
+          this.state.selectedTargetId = null;
+        }
+        return;
+      }
+    }
+
+    // 1.5. Check clicked unopened chest or shrine
+    for (const inter of this.state.interactables) {
+      if (inter.opened) continue;
+      if (Math.hypot(worldX - inter.x, worldY - inter.y) <= inter.radius + 26) {
+        if (Math.hypot(player.x - inter.x, player.y - inter.y) <= 165) {
+          this.activateInteractable(inter);
+        } else {
+          this.state.moveTarget = { x: inter.x, y: inter.y };
           this.state.selectedTargetId = null;
         }
         return;
@@ -1133,6 +1274,30 @@ export class GameEngine implements GameActions {
       }
     }
 
+    // Tick active shrine buffs; recompute stats if any expire
+    if (player.activeBuffs.length > 0) {
+      let expired = false;
+      for (let i = player.activeBuffs.length - 1; i >= 0; i -= 1) {
+        player.activeBuffs[i].timer -= clampedDt;
+        if (player.activeBuffs[i].timer <= 0) {
+          player.activeBuffs.splice(i, 1);
+          expired = true;
+        }
+      }
+      if (expired) {
+        this.recomputePlayerStats(false);
+      }
+    }
+
+    // Tick kill streak decay timer
+    if (player.killStreak > 0) {
+      player.killStreakTimer -= clampedDt;
+      if (player.killStreakTimer <= 0) {
+        player.killStreak = 0;
+        player.killStreakTimer = 0;
+      }
+    }
+
     // Player movement & combat controls when no modal blocks input
     if (this.state.activeModal === 'none') {
       const ix = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -1231,6 +1396,14 @@ export class GameEngine implements GameActions {
         spawnFloatingText(this.state, wp.x, wp.y - 38, `解锁传送阵：${wp.name}`, '#ffe27a', 1.2);
         pushNotice(this.state, `已激活「${wp.name}」传送古阵！按 M 可随时传送。`, 'gold');
         this.saveGame();
+      }
+    }
+
+    // Auto-trigger unopened chests & shrines when walking directly onto them
+    for (const inter of this.state.interactables) {
+      if (inter.opened) continue;
+      if (Math.hypot(player.x - inter.x, player.y - inter.y) <= 52) {
+        this.activateInteractable(inter);
       }
     }
 
@@ -1399,25 +1572,63 @@ export class GameEngine implements GameActions {
           amulet: { rarity: 'epic' },
           ring: { rarity: 'legendary' },
         });
+        const frenzyMeta = SHRINE_META.frenzy;
+        this.state.player.activeBuffs = [
+          {
+            kind: 'frenzy',
+            name: frenzyMeta.name,
+            description: frenzyMeta.description,
+            color: frenzyMeta.color,
+            timer: 18,
+            maxTimer: frenzyMeta.duration,
+          },
+        ];
+        this.state.player.killStreak = 18;
+        this.state.player.killStreakTimer = 5.4;
+        this.state.player.bestKillStreak = 18;
+        this.state.player.stats = computePlayerStats(this.state.player);
         this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.84);
         this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.72);
         this.state.currentZone = 'darkwood';
         this.state.zoneBanner = null;
 
-        // Place active darkwood enemies around the battle
+        // Stage unopened shrine & chest nearby for M2 visual QA
+        const dwShrine = this.state.interactables.find((i) => i.id === 'shrine_dw_1');
+        if (dwShrine) {
+          dwShrine.x = px - 125;
+          dwShrine.y = py - 88;
+          dwShrine.opened = false;
+          dwShrine.respawnTimer = 0;
+        }
+        const dwChest = this.state.interactables.find((i) => i.id === 'chest_dw_1');
+        if (dwChest) {
+          dwChest.x = px + 62;
+          dwChest.y = py - 118;
+          dwChest.opened = false;
+          dwChest.respawnTimer = 0;
+        }
+
+        // Place active darkwood enemies + a molten elite around the battle
+        const moltenElite = spawnEnemyFromTemplate('cursed_knight', px + 175, py - 35, 'molten');
+        moltenElite.zone = 'darkwood';
+        moltenElite.hp = Math.round(moltenElite.maxHp * 0.58);
+        moltenElite.hitFlash = 0.14;
+
         const battleCoords: Array<[string, number, number, number]> = [
-          ['wolf', px + 165, py - 45, 0.55],
-          ['goblin', px + 215, py + 35, 0.4],
-          ['wolf', px + 145, py + 95, 0.7],
-          ['goblin', px + 260, py - 20, 0.65],
-          ['goblin', px - 120, py + 75, 0.8],
+          ['goblin', px + 220, py + 38, 0.42],
+          ['wolf', px + 148, py + 95, 0.7],
+          ['goblin', px + 265, py - 18, 0.65],
+          ['wolf', px - 115, py + 78, 0.8],
         ];
-        const stagedEnemies = battleCoords.map(([tplId, ex, ey, hpRatio]) => {
-          const e = spawnEnemyFromTemplate(tplId, ex, ey);
-          e.hp = Math.round(e.maxHp * hpRatio);
-          e.hitFlash = 0.12;
-          return e;
-        });
+        const stagedEnemies = [
+          moltenElite,
+          ...battleCoords.map(([tplId, ex, ey, hpRatio]) => {
+            const e = spawnEnemyFromTemplate(tplId, ex, ey);
+            e.hp = Math.round(e.maxHp * hpRatio);
+            e.hitFlash = 0.12;
+            return e;
+          }),
+        ];
         this.state.enemies.push(...stagedEnemies);
         this.state.selectedTargetId = stagedEnemies[0].id;
 

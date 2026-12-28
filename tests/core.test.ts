@@ -7,9 +7,11 @@ import {
   QUEST_DEFINITIONS,
   RARITY_META,
   RARITY_ORDER,
+  SHRINE_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
+  getReforgeCost,
 } from '../src/shared/config.ts';
 import type { InputState, QaSceneId } from '../src/shared/types.ts';
 import {
@@ -19,10 +21,13 @@ import {
   generateEquipment,
   getEnhanceCost,
   getEnhanceSuccessRate,
+  reforgeItemAffixes,
+  rollChestDrops,
   rollMonsterDrops,
 } from '../src/core/loot.ts';
 import {
   createInitialCamps,
+  createInitialInteractables,
   generateWorldObstacles,
   resolveObstacleCollisions,
   spawnEnemyFromTemplate,
@@ -557,6 +562,11 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(st.effects.length).toBeGreaterThanOrEqual(2);
         expect(st.projectiles.length).toBeGreaterThanOrEqual(1);
         expect(st.floatingTexts.length).toBeGreaterThanOrEqual(2);
+        expect(st.player.activeBuffs.some((b) => b.kind === 'frenzy')).toBe(true);
+        expect(st.player.killStreak).toBe(18);
+        expect(st.enemies.some((e) => e.eliteModifier === 'molten')).toBe(true);
+        expect(st.interactables.some((i) => i.id === 'shrine_dw_1' && !i.opened)).toBe(true);
+        expect(st.interactables.some((i) => i.id === 'chest_dw_1' && !i.opened)).toBe(true);
       }
 
       if (scene === 'loot') {
@@ -590,5 +600,178 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(boss!.telegraph).toBeDefined();
       }
     }
+  });
+});
+
+describe('M2: Reforge, Shrines, Chests, Kill Streaks & Elite Modifiers', () => {
+  it('reforges item affixes cleanly via reforgeItemAffixes and engine.reforgeEquipped', () => {
+    let leg = generateEquipment(12, 'legendary', 'weapon', makeSeededRng(101));
+    leg = enhanceItem(leg, () => 0).item;
+    leg = enhanceItem(leg, () => 0).item;
+
+    const reforged = reforgeItemAffixes(leg, makeSeededRng(999));
+    expect(reforged.id).toBe(leg.id);
+    expect(reforged.name).toBe(leg.name);
+    expect(reforged.slot).toBe(leg.slot);
+    expect(reforged.rarity).toBe('legendary');
+    expect(reforged.level).toBe(leg.level);
+    expect(reforged.enhanceLevel).toBe(2);
+    expect(reforged.baseStat).toEqual(leg.baseStat);
+    expect(reforged.legendaryEffect).toBe(leg.legendaryEffect);
+    expect(reforged.affixes.length).toBe(4);
+    expect(reforged.powerScore).toBe(calculateItemPower(reforged));
+
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+    st.player.equipment.weapon = leg;
+    st.player.gold = 2000;
+    const cost = getReforgeCost(leg.level, leg.rarity);
+
+    const res = engine.reforgeEquipped('weapon');
+    expect(res.ok).toBe(true);
+    expect(st.player.gold).toBe(2000 - cost);
+    expect(st.player.equipment.weapon?.id).toBe(leg.id);
+    expect(st.player.equipment.weapon?.enhanceLevel).toBe(2);
+  });
+
+  it('activates shrines & chests, applies buff stat boosts, expires buffs, and respawns interactables', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+
+    expect(st.interactables.length).toBe(createInitialInteractables().length);
+
+    // Chest drop verification
+    const chestDrops = rollChestDrops('bonegrave', 1000, 2200, true, makeSeededRng(42));
+    expect(chestDrops.filter((d) => d.kind === 'gold').length).toBeGreaterThanOrEqual(2);
+    expect(chestDrops.some((d) => d.kind === 'equipment')).toBe(true);
+
+    // Walk onto frenzy shrine -> activates buff & boosts atk + atkSpeed
+    const baseAtk = st.player.stats.atk;
+    const baseAtkSpeed = st.player.stats.atkSpeed;
+    const shrine = st.interactables.find((i) => i.shrineKind === 'frenzy')!;
+    st.player.x = shrine.x;
+    st.player.y = shrine.y;
+    engine.update(0.05, IDLE_INPUT);
+
+    expect(shrine.opened).toBe(true);
+    expect(st.player.activeBuffs.some((b) => b.kind === 'frenzy')).toBe(true);
+    expect(st.player.stats.atk).toBeGreaterThan(baseAtk);
+    expect(st.player.stats.atkSpeed).toBeGreaterThanOrEqual(baseAtkSpeed + 29);
+
+    // Haste buff boosts moveSpeed & CDR
+    const hasteShrine = st.interactables.find((i) => i.shrineKind === 'haste')!;
+    const speedBeforeHaste = st.player.stats.moveSpeed;
+    st.player.x = hasteShrine.x;
+    st.player.y = hasteShrine.y;
+    engine.update(0.05, IDLE_INPUT);
+    expect(st.player.stats.moveSpeed).toBeGreaterThan(speedBeforeHaste);
+    expect(st.player.stats.cdr).toBeGreaterThanOrEqual(30);
+
+    // Open chest by clicking when nearby
+    const chest = st.interactables.find((i) => i.kind === 'chest')!;
+    st.player.x = chest.x + 30;
+    st.player.y = chest.y;
+    const lootsBefore = st.loots.length;
+    engine.handleWorldClick(chest.x, chest.y);
+    expect(chest.opened).toBe(true);
+    expect(st.loots.length).toBeGreaterThan(lootsBefore);
+
+    // Buff expiration recomputes stats back down
+    for (const buff of st.player.activeBuffs) {
+      buff.timer = 0.02;
+    }
+    engine.update(0.05, IDLE_INPUT);
+    expect(st.player.activeBuffs.length).toBe(0);
+    expect(st.player.stats.atk).toBe(baseAtk);
+
+    // Respawn interactable once timer reaches 0
+    chest.respawnTimer = 0.02;
+    updateWorldCampsAndEnemies(st, 0.05, () => {}, () => {});
+    expect(chest.opened).toBe(false);
+
+    // Fortune buff increases monster gold drops
+    const gob = spawnEnemyFromTemplate('goblin', 2000, 600);
+    const normalGold = rollMonsterDrops(gob, makeSeededRng(77), false)
+      .filter((d) => d.kind === 'gold')
+      .reduce((acc, d) => acc + (d.amount ?? 0), 0);
+    const fortuneGold = rollMonsterDrops(gob, makeSeededRng(77), true)
+      .filter((d) => d.kind === 'gold')
+      .reduce((acc, d) => acc + (d.amount ?? 0), 0);
+    expect(fortuneGold).toBeGreaterThan(normalGold);
+    expect(SHRINE_META.fortune.duration).toBeGreaterThan(0);
+  });
+
+  it('tracks kill streak milestones and decays streak when timer expires', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage');
+    const st = engine.getState();
+
+    st.enemies = [];
+    for (let i = 0; i < 5; i += 1) {
+      const g = spawnEnemyFromTemplate('goblin', 2100 + i * 15, 760);
+      g.hp = 1;
+      st.enemies.push(g);
+      damageEnemy(st, g, 4, { rng: makeSeededRng(50 + i) });
+    }
+
+    expect(st.player.killStreak).toBe(5);
+    expect(st.player.bestKillStreak).toBe(5);
+    expect(st.player.killStreakTimer).toBe(6.0);
+    expect(st.notices.some((n) => n.text.includes('连斩 x5'))).toBe(true);
+
+    // Decay streak to 0 after timer elapses
+    st.player.killStreakTimer = 0.02;
+    engine.update(0.05, IDLE_INPUT);
+    expect(st.player.killStreak).toBe(0);
+    expect(st.player.bestKillStreak).toBe(5);
+  });
+
+  it('applies elite modifiers (fortified, vampiric, molten) accurately', () => {
+    const baseKnight = spawnEnemyFromTemplate('cursed_knight', 1000, 2600, 'molten');
+    const fortifiedKnight = spawnEnemyFromTemplate('cursed_knight', 1000, 2600, 'fortified');
+    expect(fortifiedKnight.eliteModifier).toBe('fortified');
+    expect(fortifiedKnight.maxHp).toBeGreaterThan(baseKnight.maxHp);
+    expect(fortifiedKnight.def).toBeGreaterThan(baseKnight.def);
+
+    // Normal & boss do not get eliteModifier
+    expect(spawnEnemyFromTemplate('goblin', 2000, 600).eliteModifier).toBeUndefined();
+    expect(spawnEnemyFromTemplate('abyss_lord', 3840, 3860).eliteModifier).toBeUndefined();
+
+    // Molten death triggers fiery boss_slam explosion & hurts adjacent player
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+    grantExpAndCheckLevelUp(st, 3000);
+    st.player.x = 2200;
+    st.player.y = 760;
+    st.currentZone = 'darkwood';
+    const hpBeforeBlast = st.player.hp;
+
+    const molten = spawnEnemyFromTemplate('cursed_knight', 2240, 760, 'molten');
+    molten.hp = 1;
+    st.enemies = [molten];
+    damageEnemy(st, molten, 5, { rng: makeSeededRng(123) });
+
+    expect(st.effects.some((efx) => efx.kind === 'boss_slam')).toBe(true);
+    expect(st.player.hp).toBeLessThan(hpBeforeBlast);
+
+    // Vampiric elite heals when hitting player
+    const vamp = spawnEnemyFromTemplate('cursed_knight', 2240, 760, 'vampiric');
+    vamp.hp = Math.round(vamp.maxHp * 0.5);
+    vamp.attackTimer = 0;
+    const vampHpBefore = vamp.hp;
+    st.enemies = [vamp];
+
+    updateWorldCampsAndEnemies(
+      st,
+      0.05,
+      (e, dmg) => {
+        damagePlayer(st, e, dmg);
+      },
+      () => {},
+    );
+    expect(vamp.hp).toBeGreaterThan(vampHpBefore);
   });
 });

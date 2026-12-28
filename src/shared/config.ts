@@ -1,4 +1,5 @@
 import type {
+  EliteModifier,
   EnemyTemplate,
   EquipSlot,
   HeroClassConfig,
@@ -6,8 +7,10 @@ import type {
   ItemRarity,
   NpcEntity,
   QuestDefinition,
+  ShrineKind,
   SpawnCamp,
   StatKey,
+  WorldInteractable,
   ZoneConfig,
   ZoneId,
 } from './types.ts';
@@ -801,4 +804,60 @@ export function getZoneAt(x: number, y: number): ZoneId {
   if (y < 2000 && x >= 1500) return 'darkwood';
   if (x < 2100 && y >= 1500) return 'bonegrave';
   return 'lavacavern';
+}
+
+export const ELITE_MODIFIER_META: Record<
+  EliteModifier,
+  { label: string; color: string; description: string }
+> = {
+  frenzied: { label: '狂暴', color: '#ff6347', description: '攻击速度与伤害大幅提升' },
+  vampiric: { label: '嗜血', color: '#e84393', description: '攻击附带生命汲取' },
+  swift: { label: '迅捷', color: '#45d9ff', description: '移动速度极快' },
+  fortified: { label: '坚韧', color: '#f5c542', description: '生命上限与护甲大幅强化' },
+  molten: { label: '炽焰', color: '#ff8a1f', description: '死亡时引爆烈焰冲击波' },
+};
+
+export const SHRINE_META: Record<
+  ShrineKind,
+  { name: string; description: string; color: string; duration: number }
+> = {
+  frenzy: {
+    name: '狂暴神坛',
+    description: '攻击力 +35%，攻击速度 +30%',
+    color: '#ff5c38',
+    duration: 24,
+  },
+  haste: {
+    name: '疾风神坛',
+    description: '移动速度 +32%，冷却缩减 +30%',
+    color: '#4de0ff',
+    duration: 24,
+  },
+  fortune: {
+    name: '寻宝神坛',
+    description: '金币与高品质爆率大幅提升',
+    color: '#ffd24d',
+    duration: 30,
+  },
+};
+
+export const INITIAL_INTERACTABLES: Omit<WorldInteractable, 'opened' | 'respawnTimer'>[] = [
+  // Darkwood
+  { id: 'chest_dw_1', kind: 'chest', zone: 'darkwood', name: '暗林秘境宝箱', x: 2560, y: 420, radius: 24, respawnDelay: 45 },
+  { id: 'chest_dw_2', kind: 'chest', zone: 'darkwood', name: '古树藏宝箱', x: 3320, y: 1280, radius: 24, respawnDelay: 50 },
+  { id: 'shrine_dw_1', kind: 'shrine', shrineKind: 'frenzy', zone: 'darkwood', name: '狂暴神坛', x: 2680, y: 1020, radius: 26, respawnDelay: 55 },
+  // Bonegrave
+  { id: 'chest_bg_1', kind: 'chest', zone: 'bonegrave', name: '亡灵祭坛宝箱', x: 1480, y: 2120, radius: 24, respawnDelay: 50 },
+  { id: 'chest_bg_2', kind: 'chest', zone: 'bonegrave', name: '王座圣物箱', x: 1180, y: 3680, radius: 24, respawnDelay: 55 },
+  { id: 'shrine_bg_1', kind: 'shrine', shrineKind: 'haste', zone: 'bonegrave', name: '疾风神坛', x: 540, y: 3040, radius: 26, respawnDelay: 55 },
+  // Lava Cavern
+  { id: 'chest_lc_1', kind: 'chest', zone: 'lavacavern', name: '黑曜魔窟宝箱', x: 3420, y: 2320, radius: 24, respawnDelay: 55 },
+  { id: 'chest_lc_2', kind: 'chest', zone: 'lavacavern', name: '深渊宝藏箱', x: 2560, y: 3820, radius: 24, respawnDelay: 60 },
+  { id: 'shrine_lc_1', kind: 'shrine', shrineKind: 'fortune', zone: 'lavacavern', name: '寻宝神坛', x: 3360, y: 3320, radius: 26, respawnDelay: 60 },
+];
+
+export function getReforgeCost(level: number, rarity: ItemRarity): number {
+  const rarityMult =
+    rarity === 'legendary' ? 2.4 : rarity === 'epic' ? 1.7 : rarity === 'rare' ? 1.25 : 1.0;
+  return Math.floor((35 + level * 14) * rarityMult);
 }
