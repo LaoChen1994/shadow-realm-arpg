@@ -12,6 +12,7 @@ import {
   MP_POTION_COST,
   QUEST_DEFINITIONS,
   RARITY_META,
+  SHRINE_META,
   SLOT_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -246,7 +247,12 @@ export class ModalView {
           .map((e) => e.templateId)
           .sort()
           .join(',');
-        return `map|${state.currentZone}|${wpSig}|${bossAlive}`;
+        const interSig = state.interactables
+          .filter((i) => !i.opened)
+          .map((i) => i.id)
+          .sort()
+          .join(',');
+        return `map|${state.currentZone}|${wpSig}|${bossAlive}|${interSig}`;
       }
     }
   }
@@ -474,6 +480,8 @@ export class ModalView {
       ? this.renderItemInspector(selectedItem, selectedIsEquipped, player.equipment[selectedItem.slot])
       : `<div class="inspector-card"><div class="inspector-empty">点击左侧已穿戴装备或背包格子查看属性与战力对比</div></div>`;
 
+    const bestUpgrades = this.findBestUpgrades(player);
+
     return this.wrapModal(
       '背包与装备',
       `
@@ -495,6 +503,9 @@ export class ModalView {
             </div>
             <div class="bag-grid">${bagCells.join('')}</div>
             <div class="bag-toolbar">
+              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-upgrade" data-action="equip-best" ${bestUpgrades.length === 0 ? 'disabled' : ''}>
+                一键换强装${bestUpgrades.length > 0 ? ` (${bestUpgrades.length})` : ''}
+              </button>
               <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common">一键回收白装</button>
               <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic">回收白+蓝装</button>
             </div>
@@ -507,6 +518,24 @@ export class ModalView {
         </div>
       `,
     );
+  }
+
+  private findBestUpgrades(player: WorldState['player']): EquipmentItem[] {
+    const chosen: EquipmentItem[] = [];
+    for (const slot of EQUIP_SLOTS) {
+      const currentPower = player.equipment[slot]?.powerScore ?? -1;
+      let best: EquipmentItem | null = null;
+      for (const item of player.inventory) {
+        if (item.slot !== slot) continue;
+        if (item.powerScore > currentPower && (!best || item.powerScore > best.powerScore)) {
+          best = item;
+        }
+      }
+      if (best) {
+        chosen.push(best);
+      }
+    }
+    return chosen;
   }
 
   private renderItemInspector(
@@ -1178,6 +1207,29 @@ export class ModalView {
       })
       .join('');
 
+    const interactablePins = state.interactables
+      .filter((it) => !it.opened)
+      .map((it) => {
+        const left = toPct(it.x, WORLD_WIDTH);
+        const top = toPct(it.y, WORLD_HEIGHT);
+        if (it.kind === 'chest') {
+          return `
+            <div class="map-inter-pin map-chest-pin" style="left:${left}%; top:${top}%" title="${escapeHtml(it.name)}">
+              <span class="map-chest-diamond"></span>
+            </div>
+          `;
+        }
+        const shrineMeta = it.shrineKind ? SHRINE_META[it.shrineKind] : null;
+        const shrineColor = shrineMeta?.color ?? '#4de0ff';
+        const tip = shrineMeta ? `${it.name}（${shrineMeta.description}）` : it.name;
+        return `
+          <div class="map-inter-pin map-shrine-pin" style="left:${left}%; top:${top}%; --shrine-color:${shrineColor}" title="${escapeHtml(tip)}">
+            <span class="map-shrine-star"></span>
+          </div>
+        `;
+      })
+      .join('');
+
     const playerLeft = toPct(player.x, WORLD_WIDTH);
     const playerTop = toPct(player.y, WORLD_HEIGHT);
 
@@ -1219,11 +1271,12 @@ export class ModalView {
           <div>
             <div class="section-heading">
               <span>无缝开放世界全景</span>
-              <span style="font-weight:500; color:var(--text-muted)">绿点：当前位置 · 红印：世界首领</span>
+              <span style="font-weight:500; color:var(--text-muted)">绿点: 自身 · 红印: 首领 · 金菱: 秘境宝箱 · 彩星: 上古神坛</span>
             </div>
             <div class="worldmap-canvas-wrap">
               ${zoneRects}
               ${roadsSvg}
+              ${interactablePins}
               ${waypointPins}
               ${bossPins}
               <div class="map-player-dot" data-map-player style="left:${playerLeft}%; top:${playerTop}%" title="你的当前位置"></div>
@@ -1353,6 +1406,22 @@ export class ModalView {
           this.actions.equipItem(id);
           this.selectedInvId = null;
           this.setFeedback(true, '已穿戴新装备，战力已刷新！');
+        }
+        break;
+      }
+
+      case 'equip-best': {
+        if (this.lastState) {
+          const upgrades = this.findBestUpgrades(this.lastState.player);
+          if (upgrades.length > 0) {
+            for (const item of upgrades) {
+              this.actions.equipItem(item.id);
+            }
+            this.selectedInvId = null;
+            this.setFeedback(true, `已一键换装 ${upgrades.length} 件更强装备，战力已全面提升！`);
+          } else {
+            this.setFeedback(false, '当前已穿戴背包中最强装备，暂无可替换升级。');
+          }
         }
         break;
       }

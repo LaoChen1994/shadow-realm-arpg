@@ -1,4 +1,5 @@
 import {
+  ELITE_MODIFIER_META,
   HERO_CLASSES,
   INVENTORY_CAPACITY,
   MAX_LEVEL,
@@ -104,6 +105,7 @@ export class HudView {
   private readonly container: HTMLElement;
   private readonly actions: GameActions;
   private readonly root: HTMLDivElement;
+  private readonly lowHpVignetteEl: HTMLElement;
 
   // Top-Left refs
   private readonly heroEmblemEl: HTMLElement;
@@ -123,6 +125,13 @@ export class HudView {
   private readonly bossLvEl: HTMLElement;
   private readonly bossHpFillEl: HTMLElement;
   private readonly bossHpTextEl: HTMLElement;
+  private readonly targetFrameEl: HTMLElement;
+  private readonly targetModPillEl: HTMLElement;
+  private readonly targetNameEl: HTMLElement;
+  private readonly targetLvEl: HTMLElement;
+  private readonly targetModDescEl: HTMLElement;
+  private readonly targetHpFillEl: HTMLElement;
+  private readonly targetHpTextEl: HTMLElement;
   private readonly zoneBannerEl: HTMLElement;
   private readonly zoneBannerTitleEl: HTMLElement;
   private readonly zoneBannerSubEl: HTMLElement;
@@ -178,6 +187,8 @@ export class HudView {
     this.root = document.createElement('div');
     this.root.className = 'hud-shell hud-hidden';
     this.root.innerHTML = `
+      <div class="low-hp-vignette" data-el="low-hp-vignette"></div>
+
       <div class="hud-top-left">
         <div class="hero-badge gothic-panel" data-role="hero-badge" title="点击打开角色属性面板 [C]">
           <div class="hero-badge-top">
@@ -227,6 +238,22 @@ export class HudView {
             <div class="boss-hp-fill" data-el="boss-hp-fill" style="width: 100%"></div>
             <div class="boss-hp-segments"></div>
             <div class="boss-hp-text tabular-nums" data-el="boss-hp-text">0 / 0</div>
+          </div>
+        </div>
+
+        <div class="target-frame is-hidden" data-el="target-frame">
+          <div class="target-header">
+            <div class="target-title-wrap">
+              <span class="target-elite-pill">精英</span>
+              <span class="target-mod-pill" data-el="target-mod-pill"></span>
+              <span class="target-name" data-el="target-name"></span>
+            </div>
+            <span class="target-lv tabular-nums" data-el="target-lv">Lv.1</span>
+          </div>
+          <div class="target-mod-desc" data-el="target-mod-desc"></div>
+          <div class="target-hp-track">
+            <div class="target-hp-fill" data-el="target-hp-fill" style="width: 100%"></div>
+            <div class="target-hp-text tabular-nums" data-el="target-hp-text">0 / 0</div>
           </div>
         </div>
 
@@ -354,6 +381,7 @@ export class HudView {
     this.container.appendChild(this.root);
 
     // Query stable refs
+    this.lowHpVignetteEl = this.mustQuery('[data-el="low-hp-vignette"]');
     this.heroEmblemEl = this.mustQuery('[data-el="hero-emblem"]');
     this.heroLvEl = this.mustQuery('[data-el="hero-lv"]');
     this.heroNameEl = this.mustQuery('[data-el="hero-name"]');
@@ -370,6 +398,13 @@ export class HudView {
     this.bossLvEl = this.mustQuery('[data-el="boss-lv"]');
     this.bossHpFillEl = this.mustQuery('[data-el="boss-hp-fill"]');
     this.bossHpTextEl = this.mustQuery('[data-el="boss-hp-text"]');
+    this.targetFrameEl = this.mustQuery('[data-el="target-frame"]');
+    this.targetModPillEl = this.mustQuery('[data-el="target-mod-pill"]');
+    this.targetNameEl = this.mustQuery('[data-el="target-name"]');
+    this.targetLvEl = this.mustQuery('[data-el="target-lv"]');
+    this.targetModDescEl = this.mustQuery('[data-el="target-mod-desc"]');
+    this.targetHpFillEl = this.mustQuery('[data-el="target-hp-fill"]');
+    this.targetHpTextEl = this.mustQuery('[data-el="target-hp-text"]');
     this.zoneBannerEl = this.mustQuery('[data-el="zone-banner"]');
     this.zoneBannerTitleEl = this.mustQuery('[data-el="zone-banner-title"]');
     this.zoneBannerSubEl = this.mustQuery('[data-el="zone-banner-sub"]');
@@ -557,8 +592,9 @@ export class HudView {
     // 2. Quest tracker (diff-guarded)
     this.renderQuestTracker(state);
 
-    // 3. Boss health bar
-    this.renderBossBar(state);
+    // 3. Boss health bar & non-boss target unit frame
+    const bossVisible = this.renderBossBar(state);
+    this.renderTargetFrame(state, bossVisible);
 
     // 4. Zone entry banner
     if (state.zoneBanner && state.zoneBanner.timer > 0) {
@@ -589,12 +625,16 @@ export class HudView {
       this.respawnPillEl.classList.add('is-hidden');
     }
 
-    // 8. HP & MP Globes
+    // 8. HP & MP Globes + Low-HP Vignette
     const maxHp = Math.max(1, Math.round(player.stats.maxHp));
     const curHp = Math.max(0, Math.min(maxHp, Math.ceil(player.hp)));
+    const hpRatio = player.hp / Math.max(1, player.stats.maxHp);
     const hpPct = (curHp / maxHp) * 100;
     this.hpLiquidEl.style.height = `${hpPct.toFixed(1)}%`;
     this.hpValuesEl.textContent = `${curHp}/${maxHp}`;
+
+    const isLowHp = player.hp > 0 && hpRatio < 0.32;
+    this.lowHpVignetteEl.classList.toggle('is-danger', isLowHp);
 
     const maxMp = Math.max(1, Math.round(player.stats.maxMp));
     const curMp = Math.max(0, Math.min(maxMp, Math.floor(player.mp)));
@@ -605,6 +645,7 @@ export class HudView {
     // 9. Potions
     this.hpPotionCountEl.textContent = String(player.hpPotions);
     this.hpPotionBtn.classList.toggle('is-empty', player.hpPotions <= 0);
+    this.hpPotionBtn.classList.toggle('is-urgent', isLowHp && player.hpPotions > 0);
     this.mpPotionCountEl.textContent = String(player.mpPotions);
     this.mpPotionBtn.classList.toggle('is-empty', player.mpPotions <= 0);
 
@@ -640,11 +681,24 @@ export class HudView {
     this.autoLabelEl.textContent = player.autoCombat ? '挂机中' : '自动挂机';
 
     const bagCount = player.inventory.length;
+    let hasBagUpgrade = false;
+    for (const item of player.inventory) {
+      const equipped = player.equipment[item.slot];
+      if (!equipped || item.powerScore > equipped.powerScore) {
+        hasBagUpgrade = true;
+        break;
+      }
+    }
+
     if (bagCount >= INVENTORY_CAPACITY - 6) {
       this.bagBadgeEl.textContent = `${bagCount}/${INVENTORY_CAPACITY}`;
       this.bagBadgeEl.classList.add('is-visible');
+      this.bagBadgeEl.classList.remove('is-upgrade');
+    } else if (hasBagUpgrade) {
+      this.bagBadgeEl.textContent = '↑';
+      this.bagBadgeEl.classList.add('is-visible', 'is-upgrade');
     } else {
-      this.bagBadgeEl.classList.remove('is-visible');
+      this.bagBadgeEl.classList.remove('is-visible', 'is-upgrade');
     }
 
     if (player.unspentAttrPoints > 0) {
@@ -755,11 +809,11 @@ export class HudView {
       .join('');
   }
 
-  private renderBossBar(state: WorldState): void {
+  private renderBossBar(state: WorldState): boolean {
     const boss = this.findFeaturedBoss(state);
     if (!boss) {
       this.bossPanelEl.classList.add('is-hidden');
-      return;
+      return false;
     }
     this.bossPanelEl.classList.remove('is-hidden');
     this.bossNameEl.textContent = boss.name;
@@ -769,6 +823,48 @@ export class HudView {
     const pct = Math.max(0, Math.min(100, (boss.hp / maxHp) * 100));
     this.bossHpFillEl.style.width = `${pct.toFixed(1)}%`;
     this.bossHpTextEl.textContent = `${curHp.toLocaleString()} / ${Math.ceil(maxHp).toLocaleString()} (${Math.ceil(pct)}%)`;
+    return true;
+  }
+
+  private renderTargetFrame(state: WorldState, bossVisible: boolean): void {
+    if (bossVisible || !state.selectedTargetId) {
+      this.targetFrameEl.classList.add('is-hidden');
+      return;
+    }
+
+    const enemy = state.enemies.find(
+      (e) => e.id === state.selectedTargetId && e.tier !== 'boss' && e.hp > 0,
+    );
+    if (!enemy) {
+      this.targetFrameEl.classList.add('is-hidden');
+      return;
+    }
+
+    this.targetFrameEl.classList.remove('is-hidden');
+    const isElite = enemy.tier === 'elite';
+    this.targetFrameEl.classList.toggle('is-elite', isElite);
+    this.targetNameEl.textContent = enemy.name;
+    this.targetLvEl.textContent = `Lv.${enemy.level}`;
+
+    const modMeta =
+      isElite && enemy.eliteModifier ? ELITE_MODIFIER_META[enemy.eliteModifier] : null;
+    if (modMeta) {
+      this.targetModPillEl.textContent = modMeta.label;
+      this.targetModPillEl.style.color = modMeta.color;
+      this.targetModPillEl.style.borderColor = modMeta.color;
+      this.targetModPillEl.classList.add('is-visible');
+      this.targetModDescEl.textContent = `${modMeta.label}词缀：${modMeta.description}`;
+      this.targetModDescEl.classList.add('is-visible');
+    } else {
+      this.targetModPillEl.classList.remove('is-visible');
+      this.targetModDescEl.classList.remove('is-visible');
+    }
+
+    const maxHp = Math.max(1, enemy.maxHp);
+    const curHp = Math.max(0, Math.ceil(enemy.hp));
+    const pct = Math.max(0, Math.min(100, (enemy.hp / maxHp) * 100));
+    this.targetHpFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.targetHpTextEl.textContent = `${curHp.toLocaleString()} / ${Math.ceil(maxHp).toLocaleString()}`;
   }
 
   private findFeaturedBoss(state: WorldState): EnemyEntity | null {
