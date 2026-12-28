@@ -211,6 +211,39 @@ export function handleEnemyDeath(
     player.bossKills += 1;
   }
 
+  // Kill streak tracking & milestone rewards
+  player.killStreak += 1;
+  player.killStreakTimer = 6.0;
+  if (player.killStreak > player.bestKillStreak) {
+    player.bestKillStreak = player.killStreak;
+  }
+
+  const streakMilestones: Record<number, number> = {
+    5: 1,
+    15: 2.5,
+    30: 5,
+    50: 8,
+  };
+  const milestoneFactor = streakMilestones[player.killStreak];
+  if (milestoneFactor) {
+    const bonusExp = Math.round(player.level * 12 * milestoneFactor);
+    grantExpAndCheckLevelUp(state, bonusExp);
+    spawnFloatingText(
+      state,
+      player.x,
+      player.y - 52,
+      `连斩 x${player.killStreak}！屠戮奖励`,
+      '#ffd94d',
+      1.35,
+    );
+    spawnParticles(state, player.x, player.y, '#ffd94d', 16, 145, 4.5);
+    pushNotice(
+      state,
+      `连斩 x${player.killStreak}！触发屠戮奖励，额外获得 +${bonusExp} 经验！`,
+      'gold',
+    );
+  }
+
   // Legendary effect: reduce all skill cooldowns by 0.6s on kill
   if (hasLegendaryEffect(player, '冷却缩短')) {
     for (const key of Object.keys(player.skillCooldowns)) {
@@ -252,7 +285,34 @@ export function handleEnemyDeath(
   grantExpAndCheckLevelUp(state, tplExp);
   advanceQuestProgressOnKill(state, enemy);
 
-  const drops = rollMonsterDrops(enemy, rng);
+  // Molten elite death explosion
+  if (enemy.eliteModifier === 'molten') {
+    const blastRadius = 115;
+    state.effects.push({
+      id: nextId('efx'),
+      kind: 'boss_slam',
+      x: enemy.x,
+      y: enemy.y,
+      radius: blastRadius,
+      color: '#ff8a1f',
+      timer: 0.55,
+      maxTimer: 0.55,
+      fromPlayer: false,
+    });
+    spawnParticles(state, enemy.x, enemy.y, '#ff771c', 22, 165, 5.5);
+    state.screenShake = Math.max(state.screenShake, 0.2);
+    pushSound(state, 'fireball');
+
+    const distToPlayer = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+    if (distToPlayer <= blastRadius + player.radius) {
+      damagePlayer(state, enemy, Math.max(8, Math.round(enemy.atk * 0.75)));
+    }
+  }
+
+  const fortuneBonus = player.activeBuffs.some(
+    (b) => b.kind === 'fortune' && b.timer > 0,
+  );
+  const drops = rollMonsterDrops(enemy, rng, fortuneBonus);
   let hasLegendary = false;
   let hasHighRarity = false;
 

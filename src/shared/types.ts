@@ -29,6 +29,33 @@ export type PrimaryAttrKey = 'str' | 'agi' | 'int' | 'vit';
 
 export type EnemyTier = 'normal' | 'elite' | 'boss';
 
+export type EliteModifier = 'frenzied' | 'vampiric' | 'swift' | 'fortified' | 'molten';
+
+export type ShrineKind = 'frenzy' | 'haste' | 'fortune';
+
+export interface ActiveBuff {
+  kind: ShrineKind;
+  name: string;
+  description: string;
+  color: string;
+  timer: number;
+  maxTimer: number;
+}
+
+export interface WorldInteractable {
+  id: string;
+  kind: 'chest' | 'shrine';
+  shrineKind?: ShrineKind;
+  zone: ZoneId;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+  opened: boolean;
+  respawnTimer: number;
+  respawnDelay: number;
+}
+
 export type QaSceneId = 'title' | 'town' | 'combat' | 'loot' | 'inventory' | 'boss';
 
 export type SoundEvent =
@@ -171,6 +198,10 @@ export interface PlayerState {
   bossKills: number;
   legendaryDrops: number;
   unlockedWaypoints: ZoneId[];
+  activeBuffs: ActiveBuff[];
+  killStreak: number;
+  killStreakTimer: number;
+  bestKillStreak: number;
 }
 
 export interface EnemyTemplate {
@@ -230,6 +261,7 @@ export interface EnemyEntity {
   accentColor: string;
   shape: EnemyTemplate['shape'];
   ranged: boolean;
+  eliteModifier?: EliteModifier;
   bossPhase: number;
   telegraph?: {
     x: number;
@@ -420,6 +452,7 @@ export interface WorldState {
   npcs: NpcEntity[];
   waypoints: WaypointEntity[];
   obstacles: WorldObstacle[];
+  interactables: WorldInteractable[];
   camps: SpawnCamp[];
   quests: QuestProgress[];
   notices: ToastNotice[];
@@ -467,6 +500,7 @@ export interface GameActions {
   sellItem: (itemId: string) => void;
   salvageLowRarity: (maxRarity: 'common' | 'magic' | 'rare') => { count: number; gold: number };
   enhanceEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
+  reforgeEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
   buyPotion: (kind: 'hp' | 'mp', qty: number) => boolean;
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
   claimQuest: (questId: string) => boolean;

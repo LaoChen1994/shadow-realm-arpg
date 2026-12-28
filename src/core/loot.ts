@@ -10,8 +10,10 @@ import {
   SLOT_BASE_NAMES,
   SLOT_META,
   SLOT_PREFIXES,
+  ZONES,
 } from '../shared/config.ts';
 import type {
+  ActiveBuff,
   ComputedStats,
   EnemyEntity,
   EquipSlot,
@@ -21,6 +23,7 @@ import type {
   ItemRarity,
   PlayerState,
   StatKey,
+  ZoneId,
 } from '../shared/types.ts';
 
 let lootUidCounter = 1;
@@ -182,7 +185,9 @@ export function generateEquipment(
 }
 
 export function computePlayerStats(
-  player: Pick<PlayerState, 'classId' | 'level' | 'attrs' | 'equipment'>,
+  player: Pick<PlayerState, 'classId' | 'level' | 'attrs' | 'equipment'> & {
+    activeBuffs?: ActiveBuff[];
+  },
 ): ComputedStats {
   const cls = HERO_CLASSES[player.classId];
   const lvlGain = Math.max(0, player.level - 1);
@@ -252,6 +257,27 @@ export function computePlayerStats(
     }
   }
 
+  let hasHaste = false;
+  let hasFrenzy = false;
+  if (player.activeBuffs) {
+    for (const buff of player.activeBuffs) {
+      if (buff.timer <= 0) continue;
+      if (buff.kind === 'frenzy') hasFrenzy = true;
+      if (buff.kind === 'haste') hasHaste = true;
+    }
+  }
+
+  if (hasFrenzy) {
+    atk *= 1.35;
+    atkSpeed += 30;
+  }
+  if (hasHaste) {
+    moveSpeed *= 1.32;
+    cdr = Math.min(60, cdr + 30);
+  } else {
+    cdr = Math.min(50, cdr);
+  }
+
   const finalStats: ComputedStats = {
     maxHp: Math.round(maxHp),
     maxMp: Math.round(maxMp),
@@ -260,9 +286,9 @@ export function computePlayerStats(
     critRate: Math.min(85, Math.round(critRate * 10) / 10),
     critDmg: Math.round(critDmg * 10) / 10,
     lifeSteal: Math.min(35, Math.round(lifeSteal * 10) / 10),
-    moveSpeed: Math.min(440, Math.round(moveSpeed)),
-    atkSpeed: Math.min(240, Math.round(atkSpeed * 10) / 10),
-    cdr: Math.min(50, Math.round(cdr * 10) / 10),
+    moveSpeed: Math.min(hasHaste ? 560 : 440, Math.round(moveSpeed)),
+    atkSpeed: Math.min(hasFrenzy ? 270 : 240, Math.round(atkSpeed * 10) / 10),
+    cdr: Math.round(cdr * 10) / 10,
     powerScore: 0,
   };
 
@@ -343,6 +369,48 @@ export function enhanceItem(
   return { ok: true, item: upgraded };
 }
 
+export function reforgeItemAffixes(
+  item: EquipmentItem,
+  rng: () => number = Math.random,
+): EquipmentItem {
+  const meta = RARITY_META[item.rarity];
+  const [minAffixes, maxAffixes] = meta.affixCount;
+  const affixCount =
+    minAffixes + Math.floor(rng() * (maxAffixes - minAffixes + 1));
+
+  const available = [...AFFIX_POOL];
+  const newAffixes: ItemAffix[] = [];
+
+  for (let i = 0; i < affixCount && available.length > 0; i += 1) {
+    const idx = Math.min(available.length - 1, Math.floor(rng() * available.length));
+    const chosen = available.splice(idx, 1)[0];
+    const variance = 0.85 + rng() * 0.34;
+    const rawVal = (chosen.base + chosen.perLevel * item.level) * meta.statMult * variance;
+    let affix: ItemAffix = {
+      stat: chosen.stat,
+      label: chosen.label,
+      value: roundStat(rawVal, chosen.isPercent),
+      isPercent: chosen.isPercent,
+    };
+    for (let e = 0; e < item.enhanceLevel; e += 1) {
+      affix = boostAffix(affix, 0.08);
+    }
+    newAffixes.push(affix);
+  }
+
+  const baseSell = Math.max(10, Math.round((18 + item.level * 11) * meta.sellMult));
+  const enhancedSell = Math.round(baseSell * Math.pow(1.22, item.enhanceLevel));
+
+  const reforged: EquipmentItem = {
+    ...item,
+    affixes: newAffixes,
+    sellPrice: Math.max(item.sellPrice, enhancedSell),
+    powerScore: 0,
+  };
+  reforged.powerScore = calculateItemPower(reforged);
+  return reforged;
+}
+
 function makeLootDrop(
   x: number,
   y: number,
@@ -365,8 +433,12 @@ function makeLootDrop(
   };
 }
 
-function rollTierEquipmentRarity(tier: EnemyEntity['tier'], rng: () => number): ItemRarity {
-  const r = rng();
+function rollTierEquipmentRarity(
+  tier: EnemyEntity['tier'],
+  rng: () => number,
+  luckBoost = 0,
+): ItemRarity {
+  const r = Math.min(0.9999, rng() + luckBoost);
   if (tier === 'boss') {
     if (r < 0.35) return 'rare';
     if (r < 0.72) return 'epic';
@@ -388,12 +460,15 @@ function rollTierEquipmentRarity(tier: EnemyEntity['tier'], rng: () => number): 
 export function rollMonsterDrops(
   enemy: EnemyEntity,
   rng: () => number = Math.random,
+  fortuneBonus = false,
 ): GroundLoot[] {
   const drops: GroundLoot[] = [];
   const tpl = ENEMY_TEMPLATES[enemy.templateId];
   const goldMin = tpl ? tpl.goldMin : 12 + enemy.level * 5;
   const goldMax = tpl ? tpl.goldMax : 24 + enemy.level * 10;
-  const totalGold = Math.round(goldMin + rng() * (goldMax - goldMin));
+  const goldMult = (fortuneBonus ? 1.6 : 1.0) * (enemy.eliteModifier ? 1.2 : 1.0);
+  const luckBoost = (fortuneBonus ? 0.16 : 0) + (enemy.eliteModifier ? 0.08 : 0);
+  const totalGold = Math.round((goldMin + rng() * (goldMax - goldMin)) * goldMult);
 
   if (enemy.tier === 'boss') {
     // High gold split across 3 satisfying piles
@@ -408,8 +483,9 @@ export function rollMonsterDrops(
     drops.push(makeLootDrop(enemy.x, enemy.y, 'mp_potion', rng, { amount: 1 }));
 
     // 2-3 equipment items with guaranteed Epic or Legendary
-    const equipCount = rng() < 0.5 ? 2 : 3;
-    const guaranteedRarity: ItemRarity = rng() < 0.48 ? 'legendary' : 'epic';
+    const equipCount = fortuneBonus || rng() < 0.5 ? 3 : 2;
+    const guaranteedRarity: ItemRarity =
+      rng() < (fortuneBonus ? 0.65 : 0.48) ? 'legendary' : 'epic';
     drops.push(
       makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
         item: generateEquipment(enemy.level + 1, guaranteedRarity, undefined, rng),
@@ -417,7 +493,7 @@ export function rollMonsterDrops(
     );
 
     for (let i = 1; i < equipCount; i += 1) {
-      const rarity = rollTierEquipmentRarity('boss', rng);
+      const rarity = rollTierEquipmentRarity('boss', rng, luckBoost);
       drops.push(
         makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
           item: generateEquipment(enemy.level, rarity, undefined, rng),
@@ -441,16 +517,16 @@ export function rollMonsterDrops(
       drops.push(makeLootDrop(enemy.x, enemy.y, potKind, rng, { amount: 1 }));
     }
 
-    // Guaranteed 1 equipment (high chance Rare/Epic/Legendary) + 35% chance of 2nd
-    const firstRarity = rollTierEquipmentRarity('elite', rng);
+    // Guaranteed 1 equipment (high chance Rare/Epic/Legendary) + extra chance of 2nd
+    const firstRarity = rollTierEquipmentRarity('elite', rng, luckBoost);
     drops.push(
       makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
         item: generateEquipment(enemy.level, firstRarity, undefined, rng),
       }),
     );
 
-    if (rng() < 0.35) {
-      const secondRarity = rollTierEquipmentRarity('elite', rng);
+    if (rng() < (fortuneBonus || enemy.eliteModifier ? 0.55 : 0.35)) {
+      const secondRarity = rollTierEquipmentRarity('elite', rng, luckBoost);
       drops.push(
         makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
           item: generateEquipment(enemy.level, secondRarity, undefined, rng),
@@ -469,11 +545,56 @@ export function rollMonsterDrops(
     drops.push(makeLootDrop(enemy.x, enemy.y, potKind, rng, { amount: 1 }));
   }
 
-  if (rng() < 0.44) {
-    const rarity = rollTierEquipmentRarity('normal', rng);
+  if (rng() < (fortuneBonus ? 0.65 : 0.44)) {
+    const rarity = rollTierEquipmentRarity('normal', rng, luckBoost);
     drops.push(
       makeLootDrop(enemy.x, enemy.y, 'equipment', rng, {
         item: generateEquipment(enemy.level, rarity, undefined, rng),
+      }),
+    );
+  }
+
+  return drops;
+}
+
+export function rollChestDrops(
+  zone: ZoneId,
+  x: number,
+  y: number,
+  fortuneBonus = false,
+  rng: () => number = Math.random,
+): GroundLoot[] {
+  const drops: GroundLoot[] = [];
+  const zoneCfg = ZONES[zone];
+  const zoneLevel =
+    zone === 'sanctuary'
+      ? 3
+      : Math.max(2, Math.round((zoneCfg.minLevel + zoneCfg.maxLevel) / 2));
+
+  // 2-3 gold piles
+  const goldPiles = rng() < 0.5 ? 2 : 3;
+  const goldMult = fortuneBonus ? 1.6 : 1.0;
+  for (let i = 0; i < goldPiles; i += 1) {
+    const amount = Math.round((28 + zoneLevel * 18) * (0.8 + rng() * 0.45) * goldMult);
+    drops.push(makeLootDrop(x, y, 'gold', rng, { amount }));
+  }
+
+  // Potions
+  drops.push(makeLootDrop(x, y, 'hp_potion', rng, { amount: 1 }));
+  if (rng() < 0.65) {
+    drops.push(makeLootDrop(x, y, 'mp_potion', rng, { amount: 1 }));
+  }
+
+  // 1-2 high-quality equipment items
+  const equipCount = fortuneBonus || rng() < 0.55 ? 2 : 1;
+  const luckBoost = fortuneBonus ? 0.2 : 0.05;
+  for (let i = 0; i < equipCount; i += 1) {
+    const r = Math.min(0.9999, rng() + luckBoost);
+    const rarity: ItemRarity =
+      r < 0.12 ? 'magic' : r < 0.52 ? 'rare' : r < 0.86 ? 'epic' : 'legendary';
+    drops.push(
+      makeLootDrop(x, y, 'equipment', rng, {
+        item: generateEquipment(zoneLevel + 1, rarity, undefined, rng),
       }),
     );
   }

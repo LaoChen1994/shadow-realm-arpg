@@ -1,6 +1,7 @@
 import {
   ENEMY_TEMPLATES,
   INITIAL_CAMPS,
+  INITIAL_INTERACTABLES,
   INITIAL_NPCS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -9,13 +10,23 @@ import {
   getZoneAt,
 } from '../shared/config.ts';
 import type {
+  EliteModifier,
   EnemyEntity,
   SpawnCamp,
   Vec2,
+  WorldInteractable,
   WorldObstacle,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
+
+const ELITE_MODIFIERS: readonly EliteModifier[] = [
+  'frenzied',
+  'vampiric',
+  'swift',
+  'fortified',
+  'molten',
+];
 
 let enemyUidCounter = 1;
 let worldFxCounter = 1;
@@ -107,6 +118,13 @@ function isClearForObstacle(x: number, y: number, radius: number): boolean {
   for (const camp of INITIAL_CAMPS) {
     const clearance = camp.bossCamp ? 275 : Math.max(170, camp.radius * 0.85);
     if (Math.hypot(x - camp.x, y - camp.y) < clearance + radius) {
+      return false;
+    }
+  }
+
+  // Keep Shrines & Treasure Chests clear
+  for (const inter of INITIAL_INTERACTABLES) {
+    if (Math.hypot(x - inter.x, y - inter.y) < 115 + radius) {
       return false;
     }
   }
@@ -291,12 +309,45 @@ export function createInitialCamps(): SpawnCamp[] {
   }));
 }
 
+export function createInitialInteractables(): WorldInteractable[] {
+  return INITIAL_INTERACTABLES.map((item) => ({
+    ...item,
+    opened: false,
+    respawnTimer: 0,
+  }));
+}
+
 export function spawnEnemyFromTemplate(
   templateId: string,
   x: number,
   y: number,
+  forcedModifier?: EliteModifier,
+  rng: () => number = Math.random,
 ): EnemyEntity {
   const tpl = ENEMY_TEMPLATES[templateId] ?? ENEMY_TEMPLATES.goblin;
+  let maxHp = tpl.maxHp;
+  let atk = tpl.atk;
+  let def = tpl.def;
+  let moveSpeed = tpl.moveSpeed;
+  let attackCooldown = tpl.attackCooldown;
+  let eliteModifier: EliteModifier | undefined;
+
+  if (tpl.tier === 'elite') {
+    eliteModifier =
+      forcedModifier ??
+      ELITE_MODIFIERS[Math.min(ELITE_MODIFIERS.length - 1, Math.floor(rng() * ELITE_MODIFIERS.length))];
+
+    if (eliteModifier === 'frenzied') {
+      atk = Math.round(atk * 1.2);
+      attackCooldown = Math.max(0.45, Math.round(attackCooldown * 0.72 * 100) / 100);
+    } else if (eliteModifier === 'swift') {
+      moveSpeed = Math.round(moveSpeed * 1.32);
+    } else if (eliteModifier === 'fortified') {
+      maxHp = Math.round(maxHp * 1.35);
+      def = Math.round(def * 1.4);
+    }
+  }
+
   return {
     id: nextEnemyId(),
     templateId: tpl.id,
@@ -312,13 +363,13 @@ export function spawnEnemyFromTemplate(
     vy: 0,
     facing: Math.PI * 0.5,
     radius: tpl.radius,
-    hp: tpl.maxHp,
-    maxHp: tpl.maxHp,
-    atk: tpl.atk,
-    def: tpl.def,
-    moveSpeed: tpl.moveSpeed,
+    hp: maxHp,
+    maxHp,
+    atk,
+    def,
+    moveSpeed,
     attackRange: tpl.attackRange,
-    attackCooldown: tpl.attackCooldown,
+    attackCooldown,
     aggroRange: tpl.aggroRange,
     attackTimer: 0.4,
     specialTimer: tpl.tier === 'boss' ? 3.5 : 6.0,
@@ -331,6 +382,7 @@ export function spawnEnemyFromTemplate(
     accentColor: tpl.accentColor,
     shape: tpl.shape,
     ranged: Boolean(tpl.ranged),
+    eliteModifier,
     bossPhase: 1,
   };
 }
@@ -411,7 +463,7 @@ export function populateInitialEnemies(
       const tplId = camp.templateIds[i % camp.templateIds.length];
       const tpl = ENEMY_TEMPLATES[tplId] ?? ENEMY_TEMPLATES.goblin;
       const pos = findSpawnPosition(camp, tpl.radius, obstacles, rng);
-      enemies.push(spawnEnemyFromTemplate(tplId, pos.x, pos.y));
+      enemies.push(spawnEnemyFromTemplate(tplId, pos.x, pos.y, undefined, rng));
     }
   }
   return enemies;
@@ -684,7 +736,39 @@ export function updateWorldCampsAndEnemies(
         } else if (enemy.ranged) {
           onEnemyShoot(enemy);
         } else {
+          const hpBefore = state.player.hp;
           onEnemyDamagePlayer(enemy, enemy.atk);
+          const actualDealt = Math.max(0, hpBefore - state.player.hp);
+          const vampBase = actualDealt > 0 ? actualDealt : enemy.atk;
+          if (enemy.eliteModifier === 'vampiric' && enemy.hp < enemy.maxHp) {
+            const heal = Math.max(4, Math.round(vampBase * 0.25));
+            enemy.hp = Math.min(enemy.maxHp, enemy.hp + heal);
+            state.floatingTexts.push({
+              id: nextFxId('ft'),
+              x: enemy.x,
+              y: enemy.y - enemy.radius - 10,
+              vy: -38,
+              text: `+${heal}`,
+              color: '#5cff88',
+              scale: 0.95,
+              life: 0.8,
+              maxLife: 0.8,
+            });
+            for (let p = 0; p < 6; p += 1) {
+              const a = (p / 6) * Math.PI * 2;
+              state.particles.push({
+                x: enemy.x,
+                y: enemy.y,
+                vx: Math.cos(a) * 55,
+                vy: Math.sin(a) * 55,
+                size: 4,
+                color: '#5cff88',
+                alpha: 1,
+                life: 0.4,
+                maxLife: 0.4,
+              });
+            }
+          }
         }
       }
     } else if (distFromSpawn > 18) {
@@ -713,6 +797,31 @@ export function updateWorldCampsAndEnemies(
     } else {
       enemy.vx = 0;
       enemy.vy = 0;
+    }
+  }
+
+  // 3. Tick shrines & treasure chests respawn timers
+  for (const inter of state.interactables) {
+    if (!inter.opened) continue;
+    inter.respawnTimer -= dt;
+    if (inter.respawnTimer <= 0) {
+      inter.opened = false;
+      inter.respawnTimer = 0;
+      const sparkleColor = inter.kind === 'chest' ? '#ffd966' : '#63e6ff';
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2;
+        state.particles.push({
+          x: inter.x,
+          y: inter.y,
+          vx: Math.cos(a) * 75,
+          vy: Math.sin(a) * 75,
+          size: 4,
+          color: sparkleColor,
+          alpha: 1,
+          life: 0.55,
+          maxLife: 0.55,
+        });
+      }
     }
   }
 }

@@ -1,6 +1,7 @@
 import {
   ENEMY_TEMPLATES,
   EQUIP_SLOTS,
+  getReforgeCost,
   HERO_CLASSES,
   HP_POTION_COST,
   INITIAL_CAMPS,
@@ -209,12 +210,14 @@ export class ModalView {
       }
       case 'character': {
         const s = player.stats;
-        return `char|${player.level}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops}|${this.confirmReset ? 1 : 0}`;
+        return `char|${player.level}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak}|${this.confirmReset ? 1 : 0}`;
       }
       case 'blacksmith': {
         const eqSig = EQUIP_SLOTS.map((s) => {
           const it = player.equipment[s];
-          return it ? `${it.id}:${it.enhanceLevel}:${it.powerScore}` : '-';
+          if (!it) return '-';
+          const affSig = it.affixes.map((a) => `${a.stat}:${a.value}`).join(';');
+          return `${it.id}:${it.enhanceLevel}:${it.powerScore}:${affSig}`;
         }).join(',');
         let cCommon = 0;
         let cMagic = 0;
@@ -734,6 +737,10 @@ export class ModalView {
                 <div class="record-val" style="color:#ff9c3b">${player.legendaryDrops.toLocaleString()}</div>
                 <div class="record-label">爆出传奇暗金</div>
               </div>
+              <div class="record-card">
+                <div class="record-val" style="color:#ffdf73">${player.bestKillStreak.toLocaleString()}</div>
+                <div class="record-label">最高连斩</div>
+              </div>
             </div>
           </div>
         </div>
@@ -789,10 +796,23 @@ export class ModalView {
       const cost = enhanceCost(targetItem);
       const rate = enhanceRate(targetItem);
       const canAfford = player.gold >= cost;
+      const reforgeCost = getReforgeCost(targetItem.level, targetItem.rarity);
+      const canReforge = player.gold >= reforgeCost;
       const nextBaseVal = targetItem.baseStat.isPercent
         ? +(targetItem.baseStat.value * 1.12).toFixed(1)
         : Math.max(Math.round(targetItem.baseStat.value) + 1, Math.round(targetItem.baseStat.value * 1.12));
       const nextPower = Math.max(targetItem.powerScore + 6, Math.round(targetItem.powerScore * 1.12));
+
+      const currentAffixesHtml = targetItem.affixes
+        .map(
+          (af) => `
+            <div class="affix-row">
+              <span>${escapeHtml(af.label)}</span>
+              <span class="tabular-nums">${formatAffixValue(af)}</span>
+            </div>
+          `,
+        )
+        .join('');
 
       forgeHtml = `
         <div class="forge-box">
@@ -809,6 +829,15 @@ export class ModalView {
                 <span class="tabular-nums">战力 ${targetItem.powerScore}</span>
               </div>
             </div>
+          </div>
+
+          <div class="forge-affixes-box">
+            <div class="affix-base">
+              <span>${escapeHtml(targetItem.baseStat.label)}（基础）</span>
+              <span class="tabular-nums">${formatAffixValue(targetItem.baseStat)}</span>
+            </div>
+            ${currentAffixesHtml || '<div style="font-size:11px;color:var(--text-muted)">当前无附加词条</div>'}
+            ${targetItem.legendaryEffect ? `<div class="legendary-box" style="margin-top:4px">${escapeHtml(targetItem.legendaryEffect)}</div>` : ''}
           </div>
 
           ${
@@ -851,6 +880,22 @@ export class ModalView {
                 </button>
               `
           }
+
+          <div class="forge-reforge-box">
+            <div class="forge-reforge-info">
+              <div class="forge-reforge-title">神兵洗练 · 费用 <span class="tabular-nums" style="color:${canReforge ? '#f5d04c' : '#ff6b72'}">${reforgeCost.toLocaleString()} 金币</span></div>
+              <div class="forge-reforge-note">重新随机附加词条，保留强化等级与传奇特效</div>
+            </div>
+            <button
+              type="button"
+              class="gothic-btn gothic-btn-gold"
+              data-action="bs-reforge"
+              data-slot="${targetItem.slot}"
+              ${!canReforge ? 'disabled' : ''}
+            >
+              洗练词条
+            </button>
+          </div>
         </div>
       `;
     }
@@ -1384,6 +1429,15 @@ export class ModalView {
         const slot = actionEl.dataset.slot as EquipSlot | undefined;
         if (slot) {
           const res = this.actions.enhanceEquipped(slot);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'bs-reforge': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        if (slot) {
+          const res = this.actions.reforgeEquipped(slot);
           this.setFeedback(res.ok, res.message);
         }
         break;
