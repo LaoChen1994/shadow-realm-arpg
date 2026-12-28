@@ -1,7 +1,9 @@
 import {
   ELITE_MODIFIER_META,
   HERO_CLASSES,
+  ITEM_SETS,
   RARITY_META,
+  RIFT_ARENA,
   SHRINE_META,
   ZONE_ORDER,
   ZONES,
@@ -43,6 +45,7 @@ interface LootLabelBox {
   border: string;
   isLegendary: boolean;
   isEpic: boolean;
+  isSet: boolean;
   priority: number;
 }
 
@@ -173,22 +176,27 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(-left, -top);
 
-    // 1. Ground terrain tiles, zone borders, roads, safe-zone ward, boss arenas
-    this.drawTerrain(ctx, state, left, top);
-    this.drawRoadsAndPlazas(ctx, state, left, top);
-    this.drawSafeZoneAura(ctx, state, left, top);
-    this.drawMoveTarget(ctx, state);
+    // 1. World Arena: Abyssal Rift Sanctum vs Overworld Terrain
+    if (state.rift.active) {
+      this.drawRiftArena(ctx, state, left, top);
+      this.drawMoveTarget(ctx, state);
+    } else {
+      this.drawTerrain(ctx, state, left, top);
+      this.drawRoadsAndPlazas(ctx, state, left, top);
+      this.drawSafeZoneAura(ctx, state, left, top);
+      this.drawMoveTarget(ctx, state);
 
-    // 2. Waypoints (flat stone dais + rotating arcane circle)
-    for (const wp of state.waypoints) {
-      if (this.inView(wp.x, wp.y, 160, left, top)) {
-        const unlocked = state.player.unlockedWaypoints.includes(wp.id);
-        this.drawWaypoint(ctx, wp, unlocked, state.time);
+      // 2. Waypoints (flat stone dais + rotating arcane circle)
+      for (const wp of state.waypoints) {
+        if (this.inView(wp.x, wp.y, 160, left, top)) {
+          const unlocked = state.player.unlockedWaypoints.includes(wp.id);
+          this.drawWaypoint(ctx, wp, unlocked, state.time);
+        }
       }
-    }
 
-    // 3. Ground-level atmospheric warm light pools (torches & lava vents)
-    this.drawGroundLightPools(ctx, state, left, top);
+      // 3. Ground-level atmospheric warm light pools (torches, lava vents, shrines, rift obelisk)
+      this.drawGroundLightPools(ctx, state, left, top);
+    }
 
     // 4. Boss telegraph danger circles & persistent ground zones (poison_cloud, meteor crater)
     this.drawTelegraphs(ctx, state, left, top);
@@ -781,6 +789,308 @@ export class GameRenderer {
       ctx.fill();
     }
 
+    // Swirling violet-gold floor portal illumination under Sanctuary Rift Obelisk
+    for (const npc of state.npcs) {
+      if (npc.role !== 'rift') continue;
+      if (!this.inView(npc.x, npc.y, 145, left, top)) continue;
+      const pulse = 0.88 + 0.12 * Math.sin(state.time * 3.4);
+      const r = 130 * pulse;
+      const grad = ctx.createRadialGradient(npc.x, npc.y, 6, npc.x, npc.y, r);
+      grad.addColorStop(0, 'rgba(186, 108, 255, 0.42)');
+      grad.addColorStop(0.45, 'rgba(242, 184, 72, 0.18)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(npc.x, npc.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 1B. DEDICATED ABYSSAL RIFT ARENA (M5 ENDLESS RIFT SANCTUM)
+  // =========================================================================
+
+  private drawRiftArena(
+    ctx: CanvasRenderingContext2D,
+    state: WorldState,
+    left: number,
+    top: number,
+  ): void {
+    const cx = RIFT_ARENA.centerX;
+    const cy = RIFT_ARENA.centerY;
+    const r = RIFT_ARENA.radius;
+    const t = state.time;
+
+    const guardianActive = state.rift.guardianSpawned && !state.rift.cleared;
+    const cleared = state.rift.cleared;
+    const pulse = 0.82 + 0.18 * Math.sin(t * (guardianActive ? 5.2 : 2.8));
+
+    const primaryHex = guardianActive ? '#ff3b2f' : cleared ? '#ffd65a' : '#a855ff';
+    const secondaryHex = guardianActive ? '#ffbe3b' : cleared ? '#6ef5b8' : '#ff6b8a';
+    const primaryRgb = guardianActive ? '255, 59, 47' : cleared ? '255, 214, 90' : '168, 85, 255';
+    const secondaryRgb = guardianActive ? '255, 190, 59' : cleared ? '110, 245, 184' : '255, 110, 148';
+
+    // 1. Deep cosmic obsidian-violet void outside the arena circle
+    ctx.fillStyle = guardianActive ? '#0c0508' : '#07050e';
+    ctx.fillRect(left, top, this.viewW, this.viewH);
+
+    // Outer cosmic nebula halo around the sanctum
+    const voidNebula = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.55);
+    voidNebula.addColorStop(0, `rgba(${primaryRgb}, 0.22)`);
+    voidNebula.addColorStop(0.58, guardianActive ? 'rgba(92, 16, 22, 0.24)' : 'rgba(54, 22, 98, 0.26)');
+    voidNebula.addColorStop(1, 'rgba(5, 3, 10, 0)');
+    ctx.fillStyle = voidNebula;
+    ctx.fillRect(left, top, this.viewW, this.viewH);
+
+    // Twinkling void stars & distant rift dust outside arena
+    ctx.save();
+    for (let i = 0; i < 36; i++) {
+      const a = i * 2.39996 + Math.sin(i * 1.7) * 0.25;
+      const dist = r + 58 + ((i * 97) % 420);
+      const sx = cx + Math.cos(a) * dist;
+      const sy = cy + Math.sin(a) * dist;
+      if (!this.inView(sx, sy, 16, left, top)) continue;
+      const twinkle = 0.25 + 0.75 * Math.abs(Math.sin(t * 1.4 + i * 1.3));
+      ctx.fillStyle = i % 3 === 0 ? `rgba(${secondaryRgb}, ${twinkle * 0.85})` : `rgba(218, 200, 255, ${twinkle * 0.7})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 4 === 0 ? 2.4 : 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 2. Clipped Cracked Arcane Stone Floor inside the circular Sanctum
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+
+    const floorX = Math.max(cx - r, left);
+    const floorY = Math.max(cy - r, top);
+    const floorW = Math.min(cx + r, left + this.viewW) - floorX;
+    const floorH = Math.min(cy + r, top + this.viewH) - floorY;
+
+    if (floorW > 0 && floorH > 0) {
+      const basePattern = guardianActive
+        ? (this.patterns.lavacavern ?? this.patterns.bonegrave)
+        : (this.patterns.bonegrave ?? this.patterns.lavacavern);
+      ctx.fillStyle = basePattern ?? '#1b1826';
+      ctx.fillRect(floorX, floorY, floorW, floorH);
+
+      // Atmospheric cosmic violet / crimson-gold floor tint
+      const floorTint = ctx.createRadialGradient(cx, cy, 40, cx, cy, r);
+      floorTint.addColorStop(0, `rgba(${primaryRgb}, ${guardianActive ? 0.24 : 0.18})`);
+      floorTint.addColorStop(0.6, guardianActive ? 'rgba(56, 12, 16, 0.34)' : 'rgba(24, 14, 46, 0.38)');
+      floorTint.addColorStop(1, 'rgba(8, 5, 16, 0.65)');
+      ctx.fillStyle = floorTint;
+      ctx.fillRect(floorX, floorY, floorW, floorH);
+    }
+
+    // Concentric carved stone sanctum bands & 8 cardinal radial runic spokes
+    ctx.strokeStyle = `rgba(${primaryRgb}, 0.24)`;
+    ctx.lineWidth = 2;
+    for (const frac of [0.28, 0.56, 0.86]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = `rgba(${secondaryRgb}, 0.16)`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (r * 0.22), cy + Math.sin(a) * (r * 0.22));
+      ctx.lineTo(cx + Math.cos(a) * (r * 0.96), cy + Math.sin(a) * (r * 0.96));
+      ctx.stroke();
+    }
+
+    // Diegetic Rift Progress Ring glowing on the arena floor (fills to 100%)
+    const progRatio = clamp(state.rift.progress / 100, 0, 1);
+    if (progRatio > 0.005) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(${secondaryRgb}, ${0.52 * pulse})`;
+      ctx.lineWidth = guardianActive ? 7 : 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        cy,
+        r * 0.56,
+        -Math.PI * 0.5,
+        -Math.PI * 0.5 + Math.PI * 2 * progRatio,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Rotating concentric glowing summoning runes
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Outer arcane glyph circle (12 rune diamonds)
+    ctx.save();
+    ctx.rotate(t * (guardianActive ? 0.28 : 0.14));
+    ctx.strokeStyle = `rgba(${primaryRgb}, ${0.55 * pulse})`;
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([28, 16]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = secondaryHex;
+    ctx.globalAlpha = 0.72 * pulse;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const rx = Math.cos(a) * (r * 0.86);
+      const ry = Math.sin(a) * (r * 0.86);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 7);
+      ctx.lineTo(rx + 5, ry);
+      ctx.lineTo(rx, ry + 7);
+      ctx.lineTo(rx - 5, ry);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Counter-rotating inner hexagram summoning sigil
+    ctx.save();
+    ctx.rotate(-t * (guardianActive ? 0.5 : 0.25));
+    const sigilR = r * 0.28;
+    ctx.strokeStyle = `rgba(${primaryRgb}, ${0.65 * pulse})`;
+    ctx.lineWidth = 2.4;
+    for (let k = 0; k < 2; k++) {
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3 + k * Math.PI;
+        const px = Math.cos(a) * sigilR;
+        const py = Math.sin(a) * sigilR;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // Central pulsing rift summoning core
+    const coreGrad = ctx.createRadialGradient(0, 0, 6, 0, 0, sigilR * 0.62);
+    coreGrad.addColorStop(0, `rgba(${secondaryRgb}, ${0.42 * pulse})`);
+    coreGrad.addColorStop(0.5, `rgba(${primaryRgb}, ${0.22 * pulse})`);
+    coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, sigilR * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore(); // exit lighter / translate
+    ctx.restore(); // exit circular clip
+
+    // 3. Pulsing Arcane Energy Boundary Ring at RIFT_ARENA.radius
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Wide outer energy aura ring
+    ctx.strokeStyle = `rgba(${primaryRgb}, ${0.34 * pulse})`;
+    ctx.lineWidth = 24;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp core barrier ring
+    ctx.strokeStyle = primaryHex;
+    ctx.globalAlpha = 0.88 * pulse;
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Drifting high-energy barrier arcs along circumference
+    ctx.strokeStyle = secondaryHex;
+    ctx.globalAlpha = 0.82;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([42, 26]);
+    ctx.lineDashOffset = -t * (guardianActive ? 90 : 48);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 8 Carved Obsidian Sanctum Pylons flanking the arena boundary
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8;
+      const px = cx + Math.cos(a) * (r + 18);
+      const py = cy + Math.sin(a) * (r + 18);
+      if (!this.inView(px, py, 90, left, top)) continue;
+
+      ctx.save();
+      ctx.translate(px, py);
+
+      // Pylon glow pool
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pg = ctx.createRadialGradient(0, -18, 2, 0, -18, 56 * pulse);
+      pg.addColorStop(0, `rgba(${primaryRgb}, 0.5)`);
+      pg.addColorStop(0.55, `rgba(${secondaryRgb}, 0.18)`);
+      pg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.arc(0, -18, 56 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Obsidian pillar body
+      ctx.fillStyle = '#1b1826';
+      ctx.beginPath();
+      ctx.moveTo(-11, 6);
+      ctx.lineTo(-7, -34);
+      ctx.lineTo(0, -44);
+      ctx.lineTo(7, -34);
+      ctx.lineTo(11, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = primaryHex;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Floating glowing crystal beacon tip
+      const cyTip = -54 + Math.sin(t * 3.4 + i) * 3;
+      ctx.fillStyle = secondaryHex;
+      ctx.beginPath();
+      ctx.moveTo(0, cyTip - 7);
+      ctx.lineTo(5, cyTip);
+      ctx.lineTo(0, cyTip + 7);
+      ctx.lineTo(-5, cyTip);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // 4. Ambient floating purple/amber (or crimson/gold) rift embers drifting across the arena
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 28; i++) {
+      const cycle = (t * 0.24 + i * 0.073) % 1;
+      const baseAngle = i * 2.399 + t * 0.08 * (i % 2 === 0 ? 1 : -1);
+      const dist = r * (0.14 + ((i * 53) % 82) * 0.01);
+      const ex = cx + Math.cos(baseAngle) * dist + Math.sin(t * 2.2 + i) * 18;
+      const ey = cy + Math.sin(baseAngle) * dist - cycle * 64;
+      if (!this.inView(ex, ey, 20, left, top)) continue;
+
+      const alpha = Math.sin(cycle * Math.PI) * 0.85;
+      ctx.fillStyle = i % 2 === 0 ? primaryHex : secondaryHex;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(ex, ey, i % 3 === 0 ? 3 : 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -1462,72 +1772,131 @@ export class GameRenderer {
       return;
     }
     const meta = RARITY_META[item.rarity];
+    const isSetItem = Boolean(item.setId);
     const seed = hashString(loot.id);
     const pulse = 0.82 + 0.18 * Math.sin(time * 4.2 + seed * 0.05);
 
     // 1. Tall vertical animated light beam
-    if (meta.beamHeight > 0) {
+    const effectiveBeamH = isSetItem ? Math.max(meta.beamHeight, 195) : meta.beamHeight;
+    if (effectiveBeamH > 0) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
       const isLeg = item.rarity === 'legendary';
       const isEpic = item.rarity === 'epic';
-      const beamH = meta.beamHeight * (isLeg ? 0.96 + 0.08 * Math.sin(time * 5 + seed) : 1);
-      const outerW = isLeg ? 34 : isEpic ? 24 : item.rarity === 'rare' ? 18 : 13;
-      const coreW = isLeg ? 10 : isEpic ? 6 : 4;
+      const beamH =
+        effectiveBeamH * (isLeg || isSetItem ? 0.96 + 0.08 * Math.sin(time * 5 + seed) : 1);
+      const outerW = isSetItem
+        ? 42
+        : isLeg
+          ? 34
+          : isEpic
+            ? 24
+            : item.rarity === 'rare'
+              ? 18
+              : 13;
+      const coreW = isSetItem ? 11 : isLeg ? 10 : isEpic ? 6 : 4;
 
       // Ground starburst glow pool
-      const baseR = isLeg ? 44 : isEpic ? 30 : 22;
+      const baseR = isSetItem ? 52 : isLeg ? 44 : isEpic ? 30 : 22;
       const groundGlow = ctx.createRadialGradient(loot.x, loot.y, 2, loot.x, loot.y, baseR);
-      groundGlow.addColorStop(0, meta.color);
-      groundGlow.addColorStop(0.45, meta.glow);
-      groundGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = (isLeg ? 0.85 : 0.6) * pulse;
+      if (isSetItem) {
+        groundGlow.addColorStop(0, '#c8ffe0');
+        groundGlow.addColorStop(0.32, '#2be88a');
+        groundGlow.addColorStop(0.68, 'rgba(255, 206, 72, 0.55)');
+        groundGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else {
+        groundGlow.addColorStop(0, meta.color);
+        groundGlow.addColorStop(0.45, meta.glow);
+        groundGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      }
+      ctx.globalAlpha = (isSetItem || isLeg ? 0.88 : 0.6) * pulse;
       ctx.fillStyle = groundGlow;
       ctx.beginPath();
       ctx.ellipse(loot.x, loot.y, baseR, baseR * 0.65, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Soft outer light pillar
-      const outerGrad = ctx.createLinearGradient(loot.x, loot.y, loot.x, loot.y - beamH);
-      outerGrad.addColorStop(0, meta.color);
-      outerGrad.addColorStop(0.35, meta.glow);
-      outerGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = (isLeg ? 0.68 : isEpic ? 0.54 : 0.42) * pulse;
-      ctx.fillStyle = outerGrad;
-      ctx.fillRect(loot.x - outerW * 0.5, loot.y - beamH, outerW, beamH);
+      // Set Item Emerald-Gold Double Shimmer Outer Halo
+      if (isSetItem) {
+        const emGrad = ctx.createLinearGradient(loot.x, loot.y, loot.x, loot.y - beamH * 1.08);
+        emGrad.addColorStop(0, 'rgba(43, 232, 138, 0.78)');
+        emGrad.addColorStop(0.42, 'rgba(34, 210, 128, 0.42)');
+        emGrad.addColorStop(0.75, 'rgba(255, 210, 82, 0.18)');
+        emGrad.addColorStop(1, 'rgba(43, 232, 138, 0)');
+        ctx.globalAlpha = 0.82 * pulse;
+        ctx.fillStyle = emGrad;
+        ctx.fillRect(loot.x - outerW * 0.62, loot.y - beamH * 1.08, outerW * 1.24, beamH * 1.08);
+
+        // Shimmering secondary golden aura sheath inside emerald halo
+        const goldWaveW = outerW * (0.52 + 0.12 * Math.sin(time * 6.4 + seed));
+        const goldGrad = ctx.createLinearGradient(loot.x, loot.y, loot.x, loot.y - beamH * 0.96);
+        goldGrad.addColorStop(0, 'rgba(255, 218, 92, 0.82)');
+        goldGrad.addColorStop(0.45, 'rgba(255, 168, 48, 0.45)');
+        goldGrad.addColorStop(1, 'rgba(255, 210, 82, 0)');
+        ctx.globalAlpha = 0.72 * pulse;
+        ctx.fillStyle = goldGrad;
+        ctx.fillRect(loot.x - goldWaveW * 0.5, loot.y - beamH * 0.96, goldWaveW, beamH * 0.96);
+      } else {
+        // Soft outer light pillar
+        const outerGrad = ctx.createLinearGradient(loot.x, loot.y, loot.x, loot.y - beamH);
+        outerGrad.addColorStop(0, meta.color);
+        outerGrad.addColorStop(0.35, meta.glow);
+        outerGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.globalAlpha = (isLeg ? 0.68 : isEpic ? 0.54 : 0.42) * pulse;
+        ctx.fillStyle = outerGrad;
+        ctx.fillRect(loot.x - outerW * 0.5, loot.y - beamH, outerW, beamH);
+      }
 
       // Bright crisp inner beam core
       const coreGrad = ctx.createLinearGradient(loot.x, loot.y, loot.x, loot.y - beamH * 0.92);
-      coreGrad.addColorStop(0, '#fff9e6');
-      coreGrad.addColorStop(0.4, meta.color);
+      coreGrad.addColorStop(0, isSetItem ? '#eafff2' : '#fff9e6');
+      coreGrad.addColorStop(0.4, isSetItem ? '#46f59e' : meta.color);
       coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.globalAlpha = (isLeg ? 0.92 : 0.78) * pulse;
+      ctx.globalAlpha = (isLeg || isSetItem ? 0.94 : 0.78) * pulse;
       ctx.fillStyle = coreGrad;
       ctx.fillRect(loot.x - coreW * 0.5, loot.y - beamH * 0.92, coreW, beamH * 0.92);
 
-      // Legendary & Epic dramatic flare + rising embers
-      if (isLeg || isEpic) {
+      // Legendary, Epic & Set Item dramatic flare + rising embers
+      if (isLeg || isEpic || isSetItem) {
         // Horizontal diamond star flare at ground anchor
-        const flareW = isLeg ? 36 * pulse : 24 * pulse;
-        ctx.strokeStyle = '#fff5d1';
-        ctx.globalAlpha = isLeg ? 0.9 : 0.65;
-        ctx.lineWidth = isLeg ? 2.6 : 1.8;
+        const flareW = isSetItem ? 44 * pulse : isLeg ? 36 * pulse : 24 * pulse;
+        ctx.strokeStyle = isSetItem ? '#9cffca' : '#fff5d1';
+        ctx.globalAlpha = isLeg || isSetItem ? 0.92 : 0.65;
+        ctx.lineWidth = isSetItem ? 3 : isLeg ? 2.6 : 1.8;
         ctx.beginPath();
         ctx.moveTo(loot.x - flareW, loot.y);
         ctx.lineTo(loot.x + flareW, loot.y);
         ctx.stroke();
 
+        if (isSetItem) {
+          // Second angled golden shimmer cross-flare for unmistakable Diablo Set majesty
+          ctx.strokeStyle = '#ffd966';
+          ctx.globalAlpha = 0.78;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(loot.x - flareW * 0.58, loot.y - 10);
+          ctx.lineTo(loot.x + flareW * 0.58, loot.y + 10);
+          ctx.moveTo(loot.x - flareW * 0.58, loot.y + 10);
+          ctx.lineTo(loot.x + flareW * 0.58, loot.y - 10);
+          ctx.stroke();
+        }
+
         // Rising glowing ember motes along the pillar
-        const emberCount = isLeg ? 8 : 4;
+        const emberCount = isSetItem ? 10 : isLeg ? 8 : 4;
         for (let i = 0; i < emberCount; i++) {
-          const cycle = (time * (isLeg ? 1.15 : 0.85) + i / emberCount + seed * 0.01) % 1;
-          const ex = loot.x + Math.sin(cycle * 9 + i * 2.1) * (isLeg ? 14 : 9);
-          const ey = loot.y - cycle * beamH * 0.88;
-          ctx.fillStyle = i % 2 === 0 ? '#fff2be' : meta.color;
+          const cycle = (time * (isLeg || isSetItem ? 1.15 : 0.85) + i / emberCount + seed * 0.01) % 1;
+          const ex = loot.x + Math.sin(cycle * 9 + i * 2.1) * (isSetItem ? 18 : isLeg ? 14 : 9);
+          const ey = loot.y - cycle * beamH * 0.9;
+          ctx.fillStyle = isSetItem
+            ? i % 2 === 0
+              ? '#46f59e'
+              : '#ffd966'
+            : i % 2 === 0
+              ? '#fff2be'
+              : meta.color;
           ctx.globalAlpha = Math.sin(cycle * Math.PI) * 0.95;
           ctx.beginPath();
-          ctx.arc(ex, ey, isLeg ? 2.4 : 1.8, 0, Math.PI * 2);
+          ctx.arc(ex, ey, isLeg || isSetItem ? 2.5 : 1.8, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -1536,26 +1905,42 @@ export class GameRenderer {
     }
 
     // 2. Ground rarity ring & gleaming relic chest/box
-    ctx.strokeStyle = meta.color;
-    ctx.lineWidth = item.rarity === 'legendary' ? 2.2 : 1.4;
-    ctx.globalAlpha = 0.82;
-    ctx.beginPath();
-    ctx.ellipse(loot.x, loot.y + 3, 14, 8, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
+    if (isSetItem) {
+      ctx.strokeStyle = '#38f59b';
+      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(loot.x, loot.y + 3, 18, 10.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffd24d';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(loot.x, loot.y + 3, 13, 7.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = item.rarity === 'legendary' ? 2.2 : 1.4;
+      ctx.globalAlpha = 0.82;
+      ctx.beginPath();
+      ctx.ellipse(loot.x, loot.y + 3, 14, 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
 
     // Ornate mini chest / relic icon
-    ctx.fillStyle = '#241c18';
+    ctx.fillStyle = isSetItem ? '#14261c' : '#241c18';
     drawRoundedRectPath(ctx, x - 9, y - 7, 18, 13, 3);
     ctx.fill();
-    ctx.strokeStyle = meta.color;
+    ctx.strokeStyle = isSetItem ? '#38f59b' : meta.color;
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
     // Lid trim & glowing gem clasp
-    ctx.fillStyle = meta.color;
+    ctx.fillStyle = isSetItem ? '#ffd24d' : meta.color;
     ctx.fillRect(x - 8, y - 2, 16, 2);
-    ctx.fillStyle = '#fff6d6';
+    ctx.fillStyle = isSetItem ? '#8affc4' : '#fff6d6';
     ctx.fillRect(x - 2, y - 3.5, 4, 4.5);
 
     ctx.restore();
@@ -1574,21 +1959,23 @@ export class GameRenderer {
     const queue = this.drawQueue;
     queue.length = 0;
 
-    for (const obs of state.obstacles) {
-      if (this.inView(obs.x, obs.y, obs.radius + 95, left, top)) {
-        queue.push({ sortY: obs.y, kind: 'obstacle', data: obs });
+    if (!state.rift.active) {
+      for (const obs of state.obstacles) {
+        if (this.inView(obs.x, obs.y, obs.radius + 95, left, top)) {
+          queue.push({ sortY: obs.y, kind: 'obstacle', data: obs });
+        }
       }
-    }
 
-    for (const inter of state.interactables) {
-      if (this.inView(inter.x, inter.y, inter.radius + 115, left, top)) {
-        queue.push({ sortY: inter.y, kind: 'interactable', data: inter });
+      for (const inter of state.interactables) {
+        if (this.inView(inter.x, inter.y, inter.radius + 115, left, top)) {
+          queue.push({ sortY: inter.y, kind: 'interactable', data: inter });
+        }
       }
-    }
 
-    for (const npc of state.npcs) {
-      if (this.inView(npc.x, npc.y, 110, left, top)) {
-        queue.push({ sortY: npc.y, kind: 'npc', data: npc });
+      for (const npc of state.npcs) {
+        if (this.inView(npc.x, npc.y, 110, left, top)) {
+          queue.push({ sortY: npc.y, kind: 'npc', data: npc });
+        }
       }
     }
 
@@ -2342,6 +2729,132 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(20, ly, 4.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (npc.role === 'rift') {
+      // Sanctuary Nephalem Rift Obelisk: swirling purple-gold portal vortex + floating dark-crystal monolith
+      const pulse = 0.82 + 0.18 * Math.sin(time * 3.6);
+      const floatY = Math.sin(time * 2.6) * 4.5;
+
+      // Swirling purple-gold rift vortex rings on ground
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const portalGlow = ctx.createRadialGradient(0, 4, 4, 0, 4, 42 * pulse);
+      portalGlow.addColorStop(0, 'rgba(218, 154, 255, 0.72)');
+      portalGlow.addColorStop(0.5, 'rgba(154, 72, 245, 0.36)');
+      portalGlow.addColorStop(0.85, 'rgba(255, 202, 78, 0.16)');
+      portalGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = portalGlow;
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 42 * pulse, 26 * pulse, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(0, 4);
+      ctx.scale(1, 0.64);
+      ctx.rotate(time * 1.45);
+      ctx.strokeStyle = '#c47dff';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([12, 7]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 32, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.rotate(-time * 3.1);
+      ctx.strokeStyle = '#ffd466';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([8, 9]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Subtle rising rift portal beam behind obelisk
+      const beam = ctx.createLinearGradient(0, 4, 0, -96);
+      beam.addColorStop(0, 'rgba(180, 107, 255, 0.45)');
+      beam.addColorStop(0.55, 'rgba(255, 204, 88, 0.18)');
+      beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = beam;
+      ctx.fillRect(-16, -96, 32, 100);
+      ctx.restore();
+
+      // Cracked ancient stone dais base
+      ctx.fillStyle = '#241f30';
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 20, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#9f68e8';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Floating faceted dark-crystal portal obelisk
+      ctx.save();
+      ctx.translate(0, floatY);
+
+      ctx.fillStyle = '#1b1429';
+      ctx.beginPath();
+      ctx.moveTo(0, -56);
+      ctx.lineTo(13, -34);
+      ctx.lineTo(9, -6);
+      ctx.lineTo(0, 0);
+      ctx.lineTo(-9, -6);
+      ctx.lineTo(-13, -34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#b46bff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Right crystal facet highlight
+      ctx.fillStyle = 'rgba(196, 134, 255, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(0, -56);
+      ctx.lineTo(13, -34);
+      ctx.lineTo(9, -6);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Glowing vertical purple-gold rift core fissure inside monolith
+      ctx.strokeStyle = '#ffe082';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -45);
+      ctx.lineTo(-2.5, -28);
+      ctx.lineTo(2.5, -18);
+      ctx.lineTo(0, -8);
+      ctx.stroke();
+
+      // Flanking orbiting dark-crystal shards
+      for (let side = -1; side <= 1; side += 2) {
+        const sx = side * (22 + Math.sin(time * 2.8 + side) * 2.5);
+        const sy = -28 + Math.cos(time * 3.1 + side) * 5;
+        ctx.fillStyle = '#2d1e48';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 9);
+        ctx.lineTo(sx + 4.5, sy);
+        ctx.lineTo(sx, sy + 9);
+        ctx.lineTo(sx - 4.5, sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = side < 0 ? '#d89eff' : '#ffd866';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+
+      // Radiant apex rift eye flare
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const eyeGrad = ctx.createRadialGradient(0, -61, 1, 0, -61, 15 * pulse);
+      eyeGrad.addColorStop(0, '#fff7d6');
+      eyeGrad.addColorStop(0.45, '#c270ff');
+      eyeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = eyeGrad;
+      ctx.beginPath();
+      ctx.arc(0, -61, 15 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.restore();
     } else {
       // Bounty Master: gilded crimson-gold cloak & banner scroll
       ctx.fillStyle = '#6c1f24';
@@ -2406,7 +2919,7 @@ export class GameRenderer {
     const titleW = ctx.measureText(npc.title).width;
     const boxW = Math.max(nameW, titleW) + 18;
     const boxH = 31;
-    const boxY = -74;
+    const boxY = npc.role === 'rift' ? -104 : -74;
 
     drawRoundedRectPath(ctx, -boxW * 0.5, boxY, boxW, boxH, 5);
     ctx.fillStyle = 'rgba(10, 11, 16, 0.84)';
@@ -3572,23 +4085,32 @@ export class GameRenderer {
       if (loot.kind === 'equipment' && loot.item) {
         const item = loot.item;
         const meta = RARITY_META[item.rarity];
+        const setDef = item.setId ? ITEM_SETS[item.setId] : null;
         const enh = item.enhanceLevel > 0 ? ` +${item.enhanceLevel}` : '';
-        const text = `[${meta.label}] ${item.name}${enh}`;
+        const text = setDef
+          ? `◆ [套装·${setDef.name}] ${item.name}${enh}`
+          : `[${meta.label}] ${item.name}${enh}`;
         const tw = ctx.measureText(text).width;
         const isLeg = item.rarity === 'legendary';
         const isEpic = item.rarity === 'epic';
+        const isSet = Boolean(setDef);
         boxes.push({
           x: loot.x,
           y: loot.y - 24,
-          w: tw + 16,
-          h: isLeg ? 23 : 20,
+          w: tw + (isSet ? 20 : 16),
+          h: isSet || isLeg ? 23 : 20,
           text,
-          color: meta.color,
-          bg: isLeg ? 'rgba(34, 14, 6, 0.92)' : 'rgba(10, 11, 16, 0.88)',
-          border: meta.color,
+          color: isSet ? '#68ffb4' : meta.color,
+          bg: isSet
+            ? 'rgba(8, 28, 18, 0.94)'
+            : isLeg
+              ? 'rgba(34, 14, 6, 0.92)'
+              : 'rgba(10, 11, 16, 0.88)',
+          border: isSet ? '#38f59b' : meta.color,
           isLegendary: isLeg,
           isEpic,
-          priority: isLeg ? 5 : isEpic ? 4 : item.rarity === 'rare' ? 3 : 2,
+          isSet,
+          priority: isSet ? 6 : isLeg ? 5 : isEpic ? 4 : item.rarity === 'rare' ? 3 : 2,
         });
       } else if (loot.kind === 'hp_potion' || loot.kind === 'mp_potion') {
         const text = loot.kind === 'hp_potion' ? '生命药水' : '法力药水';
@@ -3604,6 +4126,7 @@ export class GameRenderer {
           border: loot.kind === 'hp_potion' ? 'rgba(232, 72, 86, 0.65)' : 'rgba(72, 162, 245, 0.65)',
           isLegendary: false,
           isEpic: false,
+          isSet: false,
           priority: 1,
         });
       } else if (loot.kind === 'gold' && (loot.amount ?? 0) > 0) {
@@ -3620,6 +4143,7 @@ export class GameRenderer {
           border: 'rgba(235, 196, 76, 0.5)',
           isLegendary: false,
           isEpic: false,
+          isSet: false,
           priority: 0,
         });
       }
@@ -3649,12 +4173,14 @@ export class GameRenderer {
       const rx = box.x - box.w * 0.5;
       const ry = box.y - box.h * 0.5;
 
-      // Subtle outer glow frame for Legendary / Epic
-      if (box.isLegendary || box.isEpic) {
-        drawRoundedRectPath(ctx, rx - 2, ry - 2, box.w + 4, box.h + 4, 6);
-        ctx.fillStyle = box.isLegendary
-          ? 'rgba(255, 138, 36, 0.28)'
-          : 'rgba(198, 120, 255, 0.22)';
+      // Subtle outer glow frame for Set / Legendary / Epic
+      if (box.isSet || box.isLegendary || box.isEpic) {
+        drawRoundedRectPath(ctx, rx - 2.5, ry - 2.5, box.w + 5, box.h + 5, 6);
+        ctx.fillStyle = box.isSet
+          ? 'rgba(43, 232, 138, 0.34)'
+          : box.isLegendary
+            ? 'rgba(255, 138, 36, 0.28)'
+            : 'rgba(198, 120, 255, 0.22)';
         ctx.fill();
       }
 
@@ -3662,12 +4188,21 @@ export class GameRenderer {
       ctx.fillStyle = box.bg;
       ctx.fill();
       ctx.strokeStyle = box.border;
-      ctx.lineWidth = box.isLegendary ? 1.8 : 1.1;
+      ctx.lineWidth = box.isSet ? 2 : box.isLegendary ? 1.8 : 1.1;
       ctx.stroke();
 
-      ctx.font = box.isLegendary
-        ? 'bold 12.5px "PingFang SC", "Microsoft YaHei", sans-serif'
-        : 'bold 11.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+      if (box.isSet) {
+        // Inner golden shimmer trim for Set item pills
+        drawRoundedRectPath(ctx, rx + 1.5, ry + 1.5, box.w - 3, box.h - 3, 3);
+        ctx.strokeStyle = 'rgba(255, 214, 92, 0.55)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      }
+
+      ctx.font =
+        box.isSet || box.isLegendary
+          ? 'bold 12.5px "PingFang SC", "Microsoft YaHei", sans-serif'
+          : 'bold 11.5px "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.fillStyle = box.color;
       ctx.fillText(box.text, box.x, box.y + 0.5);
     }
@@ -3750,9 +4285,22 @@ export class GameRenderer {
     const outerR = Math.hypot(cx, cy) * 1.06;
 
     const vignette = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
-    vignette.addColorStop(0, 'rgba(4, 4, 8, 0)');
-    vignette.addColorStop(0.68, 'rgba(4, 4, 9, 0.24)');
-    vignette.addColorStop(1, 'rgba(2, 2, 6, 0.64)');
+    if (state.rift.active) {
+      const guardianActive = state.rift.guardianSpawned && !state.rift.cleared;
+      vignette.addColorStop(0, 'rgba(4, 2, 10, 0)');
+      vignette.addColorStop(
+        0.65,
+        guardianActive ? 'rgba(38, 6, 10, 0.28)' : 'rgba(18, 8, 34, 0.28)',
+      );
+      vignette.addColorStop(
+        1,
+        guardianActive ? 'rgba(22, 2, 6, 0.72)' : 'rgba(6, 2, 16, 0.72)',
+      );
+    } else {
+      vignette.addColorStop(0, 'rgba(4, 4, 8, 0)');
+      vignette.addColorStop(0.68, 'rgba(4, 4, 9, 0.24)');
+      vignette.addColorStop(1, 'rgba(2, 2, 6, 0.64)');
+    }
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, w, h);
   }

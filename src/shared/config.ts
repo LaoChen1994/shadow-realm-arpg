@@ -5,6 +5,7 @@ import type {
   HeroClassConfig,
   HeroClassId,
   ItemRarity,
+  ItemSetId,
   NpcEntity,
   QuestDefinition,
   ShrineKind,
@@ -456,6 +457,17 @@ export const INITIAL_NPCS: NpcEntity[] = [
     color: '#e6c85c',
     greeting: '暗影正在蔓延，完成讨伐悬赏可领取丰厚金币、经验与必爆神装！',
   },
+  {
+    id: 'npc_rift',
+    name: '深渊秘境石碑',
+    role: 'rift',
+    title: '无尽冲层 · 必爆套装',
+    x: 560,
+    y: 860,
+    radius: 28,
+    color: '#b46bff',
+    greeting: '奈非天大秘境之门已开启！限时清剿魔潮，斩杀秘境守护者赢取传奇套装！',
+  },
 ];
 
 export const ENEMY_TEMPLATES: Record<string, EnemyTemplate> = {
@@ -861,3 +873,52 @@ export function getReforgeCost(level: number, rarity: ItemRarity): number {
     rarity === 'legendary' ? 2.4 : rarity === 'epic' ? 1.7 : rarity === 'rare' ? 1.25 : 1.0;
   return Math.floor((35 + level * 14) * rarityMult);
 }
+
+export const RIFT_ARENA = {
+  centerX: 2200,
+  centerY: 2200,
+  radius: 740,
+  timeLimitSec: 180,
+};
+
+export interface ItemSetDefinition {
+  id: ItemSetId;
+  name: string;
+  color: string;
+  preferredClass: HeroClassId;
+  bonus2Label: string;
+  bonus4Label: string;
+}
+
+export const ITEM_SET_ORDER: ItemSetId[] = [
+  'crimson_warlord',
+  'arcane_tempest',
+  'shadow_stalker',
+];
+
+export const ITEM_SETS: Record<ItemSetId, ItemSetDefinition> = {
+  crimson_warlord: {
+    id: 'crimson_warlord',
+    name: '赤月战神套',
+    color: '#ff6e42',
+    preferredClass: 'warrior',
+    bonus2Label: '(2件) 攻击力 +18%，暴击率 +8%',
+    bonus4Label: '(4件) 暴击伤害 +65%，暴击触发炽焰新星',
+  },
+  arcane_tempest: {
+    id: 'arcane_tempest',
+    name: '冰火奥术套',
+    color: '#5ec4ff',
+    preferredClass: 'mage',
+    bonus2Label: '(2件) 法力上限 +35%，冷却缩减 +14%',
+    bonus4Label: '(4件) 技能伤害 +28%，施法回复 4% 最大法力',
+  },
+  shadow_stalker: {
+    id: 'shadow_stalker',
+    name: '幽影猎魂套',
+    color: '#4de89b',
+    preferredClass: 'ranger',
+    bonus2Label: '(2件) 攻击速度 +22%，移动速度 +15%',
+    bonus4Label: '(4件) 生命偷取 +8%，连斩经验与掉宝大幅提升',
+  },
+};

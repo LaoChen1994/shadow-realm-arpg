@@ -3,10 +3,12 @@ import {
   EQUIP_SLOTS,
   HERO_CLASSES,
   INITIAL_NPCS,
+  ITEM_SET_ORDER,
   MAX_ENHANCE_LEVEL,
   QUEST_DEFINITIONS,
   RARITY_META,
   RARITY_ORDER,
+  RIFT_ARENA,
   SHRINE_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -24,6 +26,7 @@ import {
   reforgeItemAffixes,
   rollChestDrops,
   rollMonsterDrops,
+  rollRiftGuardianDrops,
 } from '../src/core/loot.ts';
 import {
   createInitialCamps,
@@ -535,9 +538,9 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
     expect(engine2.getState().started).toBe(false);
   });
 
-  it('stages all 6 deterministic QA scenes properly', () => {
+  it('stages all 7 deterministic QA scenes properly', () => {
     const engine = new GameEngine();
-    const scenes: QaSceneId[] = ['title', 'town', 'combat', 'loot', 'inventory', 'boss'];
+    const scenes: QaSceneId[] = ['title', 'town', 'combat', 'loot', 'inventory', 'boss', 'rift'];
 
     for (const scene of scenes) {
       engine.applyQaScene(scene);
@@ -588,6 +591,10 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(st.player.equipment.weapon?.rarity).toBe('legendary');
         expect(st.player.equipment.weapon?.enhanceLevel).toBe(5);
         expect(st.player.inventory.length).toBe(14);
+        const cwSet = st.player.stats.activeSets.find((s) => s.setId === 'crimson_warlord');
+        expect(cwSet?.count).toBeGreaterThanOrEqual(3);
+        expect(cwSet?.has2pc).toBe(true);
+        expect(st.player.inventory.some((i) => i.setId === 'crimson_warlord')).toBe(true);
       }
 
       if (scene === 'boss') {
@@ -598,6 +605,22 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(boss!.hp / boss!.maxHp).toBeGreaterThan(0.55);
         expect(boss!.hp / boss!.maxHp).toBeLessThan(0.7);
         expect(boss!.telegraph).toBeDefined();
+      }
+
+      if (scene === 'rift') {
+        expect(st.rift.active).toBe(true);
+        expect(st.rift.tier).toBe(5);
+        expect(st.rift.progress).toBe(100);
+        expect(st.rift.guardianSpawned).toBe(true);
+        expect(st.rift.timeLeft).toBe(128);
+        expect(st.player.level).toBe(15);
+        const cwSet = st.player.stats.activeSets.find((s) => s.setId === 'crimson_warlord');
+        expect(cwSet?.count).toBe(4);
+        expect(cwSet?.has4pc).toBe(true);
+        const guardian = st.enemies.find((e) => e.tier === 'boss');
+        expect(guardian).toBeDefined();
+        expect(guardian!.hp / guardian!.maxHp).toBeGreaterThan(0.5);
+        expect(guardian!.hp / guardian!.maxHp).toBeLessThan(0.66);
       }
     }
   });
@@ -808,5 +831,198 @@ describe('M2: Reforge, Shrines, Chests, Kill Streaks & Elite Modifiers', () => {
     expect(afterQa.continueSavedGame()).toBe(true);
     expect(afterQa.getState().player.name).toBe('存盘测试');
     expect(afterQa.getState().player.kills).toBe(6);
+  });
+});
+
+describe('M5: Equipment Sets & Endless Rift', () => {
+  it('generates set items, preserves setId on reforge, and applies 2pc/4pc bonuses across all 3 sets', () => {
+    const rng = makeSeededRng(2026);
+    const forced = generateEquipment(15, 'legendary', 'weapon', rng, 'crimson_warlord');
+    expect(forced.setId).toBe('crimson_warlord');
+
+    const reforged = reforgeItemAffixes(forced, makeSeededRng(888));
+    expect(reforged.setId).toBe('crimson_warlord');
+
+    // Epic & Legendary naturally roll set pieces
+    let legSetHits = 0;
+    for (let i = 0; i < 40; i += 1) {
+      const it = generateEquipment(14, 'legendary', undefined, rng);
+      if (it.setId) {
+        expect(ITEM_SET_ORDER).toContain(it.setId);
+        legSetHits += 1;
+      }
+    }
+    expect(legSetHits).toBeGreaterThan(15);
+
+    // Compare 0pc vs 2pc vs 4pc for each set using identical items with/without setId
+    const slots = ['weapon', 'helmet', 'armor', 'gloves'] as const;
+    for (const setId of ITEM_SET_ORDER) {
+      const baseEq: Record<string, ReturnType<typeof generateEquipment>> = {};
+      const twoPcEq: Record<string, ReturnType<typeof generateEquipment>> = {};
+      const fourPcEq: Record<string, ReturnType<typeof generateEquipment>> = {};
+
+      for (let i = 0; i < slots.length; i += 1) {
+        const item = generateEquipment(12, 'epic', slots[i], makeSeededRng(300 + i));
+        baseEq[slots[i]] = { ...item, setId: undefined };
+        twoPcEq[slots[i]] = { ...item, setId: i < 2 ? setId : undefined };
+        fourPcEq[slots[i]] = { ...item, setId };
+      }
+
+      const attrs = { str: 20, agi: 20, int: 20, vit: 20 };
+      const s0 = computePlayerStats({ classId: 'warrior', level: 12, attrs, equipment: baseEq });
+      const s2 = computePlayerStats({ classId: 'warrior', level: 12, attrs, equipment: twoPcEq });
+      const s4 = computePlayerStats({ classId: 'warrior', level: 12, attrs, equipment: fourPcEq });
+
+      expect(s0.activeSets.length).toBe(0);
+      expect(s2.activeSets[0]).toMatchObject({ setId, count: 2, has2pc: true, has4pc: false });
+      expect(s4.activeSets[0]).toMatchObject({ setId, count: 4, has2pc: true, has4pc: true });
+      expect(s2.powerScore).toBeGreaterThan(s0.powerScore);
+      expect(s4.powerScore).toBeGreaterThan(s2.powerScore);
+
+      if (setId === 'crimson_warlord') {
+        expect(s2.atk).toBeGreaterThan(s0.atk);
+        expect(s2.critRate).toBeGreaterThanOrEqual(s0.critRate + 8);
+        expect(s4.critDmg).toBeGreaterThanOrEqual(s2.critDmg + 65);
+      } else if (setId === 'arcane_tempest') {
+        expect(s2.maxMp).toBeGreaterThan(s0.maxMp);
+        expect(s2.cdr).toBeGreaterThan(s0.cdr);
+        expect(s4.skillDmgBonus).toBe(28);
+      } else if (setId === 'shadow_stalker') {
+        expect(s2.atkSpeed).toBeGreaterThan(s0.atkSpeed);
+        expect(s2.moveSpeed).toBeGreaterThan(s0.moveSpeed);
+        expect(s4.lifeSteal).toBeGreaterThanOrEqual(s2.lifeSteal + 8);
+      }
+    }
+  });
+
+  it('triggers 4pc active procs (crimson crit nova, arcane MP restore, shadow streak bonus)', () => {
+    // Crimson Warlord 4pc crit nova damages neighboring enemy
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+    const eqSlots = ['weapon', 'helmet', 'armor', 'gloves'] as const;
+    for (let i = 0; i < eqSlots.length; i += 1) {
+      st.player.equipment[eqSlots[i]] = generateEquipment(
+        14,
+        'legendary',
+        eqSlots[i],
+        makeSeededRng(400 + i),
+        'crimson_warlord',
+      );
+    }
+    st.player.stats = computePlayerStats(st.player);
+
+    const primary = spawnEnemyFromTemplate('goblin', 2200, 760);
+    const neighbor = spawnEnemyFromTemplate('goblin', 2245, 760);
+    st.enemies = [primary, neighbor];
+    const neighborHpBefore = neighbor.hp;
+    damageEnemy(st, primary, 1.0, { bonusCritRate: 100, rng: () => 0 });
+    expect(neighbor.hp).toBeLessThan(neighborHpBefore);
+    expect(st.effects.some((e) => e.kind === 'nova' && e.color === '#ff6e42')).toBe(true);
+
+    // Arcane Tempest 4pc restores 4% maxMp on skill cast
+    const mageEngine = new GameEngine();
+    mageEngine.startNewGame('mage');
+    const mst = mageEngine.getState();
+    for (let i = 0; i < eqSlots.length; i += 1) {
+      mst.player.equipment[eqSlots[i]] = generateEquipment(
+        14,
+        'legendary',
+        eqSlots[i],
+        makeSeededRng(500 + i),
+        'arcane_tempest',
+      );
+    }
+    mst.player.stats = computePlayerStats(mst.player);
+    const startMp = Math.round(mst.player.stats.maxMp * 0.5);
+    mst.player.mp = startMp;
+    const fireball = HERO_CLASSES.mage.skills[0];
+    mageEngine.castSkill('1');
+    const expectedMp =
+      startMp -
+      fireball.manaCost +
+      Math.max(4, Math.round(mst.player.stats.maxMp * 0.04));
+    expect(mst.player.mp).toBe(expectedMp);
+  });
+
+  it('runs complete Endless Rift loop: enter -> progress 100% -> Guardian -> clear -> legendary set drops -> exit', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '秘境勇士');
+    const st = engine.getState();
+
+    // Clicking npc_rift opens rift modal
+    const riftNpc = st.npcs.find((n) => n.id === 'npc_rift')!;
+    expect(riftNpc).toBeDefined();
+    st.player.x = riftNpc.x + 50;
+    st.player.y = riftNpc.y;
+    engine.handleWorldClick(riftNpc.x, riftNpc.y);
+    expect(st.activeModal).toBe('rift');
+
+    const overworldEnemyCount = st.enemies.length;
+    expect(overworldEnemyCount).toBeGreaterThan(10);
+
+    // Enter Tier 1 Rift (clamping higher tiers to highestRiftTier + 1 = 1)
+    engine.enterRift(5);
+    expect(st.rift.active).toBe(true);
+    expect(st.rift.tier).toBe(1);
+    expect(st.rift.progress).toBe(0);
+    expect(st.rift.guardianSpawned).toBe(false);
+    expect(st.activeModal).toBe('none');
+    expect(st.enemies.length).toBeGreaterThanOrEqual(8);
+
+    // Player is kept inside circular Rift arena bounds
+    st.player.x = RIFT_ARENA.centerX + RIFT_ARENA.radius + 300;
+    st.player.y = RIFT_ARENA.centerY;
+    engine.update(0.05, IDLE_INPUT);
+    expect(
+      Math.hypot(st.player.x - RIFT_ARENA.centerX, st.player.y - RIFT_ARENA.centerY),
+    ).toBeLessThanOrEqual(RIFT_ARENA.radius - st.player.radius + 0.5);
+
+    // Kill rift mobs until progress hits 100% and spawns Rift Guardian
+    let safety = 0;
+    while (!st.rift.guardianSpawned && safety < 25) {
+      safety += 1;
+      if (st.enemies.length === 0) {
+        engine.update(0.05, IDLE_INPUT);
+      }
+      const foe = st.enemies[0];
+      if (!foe) break;
+      foe.hp = 1;
+      damageEnemy(st, foe, 5, { rng: makeSeededRng(700 + safety) });
+    }
+
+    expect(st.rift.progress).toBe(100);
+    expect(st.rift.guardianSpawned).toBe(true);
+    const guardian = st.enemies.find((e) => e.tier === 'boss');
+    expect(guardian).toBeDefined();
+    expect(guardian!.name).toContain('第1层 秘境守护者');
+
+    // Kill Rift Guardian -> clears rift, assigns rank, updates highestRiftTier, drops Legendary Set piece
+    st.loots = [];
+    guardian!.hp = 1;
+    damageEnemy(st, guardian!, 10, { rng: makeSeededRng(999) });
+
+    expect(st.rift.cleared).toBe(true);
+    expect(['S', 'A', 'B']).toContain(st.rift.rank);
+    expect(st.player.highestRiftTier).toBe(1);
+    const legSetDrops = st.loots.filter(
+      (l) => l.kind === 'equipment' && l.item?.rarity === 'legendary' && Boolean(l.item.setId),
+    );
+    expect(legSetDrops.length).toBeGreaterThanOrEqual(1);
+
+    // Verify rollRiftGuardianDrops directly across tiers
+    const directDrops = rollRiftGuardianDrops(6, 2200, 2200, makeSeededRng(42));
+    expect(directDrops.filter((d) => d.kind === 'gold').length).toBe(4);
+    expect(
+      directDrops.some(
+        (d) => d.kind === 'equipment' && d.item?.rarity === 'legendary' && Boolean(d.item.setId),
+      ),
+    ).toBe(true);
+
+    // Exit Rift -> restores open world & returns player to Sanctuary
+    engine.exitRift();
+    expect(st.rift.active).toBe(false);
+    expect(st.currentZone).toBe('sanctuary');
+    expect(st.enemies.length).toBe(overworldEnemyCount);
   });
 });

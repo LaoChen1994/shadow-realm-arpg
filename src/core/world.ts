@@ -3,6 +3,7 @@ import {
   INITIAL_CAMPS,
   INITIAL_INTERACTABLES,
   INITIAL_NPCS,
+  RIFT_ARENA,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
@@ -476,42 +477,108 @@ function preventSanctuaryEntry(pos: Vec2, fallbackX: number, fallbackY: number):
   return pos;
 }
 
+export function clampToRiftArena(x: number, y: number, radius: number): Vec2 {
+  const dx = x - RIFT_ARENA.centerX;
+  const dy = y - RIFT_ARENA.centerY;
+  const maxDist = Math.max(20, RIFT_ARENA.radius - radius);
+  const dist = Math.hypot(dx, dy);
+  if (dist <= maxDist) {
+    return { x, y };
+  }
+  const scale = maxDist / Math.max(0.0001, dist);
+  return {
+    x: RIFT_ARENA.centerX + dx * scale,
+    y: RIFT_ARENA.centerY + dy * scale,
+  };
+}
+
+export function spawnScaledRiftEnemy(
+  templateId: string,
+  tier: number,
+  x: number,
+  y: number,
+  isGuardian = false,
+  rng: () => number = Math.random,
+): EnemyEntity {
+  const safeTier = Math.max(1, Math.floor(tier));
+  const pos = clampToRiftArena(x, y, isGuardian ? 46 : 24);
+  const enemy = spawnEnemyFromTemplate(templateId, pos.x, pos.y, undefined, rng);
+  const level = Math.min(30, 5 + safeTier * 2);
+
+  enemy.level = level;
+  enemy.aggroRange = Math.max(enemy.aggroRange, 950);
+
+  if (isGuardian) {
+    enemy.tier = 'boss';
+    enemy.eliteModifier = undefined;
+    enemy.name = `第${safeTier}层 秘境守护者·${enemy.name}`;
+    enemy.maxHp = Math.round(980 + safeTier * 620);
+    enemy.hp = enemy.maxHp;
+    enemy.atk = Math.round(34 + safeTier * 14);
+    enemy.def = Math.round(14 + safeTier * 5);
+    enemy.specialTimer = 2.8;
+  } else {
+    const isElite = enemy.tier === 'elite';
+    let maxHp = Math.round((135 + safeTier * 78) * (isElite ? 2.15 : 1));
+    let atk = Math.round((16 + safeTier * 8) * (isElite ? 1.35 : 1));
+    let def = Math.round(6 + safeTier * 3.2);
+
+    if (enemy.eliteModifier === 'fortified') {
+      maxHp = Math.round(maxHp * 1.35);
+      def = Math.round(def * 1.4);
+    } else if (enemy.eliteModifier === 'frenzied') {
+      atk = Math.round(atk * 1.2);
+    }
+
+    enemy.maxHp = maxHp;
+    enemy.hp = maxHp;
+    enemy.atk = atk;
+    enemy.def = def;
+  }
+
+  return enemy;
+}
+
 export function updateWorldCampsAndEnemies(
   state: WorldState,
   dt: number,
   onEnemyDamagePlayer: (enemy: EnemyEntity, dmg: number) => void,
   onEnemyShoot: (enemy: EnemyEntity) => void,
 ): void {
-  // 1. Update camp respawns
-  for (const camp of state.camps) {
-    let aliveInCamp = 0;
-    const matchRange = camp.radius + 55;
-    for (const enemy of state.enemies) {
-      if (
-        enemy.hp > 0 &&
-        camp.templateIds.includes(enemy.templateId) &&
-        Math.hypot(enemy.spawnX - camp.x, enemy.spawnY - camp.y) <= matchRange
-      ) {
-        aliveInCamp += 1;
-      }
-    }
+  const inRift = state.rift.active;
 
-    if (aliveInCamp < camp.maxCount) {
-      camp.respawnTimer -= dt;
-      if (camp.respawnTimer <= 0) {
-        const tplId =
-          camp.templateIds[Math.floor(Math.random() * camp.templateIds.length)];
-        const tpl = ENEMY_TEMPLATES[tplId] ?? ENEMY_TEMPLATES.goblin;
-        const pos = findSpawnPosition(camp, tpl.radius, state.obstacles, Math.random);
-        state.enemies.push(spawnEnemyFromTemplate(tplId, pos.x, pos.y));
+  // 1. Update open-world camp respawns (skipped while inside a Rift)
+  if (!inRift) {
+    for (const camp of state.camps) {
+      let aliveInCamp = 0;
+      const matchRange = camp.radius + 55;
+      for (const enemy of state.enemies) {
+        if (
+          enemy.hp > 0 &&
+          camp.templateIds.includes(enemy.templateId) &&
+          Math.hypot(enemy.spawnX - camp.x, enemy.spawnY - camp.y) <= matchRange
+        ) {
+          aliveInCamp += 1;
+        }
+      }
+
+      if (aliveInCamp < camp.maxCount) {
+        camp.respawnTimer -= dt;
+        if (camp.respawnTimer <= 0) {
+          const tplId =
+            camp.templateIds[Math.floor(Math.random() * camp.templateIds.length)];
+          const tpl = ENEMY_TEMPLATES[tplId] ?? ENEMY_TEMPLATES.goblin;
+          const pos = findSpawnPosition(camp, tpl.radius, state.obstacles, Math.random);
+          state.enemies.push(spawnEnemyFromTemplate(tplId, pos.x, pos.y));
+          camp.respawnTimer = camp.respawnDelay;
+        }
+      } else {
         camp.respawnTimer = camp.respawnDelay;
       }
-    } else {
-      camp.respawnTimer = camp.respawnDelay;
     }
   }
 
-  const playerInSafeZone = ZONES[state.currentZone].safeZone;
+  const playerInSafeZone = !inRift && ZONES[state.currentZone].safeZone;
 
   // 2. Update individual enemy AI, status effects, and boss multi-phase behavior
   for (const enemy of state.enemies) {
@@ -650,7 +717,9 @@ export function updateWorldCampsAndEnemies(
     }
 
     const distFromSpawn = Math.hypot(enemy.x - enemy.spawnX, enemy.y - enemy.spawnY);
-    const leashDist = Math.max(enemy.aggroRange * 1.9, 640);
+    const leashDist = inRift
+      ? RIFT_ARENA.radius * 3
+      : Math.max(enemy.aggroRange * 1.9, 640);
 
     // Trigger boss telegraph slam when player is engaged
     if (
@@ -694,17 +763,27 @@ export function updateWorldCampsAndEnemies(
         const ny = dy / Math.max(0.001, targetDist);
         enemy.vx = nx * speed;
         enemy.vy = ny * speed;
-        const resolved = resolveObstacleCollisions(
-          enemy.x + enemy.vx * dt,
-          enemy.y + enemy.vy * dt,
-          enemy.radius,
-          state.obstacles,
-          state.worldWidth,
-          state.worldHeight,
-        );
-        const safePos = preventSanctuaryEntry(resolved, enemy.x, enemy.y);
-        enemy.x = safePos.x;
-        enemy.y = safePos.y;
+        if (inRift) {
+          const clamped = clampToRiftArena(
+            enemy.x + enemy.vx * dt,
+            enemy.y + enemy.vy * dt,
+            enemy.radius,
+          );
+          enemy.x = clamped.x;
+          enemy.y = clamped.y;
+        } else {
+          const resolved = resolveObstacleCollisions(
+            enemy.x + enemy.vx * dt,
+            enemy.y + enemy.vy * dt,
+            enemy.radius,
+            state.obstacles,
+            state.worldWidth,
+            state.worldHeight,
+          );
+          const safePos = preventSanctuaryEntry(resolved, enemy.x, enemy.y);
+          enemy.x = safePos.x;
+          enemy.y = safePos.y;
+        }
       } else {
         enemy.vx = 0;
         enemy.vy = 0;
@@ -800,27 +879,29 @@ export function updateWorldCampsAndEnemies(
     }
   }
 
-  // 3. Tick shrines & treasure chests respawn timers
-  for (const inter of state.interactables) {
-    if (!inter.opened) continue;
-    inter.respawnTimer -= dt;
-    if (inter.respawnTimer <= 0) {
-      inter.opened = false;
-      inter.respawnTimer = 0;
-      const sparkleColor = inter.kind === 'chest' ? '#ffd966' : '#63e6ff';
-      for (let i = 0; i < 12; i += 1) {
-        const a = (i / 12) * Math.PI * 2;
-        state.particles.push({
-          x: inter.x,
-          y: inter.y,
-          vx: Math.cos(a) * 75,
-          vy: Math.sin(a) * 75,
-          size: 4,
-          color: sparkleColor,
-          alpha: 1,
-          life: 0.55,
-          maxLife: 0.55,
-        });
+  // 3. Tick shrines & treasure chests respawn timers (open world only)
+  if (!inRift) {
+    for (const inter of state.interactables) {
+      if (!inter.opened) continue;
+      inter.respawnTimer -= dt;
+      if (inter.respawnTimer <= 0) {
+        inter.opened = false;
+        inter.respawnTimer = 0;
+        const sparkleColor = inter.kind === 'chest' ? '#ffd966' : '#63e6ff';
+        for (let i = 0; i < 12; i += 1) {
+          const a = (i / 12) * Math.PI * 2;
+          state.particles.push({
+            x: inter.x,
+            y: inter.y,
+            vx: Math.cos(a) * 75,
+            vy: Math.sin(a) * 75,
+            size: 4,
+            color: sparkleColor,
+            alpha: 1,
+            life: 0.55,
+            maxLife: 0.55,
+          });
+        }
       }
     }
   }

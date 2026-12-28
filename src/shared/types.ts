@@ -56,7 +56,31 @@ export interface WorldInteractable {
   respawnDelay: number;
 }
 
-export type QaSceneId = 'title' | 'town' | 'combat' | 'loot' | 'inventory' | 'boss';
+export type QaSceneId = 'title' | 'town' | 'combat' | 'loot' | 'inventory' | 'boss' | 'rift';
+
+export type ItemSetId = 'crimson_warlord' | 'arcane_tempest' | 'shadow_stalker';
+
+export interface ActiveSetBonus {
+  setId: ItemSetId;
+  name: string;
+  count: number;
+  has2pc: boolean;
+  has4pc: boolean;
+}
+
+export interface RiftState {
+  active: boolean;
+  tier: number;
+  progress: number;
+  timeLeft: number;
+  maxTime: number;
+  guardianSpawned: boolean;
+  cleared: boolean;
+  failed: boolean;
+  clearTime: number;
+  rank: 'S' | 'A' | 'B' | null;
+  returnPos: Vec2;
+}
 
 export type SoundEvent =
   | 'slash'
@@ -98,6 +122,7 @@ export interface EquipmentItem {
   baseStat: ItemAffix;
   affixes: ItemAffix[];
   legendaryEffect?: string;
+  setId?: ItemSetId;
   powerScore: number;
   sellPrice: number;
   iconKey: string;
@@ -162,6 +187,8 @@ export interface ComputedStats {
   moveSpeed: number;
   atkSpeed: number;
   cdr: number;
+  skillDmgBonus: number;
+  activeSets: ActiveSetBonus[];
   powerScore: number;
 }
 
@@ -202,6 +229,7 @@ export interface PlayerState {
   killStreak: number;
   killStreakTimer: number;
   bestKillStreak: number;
+  highestRiftTier: number;
 }
 
 export interface EnemyTemplate {
@@ -351,7 +379,7 @@ export interface FloatingText {
 export interface NpcEntity {
   id: string;
   name: string;
-  role: 'blacksmith' | 'merchant' | 'bounty';
+  role: 'blacksmith' | 'merchant' | 'bounty' | 'rift';
   title: string;
   x: number;
   y: number;
@@ -433,7 +461,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift';
 
 export interface WorldState {
   started: boolean;
@@ -441,6 +469,7 @@ export interface WorldState {
   worldWidth: number;
   worldHeight: number;
   currentZone: ZoneId;
+  rift: RiftState;
   player: PlayerState;
   enemies: EnemyEntity[];
   summons: SummonEntity[];
@@ -505,6 +534,8 @@ export interface GameActions {
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
   claimQuest: (questId: string) => boolean;
   interactNearestNpc: () => boolean;
+  enterRift: (tier: number) => void;
+  exitRift: () => void;
   resetSaveAndReturnTitle: () => void;
   toggleMute: () => boolean;
   isMuted: () => boolean;

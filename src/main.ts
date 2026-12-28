@@ -13,6 +13,7 @@ const VALID_QA_SCENES: Set<QaSceneId> = new Set([
   'loot',
   'inventory',
   'boss',
+  'rift',
 ]);
 
 function bootstrap(): void {
@@ -108,6 +109,14 @@ function bootstrap(): void {
       sound.unlock();
       return engine.interactNearestNpc();
     },
+    enterRift: (tier) => {
+      sound.unlock();
+      engine.enterRift(tier);
+    },
+    exitRift: () => {
+      sound.unlock();
+      engine.exitRift();
+    },
     resetSaveAndReturnTitle: () => engine.resetSaveAndReturnTitle(),
     toggleMute: () => {
       sound.unlock();
@@ -193,6 +202,11 @@ function bootstrap(): void {
     }
     if (key === 'm') {
       engine.openModal(state.activeModal === 'worldmap' ? 'none' : 'worldmap');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'r') {
+      engine.openModal(state.activeModal === 'rift' ? 'none' : 'rift');
       e.preventDefault();
       return;
     }
@@ -316,7 +330,7 @@ function bootstrap(): void {
     input.mouseWorldY = worldPos.y;
 
     const state = engine.getState();
-    const shouldFreezeForQa = Boolean(qaScene && (qaScene === 'combat' || qaScene === 'loot' || qaScene === 'boss'));
+    const shouldFreezeForQa = Boolean(qaScene && (qaScene === 'combat' || qaScene === 'loot' || qaScene === 'boss' || qaScene === 'rift'));
     engine.update(shouldFreezeForQa ? 0.002 : dt, input);
 
     const soundEvents = engine.drainSoundQueue();
