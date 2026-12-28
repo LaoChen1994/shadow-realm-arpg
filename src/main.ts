@@ -240,6 +240,21 @@ function bootstrap(): void {
     input.left = false;
     input.right = false;
     input.mouseDown = false;
+    engine.saveGame();
+  });
+
+  window.addEventListener('beforeunload', () => {
+    engine.saveGame();
+  });
+
+  window.addEventListener('pagehide', () => {
+    engine.saveGame();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      engine.saveGame();
+    }
   });
 
   canvas.addEventListener('mousemove', (e) => {

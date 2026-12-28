@@ -71,7 +71,7 @@ import {
 
 const SAVE_STORAGE_KEY = 'shadow_realm_arpg_save_v1';
 const MUTE_STORAGE_KEY = 'shadow_realm_arpg_muted_v1';
-const AUTOSAVE_INTERVAL_SEC = 12;
+const AUTOSAVE_INTERVAL_SEC = 3;
 
 const SANCTUARY_SPAWN_X = 760;
 const SANCTUARY_SPAWN_Y = 820;
@@ -226,6 +226,7 @@ export class GameEngine implements GameActions {
   private state: WorldState;
   private muted: boolean;
   private autosaveTimer = 0;
+  private qaMode = false;
 
   constructor() {
     this.muted = this.loadMuteFlag();
@@ -300,7 +301,7 @@ export class GameEngine implements GameActions {
   }
 
   public saveGame(): void {
-    if (!this.state.started) return;
+    if (!this.state.started || this.qaMode) return;
     try {
       const {
         stats: _stats,
@@ -337,6 +338,7 @@ export class GameEngine implements GameActions {
   }
 
   public startNewGame(classId: HeroClassId, heroName?: string): void {
+    this.qaMode = false;
     this.state = this.createWorldState(classId, true, heroName);
     this.autosaveTimer = 0;
     pushNotice(
@@ -349,6 +351,7 @@ export class GameEngine implements GameActions {
 
   public continueSavedGame(): boolean {
     try {
+      this.qaMode = false;
       const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
       if (!raw) return false;
       const parsed = JSON.parse(raw) as Partial<SavePayload>;
@@ -616,6 +619,7 @@ export class GameEngine implements GameActions {
           item.rarity === 'legendary' ? 'legendary' : 'gold',
         );
       }
+      this.saveGame();
     }
   }
 
@@ -1482,7 +1486,7 @@ export class GameEngine implements GameActions {
       pushNotice(this.state, '你已重伤倒下，灵魂被圣光传送回庇护镇并完全恢复！', 'danger');
     }
 
-    // Periodic autosave
+    // Periodic autosave (fast 3s cadence + immediate on progress)
     this.autosaveTimer += clampedDt;
     if (this.autosaveTimer >= AUTOSAVE_INTERVAL_SEC) {
       this.autosaveTimer = 0;
@@ -1491,6 +1495,7 @@ export class GameEngine implements GameActions {
   }
 
   public applyQaScene(scene: QaSceneId): void {
+    this.qaMode = true;
     const rng = createSeededRng(scene.charCodeAt(0) * 977 + scene.length * 131);
 
     const equipLoadout = (

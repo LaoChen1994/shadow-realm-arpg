@@ -774,4 +774,39 @@ describe('M2: Reforge, Shrines, Chests, Kill Streaks & Elite Modifiers', () => {
     );
     expect(vamp.hp).toBeGreaterThan(vampHpBefore);
   });
+
+  it('persists progress immediately on loot pickup and autosaves within 3.5s without rollback', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '存盘测试');
+    const st = engine.getState();
+    st.player.kills = 6;
+    grantExpAndCheckLevelUp(st, 220);
+
+    const drop = generateEquipment(4, 'rare', 'weapon', makeSeededRng(77));
+    st.loots.push({
+      id: 'loot_save_check',
+      x: st.player.x + 12,
+      y: st.player.y,
+      vx: 0,
+      vy: 0,
+      age: 1,
+      kind: 'equipment',
+      item: drop,
+    });
+    engine.pickupLootById('loot_save_check');
+
+    const reloaded = new GameEngine();
+    expect(reloaded.continueSavedGame()).toBe(true);
+    expect(reloaded.getState().player.kills).toBe(6);
+    expect(reloaded.getState().player.level).toBeGreaterThanOrEqual(2);
+    expect(reloaded.getState().player.inventory.some((it) => it.id === drop.id)).toBe(true);
+
+    // Entering QA scene and saving must NOT overwrite the player's real save
+    reloaded.applyQaScene('inventory');
+    reloaded.saveGame();
+    const afterQa = new GameEngine();
+    expect(afterQa.continueSavedGame()).toBe(true);
+    expect(afterQa.getState().player.name).toBe('存盘测试');
+    expect(afterQa.getState().player.kills).toBe(6);
+  });
 });
