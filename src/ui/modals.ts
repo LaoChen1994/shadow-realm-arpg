@@ -351,7 +351,7 @@ export class ModalView {
                 id="hero-name-input"
                 type="text"
                 class="hero-name-input"
-                maxlength="12"
+                maxlength="10"
                 value="${escapeHtml(this.heroName)}"
                 placeholder="输入角色名"
                 data-role="hero-name-input"
@@ -1115,7 +1115,7 @@ export class ModalView {
       const height = (z.bounds.h / WORLD_HEIGHT) * 100;
       return `
         <div
-          class="map-zone-rect"
+          class="map-zone-rect zone-${zoneId}"
           style="left:${left}%; top:${top}%; width:${width}%; height:${height}%; background: linear-gradient(135deg, ${z.groundTint} 0%, rgba(12,11,15,0.92) 100%);"
         >
           <div class="map-zone-label">${escapeHtml(z.name)}</div>

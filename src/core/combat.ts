@@ -61,18 +61,27 @@ export function spawnFloatingText(
   color: string,
   scale = 1,
 ): void {
+  // Nudge vertically & slightly horizontally to avoid stacking overlapping numbers
+  let nx = x + ((state.floatingTexts.length % 5) - 2) * 8;
+  let ny = y;
+  for (let i = state.floatingTexts.length - 1; i >= Math.max(0, state.floatingTexts.length - 12); i -= 1) {
+    const other = state.floatingTexts[i];
+    if (Math.abs(other.x - nx) < 58 && Math.abs(other.y - ny) < 20) {
+      ny = other.y - 21;
+    }
+  }
   state.floatingTexts.push({
     id: nextId('ft'),
-    x,
-    y,
-    vy: -46,
+    x: nx,
+    y: ny,
+    vy: -44,
     text,
     color,
     scale,
-    life: 0.95,
-    maxLife: 0.95,
+    life: 0.92,
+    maxLife: 0.92,
   });
-  if (state.floatingTexts.length > 60) {
+  if (state.floatingTexts.length > 48) {
     state.floatingTexts.shift();
   }
 }
