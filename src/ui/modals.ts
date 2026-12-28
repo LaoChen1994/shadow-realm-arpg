@@ -1,0 +1,1441 @@
+import {
+  ENEMY_TEMPLATES,
+  EQUIP_SLOTS,
+  HERO_CLASSES,
+  HP_POTION_COST,
+  INITIAL_CAMPS,
+  INITIAL_NPCS,
+  INVENTORY_CAPACITY,
+  MAX_ENHANCE_LEVEL,
+  MAX_LEVEL,
+  MP_POTION_COST,
+  QUEST_DEFINITIONS,
+  RARITY_META,
+  SLOT_META,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  ZONE_ORDER,
+  ZONES,
+} from '../shared/config.ts';
+import type {
+  ActiveModal,
+  EquipmentItem,
+  EquipSlot,
+  GameActions,
+  HeroClassId,
+  ItemAffix,
+  PrimaryAttrKey,
+  WorldState,
+  ZoneId,
+} from '../shared/types.ts';
+
+const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'ranger'];
+
+const CLASS_GLYPHS: Record<HeroClassId, string> = {
+  warrior: '战',
+  mage: '法',
+  ranger: '影',
+};
+
+const ATTR_META: Array<{ key: PrimaryAttrKey; label: string; code: string; desc: string }> = [
+  { key: 'str', label: '力量', code: 'STR', desc: '提升物理攻击力与少量生命上限（狂战士主属性）' },
+  { key: 'agi', label: '敏捷', code: 'AGI', desc: '提升暴击率、攻击速度与移动速度（幽影游侠主属性）' },
+  { key: 'int', label: '智力', code: 'INT', desc: '提升法术攻击、法力上限与冷却缩减（烈焰法师主属性）' },
+  { key: 'vit', label: '体力', code: 'VIT', desc: '大幅提升生命上限与物理防御力，增强生存能力' },
+];
+
+const SVG_CREST = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M12 2L14.8 7.5L21 8.5L16.5 13L17.6 19.2L12 16.2L6.4 19.2L7.5 13L3 8.5L9.2 7.5L12 2Z" stroke="#d8b26a" stroke-width="1.5" fill="rgba(216,178,106,0.22)"/>
+  <circle cx="12" cy="11.5" r="2.2" fill="#f5d896"/>
+</svg>`;
+
+const SVG_POTION_HP_LG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M9 3h6v2l-1 1v2.2l4.4 5.4A4.5 4.5 0 0 1 14.9 21H9.1a4.5 4.5 0 0 1-3.5-7.4L10 8.2V6L9 5V3Z" fill="#7a111c" stroke="#f0b673" stroke-width="1.4"/>
+  <path d="M7.3 14.2c1.8-.9 3.6.7 5.4 0 1.4-.5 2.7-.6 4 0a3.3 3.3 0 0 1-1.9 5.5H9.2a3.3 3.3 0 0 1-1.9-5.5Z" fill="#ee3c48"/>
+  <rect x="9.5" y="2" width="5" height="2" rx="0.8" fill="#d8b26a"/>
+</svg>`;
+
+const SVG_POTION_MP_LG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <path d="M9 3h6v2l-1 1v2.2l4.4 5.4A4.5 4.5 0 0 1 14.9 21H9.1a4.5 4.5 0 0 1-3.5-7.4L10 8.2V6L9 5V3Z" fill="#102a63" stroke="#9ac9ff" stroke-width="1.4"/>
+  <path d="M7.3 14.2c1.8-.9 3.6.7 5.4 0 1.4-.5 2.7-.6 4 0a3.3 3.3 0 0 1-1.9 5.5H9.2a3.3 3.3 0 0 1-1.9-5.5Z" fill="#4ea2ff"/>
+  <rect x="9.5" y="2" width="5" height="2" rx="0.8" fill="#d8b26a"/>
+</svg>`;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatAffixValue(affix: ItemAffix): string {
+  if (affix.isPercent) {
+    const val = Number.isInteger(affix.value) ? String(affix.value) : affix.value.toFixed(1);
+    return `+${val}%`;
+  }
+  return `+${Math.round(affix.value)}`;
+}
+
+function enhanceCost(item: EquipmentItem): number {
+  return Math.floor((45 + item.level * 18) * Math.pow(1.45, item.enhanceLevel));
+}
+
+function enhanceRate(item: EquipmentItem): number {
+  if (item.enhanceLevel < 3) return 100;
+  if (item.enhanceLevel < 5) return 85;
+  if (item.enhanceLevel < 7) return 65;
+  return 45;
+}
+
+interface FeedbackMessage {
+  ok: boolean;
+  text: string;
+}
+
+export class ModalView {
+  private readonly container: HTMLElement;
+  private readonly actions: GameActions;
+  private readonly root: HTMLDivElement;
+
+  private lastSignature = '';
+  private lastModal: ActiveModal = 'none';
+  private lastState: WorldState | null = null;
+
+  // Local UI state
+  private selectedClass: HeroClassId = 'warrior';
+  private heroName = '暗影行者';
+  private selectedInvSource: 'bag' | 'equipped' = 'bag';
+  private selectedInvId: string | null = null;
+  private selectedEquipSlot: EquipSlot = 'weapon';
+  private selectedBlacksmithSlot: EquipSlot = 'weapon';
+  private confirmReset = false;
+  private feedback: FeedbackMessage | null = null;
+  private feedbackSeq = 0;
+
+  // Bound handlers for clean removal
+  private readonly handleClickBound: (ev: MouseEvent) => void;
+  private readonly handleDblClickBound: (ev: MouseEvent) => void;
+  private readonly handleInputBound: (ev: Event) => void;
+
+  constructor(container: HTMLElement, actions: GameActions) {
+    this.container = container;
+    this.actions = actions;
+
+    this.root = document.createElement('div');
+    this.root.style.position = 'absolute';
+    this.root.style.inset = '0';
+    this.root.style.pointerEvents = 'none';
+    this.container.appendChild(this.root);
+
+    this.handleClickBound = (ev) => this.onClick(ev);
+    this.handleDblClickBound = (ev) => this.onDblClick(ev);
+    this.handleInputBound = (ev) => this.onInput(ev);
+
+    this.root.addEventListener('click', this.handleClickBound);
+    this.root.addEventListener('dblclick', this.handleDblClickBound);
+    this.root.addEventListener('input', this.handleInputBound);
+  }
+
+  public render(state: WorldState): void {
+    this.lastState = state;
+
+    if (state.started && state.activeModal !== this.lastModal) {
+      this.lastModal = state.activeModal;
+      this.feedback = null;
+      this.confirmReset = false;
+      this.ensureValidSelection(state);
+    }
+
+    const sig = this.computeSignature(state);
+    if (sig !== this.lastSignature) {
+      this.lastSignature = sig;
+      this.rebuildDom(state);
+    }
+
+    // Live lightweight update for World Map player dot without rebuilding modal DOM
+    if (state.started && state.activeModal === 'worldmap') {
+      const dot = this.root.querySelector('[data-map-player]') as HTMLElement | null;
+      if (dot) {
+        dot.style.left = `${((state.player.x / WORLD_WIDTH) * 100).toFixed(2)}%`;
+        dot.style.top = `${((state.player.y / WORLD_HEIGHT) * 100).toFixed(2)}%`;
+      }
+    }
+  }
+
+  private ensureValidSelection(state: WorldState): void {
+    const { player } = state;
+    if (state.activeModal === 'inventory') {
+      if (player.inventory.length > 0) {
+        const exists = player.inventory.some((i) => i.id === this.selectedInvId);
+        if (this.selectedInvSource === 'bag' && !exists) {
+          this.selectedInvId = player.inventory[0].id;
+        }
+      } else {
+        const firstEquipped = EQUIP_SLOTS.find((s) => Boolean(player.equipment[s]));
+        if (firstEquipped) {
+          this.selectedInvSource = 'equipped';
+          this.selectedEquipSlot = firstEquipped;
+        }
+      }
+    } else if (state.activeModal === 'blacksmith') {
+      if (!player.equipment[this.selectedBlacksmithSlot]) {
+        const firstEquipped = EQUIP_SLOTS.find((s) => Boolean(player.equipment[s]));
+        if (firstEquipped) {
+          this.selectedBlacksmithSlot = firstEquipped;
+        }
+      }
+    }
+  }
+
+  private computeSignature(state: WorldState): string {
+    if (!state.started) {
+      return `title|${this.selectedClass}|${this.actions.hasSavedGame() ? 1 : 0}`;
+    }
+
+    if (state.activeModal === 'none') {
+      return 'none';
+    }
+
+    const { player } = state;
+    switch (state.activeModal) {
+      case 'inventory': {
+        const eqSig = EQUIP_SLOTS.map((s) => {
+          const it = player.equipment[s];
+          return it ? `${it.id}:${it.enhanceLevel}` : '-';
+        }).join(',');
+        const bagSig = player.inventory.map((i) => `${i.id}:${i.enhanceLevel}`).join(',');
+        return `inv|${player.gold}|${player.stats.powerScore}|${eqSig}|${bagSig}|${this.selectedInvSource}:${this.selectedInvId ?? ''}:${this.selectedEquipSlot}|${this.feedbackSeq}`;
+      }
+      case 'character': {
+        const s = player.stats;
+        return `char|${player.level}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops}|${this.confirmReset ? 1 : 0}`;
+      }
+      case 'blacksmith': {
+        const eqSig = EQUIP_SLOTS.map((s) => {
+          const it = player.equipment[s];
+          return it ? `${it.id}:${it.enhanceLevel}:${it.powerScore}` : '-';
+        }).join(',');
+        let cCommon = 0;
+        let cMagic = 0;
+        let cRare = 0;
+        for (const it of player.inventory) {
+          if (it.rarity === 'common') cCommon++;
+          else if (it.rarity === 'magic') cMagic++;
+          else if (it.rarity === 'rare') cRare++;
+        }
+        return `bs|${player.gold}|${eqSig}|${cCommon},${cMagic},${cRare}|${this.selectedBlacksmithSlot}|${this.feedbackSeq}`;
+      }
+      case 'merchant': {
+        const bagSig = player.inventory.map((i) => `${i.id}:${i.sellPrice}`).join(',');
+        return `merc|${player.gold}|${player.hpPotions}|${player.mpPotions}|${bagSig}|${this.feedbackSeq}`;
+      }
+      case 'bounty': {
+        const qSig = state.quests
+          .map((q) => `${q.id}:${q.progress}:${q.completed ? 1 : 0}:${q.claimed ? 1 : 0}`)
+          .join(',');
+        return `bounty|${player.gold}|${player.level}|${qSig}`;
+      }
+      case 'worldmap': {
+        const wpSig = [...player.unlockedWaypoints].sort().join(',');
+        const bossAlive = state.enemies
+          .filter((e) => e.tier === 'boss' && e.hp > 0)
+          .map((e) => e.templateId)
+          .sort()
+          .join(',');
+        return `map|${state.currentZone}|${wpSig}|${bossAlive}`;
+      }
+    }
+  }
+
+  private rebuildDom(state: WorldState): void {
+    if (!state.started) {
+      this.root.innerHTML = this.renderTitleScreen();
+      return;
+    }
+
+    if (state.activeModal === 'none') {
+      this.root.innerHTML = '';
+      return;
+    }
+
+    switch (state.activeModal) {
+      case 'inventory':
+        this.root.innerHTML = this.renderInventoryModal(state);
+        break;
+      case 'character':
+        this.root.innerHTML = this.renderCharacterModal(state);
+        break;
+      case 'blacksmith':
+        this.root.innerHTML = this.renderBlacksmithModal(state);
+        break;
+      case 'merchant':
+        this.root.innerHTML = this.renderMerchantModal(state);
+        break;
+      case 'bounty':
+        this.root.innerHTML = this.renderBountyModal(state);
+        break;
+      case 'worldmap':
+        this.root.innerHTML = this.renderWorldMapModal(state);
+        break;
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * 1. Title & Class Selection Screen
+   * ------------------------------------------------------------------------ */
+  private renderTitleScreen(): string {
+    const hasSave = this.actions.hasSavedGame();
+
+    const cardsHtml = CLASS_ORDER.map((classId) => {
+      const cfg = HERO_CLASSES[classId];
+      const selected = classId === this.selectedClass;
+      const skillsHtml = cfg.skills
+        .map(
+          (sk) => `
+            <div class="class-skill-chip" title="${escapeHtml(sk.description)}">
+              <div class="class-skill-glyph" style="color:${sk.accentColor}; border-color:${sk.color}">${escapeHtml(sk.iconGlyph)}</div>
+              <div class="class-skill-info">
+                <div class="class-skill-name">${escapeHtml(sk.name)}</div>
+                <div class="class-skill-meta">Lv.${sk.unlockLevel} · 耗蓝 ${sk.manaCost}</div>
+              </div>
+            </div>
+          `,
+        )
+        .join('');
+
+      return `
+        <button type="button" class="class-card ${selected ? 'is-selected' : ''}" data-action="select-class" data-class="${classId}">
+          <div class="class-card-top">
+            <div class="class-seal" style="color:${cfg.accentColor}">${CLASS_GLYPHS[classId]}</div>
+            <div>
+              <div class="class-name">${escapeHtml(cfg.name)}</div>
+              <div class="class-title">${escapeHtml(cfg.title)}</div>
+            </div>
+            ${selected ? '<span class="class-selected-pill">已选职业</span>' : ''}
+          </div>
+          <p class="class-desc">${escapeHtml(cfg.description)}</p>
+          <div class="class-stats-row tabular-nums">
+            <div><span class="class-stat-k">力量</span><span class="class-stat-v ${cfg.primaryAttr === 'str' ? 'is-primary' : ''}">${cfg.baseStats.str}</span></div>
+            <div><span class="class-stat-k">敏捷</span><span class="class-stat-v ${cfg.primaryAttr === 'agi' ? 'is-primary' : ''}">${cfg.baseStats.agi}</span></div>
+            <div><span class="class-stat-k">智力</span><span class="class-stat-v ${cfg.primaryAttr === 'int' ? 'is-primary' : ''}">${cfg.baseStats.int}</span></div>
+            <div><span class="class-stat-k">体力</span><span class="class-stat-v ${cfg.primaryAttr === 'vit' ? 'is-primary' : ''}">${cfg.baseStats.vit}</span></div>
+          </div>
+          <div class="class-skills-grid">${skillsHtml}</div>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <div class="title-screen">
+        <div class="title-card">
+          <div class="title-header">
+            <div class="title-crest">
+              <span class="title-crest-line"></span>
+              ${SVG_CREST}
+              <span class="title-crest-line"></span>
+            </div>
+            <h1 class="title-main">暗影纪元：遗忘圣域</h1>
+            <p class="title-subtitle">无缝开放世界 · 刷怪爆装 · 满屏光柱 · 暗黑传奇 ARPG</p>
+          </div>
+
+          <div class="class-grid">${cardsHtml}</div>
+
+          <div class="title-actions-row">
+            <div class="hero-name-field">
+              <label for="hero-name-input">勇者名号</label>
+              <input
+                id="hero-name-input"
+                type="text"
+                class="hero-name-input"
+                maxlength="12"
+                value="${escapeHtml(this.heroName)}"
+                placeholder="输入角色名"
+                data-role="hero-name-input"
+              />
+            </div>
+
+            <button type="button" class="gothic-btn gothic-btn-primary title-cta-btn" data-action="start-new">
+              踏入遗忘圣域（开始冒险）
+            </button>
+
+            ${
+              hasSave
+                ? `<button type="button" class="gothic-btn gothic-btn-gold title-cta-btn" data-action="continue-save">继续上次存档</button>`
+                : ''
+            }
+          </div>
+
+          <div class="title-controls-bar">
+            WASD / 点击移动 · 1-4 释放技能 · Q/E 生命/法力药水 · Space 一键拾取 · F 交互 · I 背包 · C 角色 · M 大地图传送
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  /* --------------------------------------------------------------------------
+   * 2. Inventory & Equipment Modal
+   * ------------------------------------------------------------------------ */
+  private renderInventoryModal(state: WorldState): string {
+    const { player } = state;
+
+    // Resolve selected item
+    let selectedItem: EquipmentItem | null = null;
+    let selectedIsEquipped = false;
+
+    if (this.selectedInvSource === 'bag' && this.selectedInvId) {
+      selectedItem = player.inventory.find((i) => i.id === this.selectedInvId) ?? null;
+    } else if (this.selectedInvSource === 'equipped') {
+      selectedItem = player.equipment[this.selectedEquipSlot] ?? null;
+      selectedIsEquipped = Boolean(selectedItem);
+    }
+
+    if (!selectedItem && player.inventory.length > 0) {
+      selectedItem = player.inventory[0];
+      this.selectedInvSource = 'bag';
+      this.selectedInvId = selectedItem.id;
+      selectedIsEquipped = false;
+    } else if (!selectedItem) {
+      const fallbackSlot = EQUIP_SLOTS.find((s) => Boolean(player.equipment[s]));
+      if (fallbackSlot) {
+        selectedItem = player.equipment[fallbackSlot] ?? null;
+        this.selectedInvSource = 'equipped';
+        this.selectedEquipSlot = fallbackSlot;
+        selectedIsEquipped = true;
+      }
+    }
+
+    // Left: 7 Equipped slots
+    const equippedHtml = EQUIP_SLOTS.map((slot) => {
+      const meta = SLOT_META[slot];
+      const item = player.equipment[slot];
+      const isSelected = selectedIsEquipped && this.selectedEquipSlot === slot;
+      if (!item) {
+        return `
+          <div class="equip-slot-row" data-action="select-equipped" data-slot="${slot}">
+            <div class="item-glyph-box">${meta.iconGlyph}</div>
+            <div class="equip-slot-meta">
+              <div class="equip-slot-label">${meta.label}</div>
+              <div class="equip-slot-name" style="color:var(--text-muted)">未穿戴</div>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="equip-slot-row rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}" data-action="select-equipped" data-slot="${slot}">
+          <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
+            ${meta.iconGlyph}
+            ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+          </div>
+          <div class="equip-slot-meta">
+            <div class="equip-slot-label">${meta.label} · Lv.${item.level}</div>
+            <div class="equip-slot-name rarity-text-${item.rarity}">${escapeHtml(item.name)}</div>
+            <div class="equip-slot-power tabular-nums">战力 ${item.powerScore}</div>
+          </div>
+          <button type="button" class="gothic-btn gothic-btn-sm" data-action="unequip-slot" data-slot="${slot}" title="卸下装备">卸下</button>
+        </div>
+      `;
+    }).join('');
+
+    // Center: 36-slot Bag Grid
+    const bagCells: string[] = [];
+    for (let idx = 0; idx < INVENTORY_CAPACITY; idx++) {
+      const item = player.inventory[idx];
+      if (!item) {
+        bagCells.push(`<div class="bag-cell"></div>`);
+        continue;
+      }
+      const meta = SLOT_META[item.slot];
+      const equippedSame = player.equipment[item.slot];
+      const isUpgrade = item.powerScore > (equippedSame?.powerScore ?? 0);
+      const isSelected = !selectedIsEquipped && this.selectedInvId === item.id;
+      bagCells.push(`
+        <button
+          type="button"
+          class="bag-cell is-filled rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}"
+          data-action="select-bag"
+          data-item-id="${escapeHtml(item.id)}"
+          title="${escapeHtml(item.name)} (双击直接穿戴)"
+        >
+          ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
+          ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+          <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
+          <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
+        </button>
+      `);
+    }
+
+    // Right: Inspector & Comparison
+    const inspectorHtml = selectedItem
+      ? this.renderItemInspector(selectedItem, selectedIsEquipped, player.equipment[selectedItem.slot])
+      : `<div class="inspector-card"><div class="inspector-empty">点击左侧已穿戴装备或背包格子查看属性与战力对比</div></div>`;
+
+    return this.wrapModal(
+      '背包与装备',
+      `
+        <span class="metric-power tabular-nums">总战力 ${player.stats.powerScore.toLocaleString()}</span>
+        <span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>
+      `,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="inv-layout">
+          <div>
+            <div class="section-heading"><span>已穿戴装备 (7)</span></div>
+            <div class="equipped-list">${equippedHtml}</div>
+          </div>
+
+          <div>
+            <div class="section-heading">
+              <span>冒险背包</span>
+              <span class="tabular-nums">${player.inventory.length} / ${INVENTORY_CAPACITY}</span>
+            </div>
+            <div class="bag-grid">${bagCells.join('')}</div>
+            <div class="bag-toolbar">
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common">一键回收白装</button>
+              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic">回收白+蓝装</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-heading"><span>装备详情与对比</span></div>
+            ${inspectorHtml}
+          </div>
+        </div>
+      `,
+    );
+  }
+
+  private renderItemInspector(
+    item: EquipmentItem,
+    isEquipped: boolean,
+    equippedInSlot: EquipmentItem | undefined,
+  ): string {
+    const slotMeta = SLOT_META[item.slot];
+    const rarityMeta = RARITY_META[item.rarity];
+
+    let deltaHtml = '';
+    if (!isEquipped) {
+      if (!equippedInSlot) {
+        deltaHtml = `<span class="delta-up tabular-nums">▲ +${item.powerScore} (空槽位)</span>`;
+      } else {
+        const diff = item.powerScore - equippedInSlot.powerScore;
+        if (diff > 0) {
+          deltaHtml = `<span class="delta-up tabular-nums">▲ +${diff} 战力</span>`;
+        } else if (diff < 0) {
+          deltaHtml = `<span class="delta-down tabular-nums">▼ ${diff} 战力</span>`;
+        } else {
+          deltaHtml = `<span class="delta-even">战力持平</span>`;
+        }
+      }
+    } else {
+      deltaHtml = `<span class="rarity-badge" style="color:var(--jade)">当前已穿戴</span>`;
+    }
+
+    const affixesHtml = item.affixes
+      .map(
+        (af) => `
+          <div class="affix-row">
+            <span>${escapeHtml(af.label)}</span>
+            <span class="tabular-nums">${formatAffixValue(af)}</span>
+          </div>
+        `,
+      )
+      .join('');
+
+    const compareMiniHtml =
+      !isEquipped && equippedInSlot
+        ? `
+          <div class="compare-mini">
+            当前已穿戴：
+            <strong class="rarity-text-${equippedInSlot.rarity}">${escapeHtml(equippedInSlot.name)}${equippedInSlot.enhanceLevel > 0 ? ` +${equippedInSlot.enhanceLevel}` : ''}</strong>
+            <span class="tabular-nums">（战力 ${equippedInSlot.powerScore}）</span>
+          </div>
+        `
+        : '';
+
+    const actionsHtml = isEquipped
+      ? `
+        <div class="inspector-actions">
+          <button type="button" class="gothic-btn" data-action="unequip-slot" data-slot="${item.slot}">卸下装备</button>
+        </div>
+      `
+      : `
+        <div class="inspector-actions">
+          <button type="button" class="gothic-btn gothic-btn-primary" data-action="equip-item" data-item-id="${escapeHtml(item.id)}">穿戴装备</button>
+          <button type="button" class="gothic-btn" data-action="sell-item" data-item-id="${escapeHtml(item.id)}">出售 (+${item.sellPrice}金)</button>
+        </div>
+      `;
+
+    return `
+      <div class="inspector-card">
+        <div class="inspector-head">
+          <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
+            ${slotMeta.iconGlyph}
+            ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+          </div>
+          <div style="min-width:0; flex:1">
+            <div class="inspector-title rarity-text-${item.rarity}">
+              ${escapeHtml(item.name)}${item.enhanceLevel > 0 ? ` +${item.enhanceLevel}` : ''}
+            </div>
+            <div class="inspector-sub">
+              <span class="rarity-badge rarity-text-${item.rarity}">${rarityMeta.label}</span>
+              <span>${slotMeta.label}</span>
+              <span class="tabular-nums">需求 Lv.${item.level}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="inspector-power-row">
+          <span class="metric-power tabular-nums">装备战力 ${item.powerScore}</span>
+          ${deltaHtml}
+        </div>
+
+        <div class="affix-list">
+          <div class="affix-base">
+            <span>${escapeHtml(item.baseStat.label)}（基础）</span>
+            <span class="tabular-nums">${formatAffixValue(item.baseStat)}</span>
+          </div>
+          ${affixesHtml || '<div style="font-size:11px;color:var(--text-muted)">无附加魔法词条</div>'}
+        </div>
+
+        ${item.legendaryEffect ? `<div class="legendary-box">${escapeHtml(item.legendaryEffect)}</div>` : ''}
+        ${compareMiniHtml}
+        ${actionsHtml}
+      </div>
+    `;
+  }
+
+  /* --------------------------------------------------------------------------
+   * 3. Character & Attributes Modal
+   * ------------------------------------------------------------------------ */
+  private renderCharacterModal(state: WorldState): string {
+    const { player } = state;
+    const classCfg = HERO_CLASSES[player.classId];
+    const stats = player.stats;
+    const expPct =
+      player.level >= MAX_LEVEL
+        ? 100
+        : Math.min(100, Math.round((player.exp / Math.max(1, player.expToNext)) * 100));
+
+    const attrRows = ATTR_META.map((a) => {
+      const val = player.attrs[a.key];
+      const isPrimary = classCfg.primaryAttr === a.key;
+      return `
+        <div class="attr-row">
+          <div class="attr-info">
+            <div class="attr-name">
+              <span>${a.label} ${a.code}</span>
+              ${isPrimary ? '<span class="attr-primary-tag">职业主属性</span>' : ''}
+            </div>
+            <div class="attr-desc">${a.desc}</div>
+          </div>
+          <div class="attr-ctrl">
+            <span class="attr-val tabular-nums">${val}</span>
+            <button
+              type="button"
+              class="gothic-btn gothic-btn-gold gothic-btn-sm"
+              data-action="alloc-attr"
+              data-attr="${a.key}"
+              ${player.unspentAttrPoints <= 0 ? 'disabled' : ''}
+            >+1</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const combatStats: Array<[string, string]> = [
+      ['攻击力', `${Math.round(stats.atk)}`],
+      ['防御力', `${Math.round(stats.def)}`],
+      ['生命上限', `${Math.round(stats.maxHp)}`],
+      ['法力上限', `${Math.round(stats.maxMp)}`],
+      ['暴击率', `${stats.critRate.toFixed(1)}%`],
+      ['暴击伤害', `${stats.critDmg.toFixed(0)}%`],
+      ['生命偷取', `${stats.lifeSteal.toFixed(1)}%`],
+      ['移动速度', `${Math.round(stats.moveSpeed)}`],
+      ['攻速加成', `+${stats.atkSpeed.toFixed(1)}%`],
+      ['冷却缩减', `${stats.cdr.toFixed(1)}%`],
+    ];
+
+    const combatHtml = combatStats
+      .map(
+        ([k, v]) => `
+          <div class="combat-stat-card">
+            <span class="combat-stat-k">${k}</span>
+            <span class="combat-stat-v tabular-nums">${v}</span>
+          </div>
+        `,
+      )
+      .join('');
+
+    const resetFooterHtml = this.confirmReset
+      ? `
+        <span style="font-size:12px; color:#ffb8bc">确定清除当前存档并返回职业选择界面？</span>
+        <button type="button" class="gothic-btn gothic-btn-danger gothic-btn-sm" data-action="reset-confirm">确认重置存档</button>
+        <button type="button" class="gothic-btn gothic-btn-sm" data-action="reset-cancel">取消</button>
+      `
+      : `
+        <button type="button" class="gothic-btn gothic-btn-danger gothic-btn-sm" data-action="reset-ask">返回标题 / 重置存档</button>
+      `;
+
+    return this.wrapModal(
+      '角色属性与冒险战绩',
+      `<span class="metric-power tabular-nums">综合战力 ${stats.powerScore.toLocaleString()}</span>`,
+      `
+        <div class="char-banner">
+          <div class="char-banner-id">
+            <div class="class-seal" style="color:${classCfg.accentColor}">${CLASS_GLYPHS[player.classId]}</div>
+            <div>
+              <div style="font-size:16px; font-weight:700; color:var(--text-primary)">
+                ${escapeHtml(player.name)}
+                <span style="font-size:12px; color:${classCfg.accentColor}; margin-left:6px">Lv.${player.level} ${classCfg.name}</span>
+              </div>
+              <div style="font-size:11px; color:var(--text-secondary)">${classCfg.title}</div>
+            </div>
+          </div>
+
+          <div class="char-exp-box">
+            <div class="section-heading" style="margin-bottom:4px">
+              <span>成长经验</span>
+              <span class="tabular-nums">${player.level >= MAX_LEVEL ? '已满级' : `${player.exp} / ${player.expToNext} (${expPct}%)`}</span>
+            </div>
+            <div class="exp-bar-wrap" style="min-width:0">
+              <div class="exp-bar-fill" style="width:${expPct}%"></div>
+              <div class="exp-bar-ticks"></div>
+            </div>
+          </div>
+
+          <div class="char-points-pill tabular-nums">
+            可分配属性点：${player.unspentAttrPoints}
+          </div>
+        </div>
+
+        <div class="char-grid">
+          <div>
+            <div class="section-heading"><span>四维基础属性</span></div>
+            <div class="attr-list">${attrRows}</div>
+          </div>
+
+          <div>
+            <div class="section-heading"><span>综合战斗属性</span></div>
+            <div class="combat-stats-grid">${combatHtml}</div>
+
+            <div class="section-heading" style="margin-top:12px"><span>圣域冒险战绩</span></div>
+            <div class="record-grid tabular-nums">
+              <div class="record-card">
+                <div class="record-val">${player.kills.toLocaleString()}</div>
+                <div class="record-label">击杀怪物</div>
+              </div>
+              <div class="record-card">
+                <div class="record-val" style="color:#ff7e6b">${player.bossKills.toLocaleString()}</div>
+                <div class="record-label">斩杀首领</div>
+              </div>
+              <div class="record-card">
+                <div class="record-val" style="color:#ff9c3b">${player.legendaryDrops.toLocaleString()}</div>
+                <div class="record-label">爆出传奇暗金</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="char-footer">${resetFooterHtml}</div>
+      `,
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 4. Blacksmith Modal
+   * ------------------------------------------------------------------------ */
+  private renderBlacksmithModal(state: WorldState): string {
+    const { player } = state;
+    const npc = INITIAL_NPCS.find((n) => n.role === 'blacksmith');
+
+    const slotCards = EQUIP_SLOTS.map((slot) => {
+      const meta = SLOT_META[slot];
+      const item = player.equipment[slot];
+      const selected = this.selectedBlacksmithSlot === slot;
+      if (!item) {
+        return `
+          <div class="equip-slot-row" style="opacity:0.45; cursor:default">
+            <div class="item-glyph-box">${meta.iconGlyph}</div>
+            <div class="equip-slot-meta">
+              <div class="equip-slot-label">${meta.label}</div>
+              <div class="equip-slot-name" style="color:var(--text-muted)">未穿戴装备</div>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="equip-slot-row rarity-${item.rarity} ${selected ? 'is-selected' : ''}" data-action="bs-select" data-slot="${slot}">
+          <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
+            ${meta.iconGlyph}
+            ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+          </div>
+          <div class="equip-slot-meta">
+            <div class="equip-slot-label">${meta.label} · 强化 +${item.enhanceLevel}</div>
+            <div class="equip-slot-name rarity-text-${item.rarity}">${escapeHtml(item.name)}</div>
+            <div class="equip-slot-power tabular-nums">战力 ${item.powerScore}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const targetItem = player.equipment[this.selectedBlacksmithSlot];
+    let forgeHtml = `<div class="forge-box"><div class="inspector-empty">请先在左侧选择一件已穿戴装备进行强化</div></div>`;
+
+    if (targetItem) {
+      const slotMeta = SLOT_META[targetItem.slot];
+      const isMax = targetItem.enhanceLevel >= MAX_ENHANCE_LEVEL;
+      const cost = enhanceCost(targetItem);
+      const rate = enhanceRate(targetItem);
+      const canAfford = player.gold >= cost;
+      const nextBaseVal = targetItem.baseStat.isPercent
+        ? +(targetItem.baseStat.value * 1.12).toFixed(1)
+        : Math.max(Math.round(targetItem.baseStat.value) + 1, Math.round(targetItem.baseStat.value * 1.12));
+      const nextPower = Math.max(targetItem.powerScore + 6, Math.round(targetItem.powerScore * 1.12));
+
+      forgeHtml = `
+        <div class="forge-box">
+          <div class="inspector-head">
+            <div class="item-glyph-box rarity-${targetItem.rarity} rarity-text-${targetItem.rarity}">
+              ${slotMeta.iconGlyph}
+              ${targetItem.enhanceLevel > 0 ? `<span class="enhance-pill">+${targetItem.enhanceLevel}</span>` : ''}
+            </div>
+            <div>
+              <div class="inspector-title rarity-text-${targetItem.rarity}">${escapeHtml(targetItem.name)}</div>
+              <div class="inspector-sub">
+                <span>${slotMeta.label}</span>
+                <span>${RARITY_META[targetItem.rarity].label}</span>
+                <span class="tabular-nums">战力 ${targetItem.powerScore}</span>
+              </div>
+            </div>
+          </div>
+
+          ${
+            isMax
+              ? `<div class="forge-upgrade-row"><span class="forge-lv-badge">已达最高神兵强化 +${MAX_ENHANCE_LEVEL}</span></div>`
+              : `
+                <div class="forge-upgrade-row tabular-nums">
+                  <span class="forge-lv-badge">+${targetItem.enhanceLevel}</span>
+                  <span class="forge-arrow">→</span>
+                  <span class="forge-lv-badge" style="color:#66ffae">+${targetItem.enhanceLevel + 1}</span>
+                </div>
+
+                <div class="forge-meta-grid tabular-nums">
+                  <div class="forge-meta-item">
+                    <span style="color:var(--text-secondary)">${escapeHtml(targetItem.baseStat.label)}</span>
+                    <span style="color:#66ffae; font-weight:700">${formatAffixValue(targetItem.baseStat)} → +${nextBaseVal}${targetItem.baseStat.isPercent ? '%' : ''}</span>
+                  </div>
+                  <div class="forge-meta-item">
+                    <span style="color:var(--text-secondary)">预计战力</span>
+                    <span style="color:#ffb85c; font-weight:700">${targetItem.powerScore} → ${nextPower}</span>
+                  </div>
+                  <div class="forge-meta-item">
+                    <span style="color:var(--text-secondary)">强化费用</span>
+                    <span style="color:${canAfford ? '#f5d04c' : '#ff6b72'}; font-weight:700">${cost.toLocaleString()} 金币</span>
+                  </div>
+                  <div class="forge-meta-item">
+                    <span style="color:var(--text-secondary)">锻造成功率</span>
+                    <span style="color:${rate >= 85 ? '#66ffae' : rate >= 65 ? '#f5d04c' : '#ff9c3b'}; font-weight:700">${rate}%</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  class="gothic-btn gothic-btn-primary"
+                  data-action="bs-enhance"
+                  data-slot="${targetItem.slot}"
+                  ${!canAfford ? 'disabled' : ''}
+                >
+                  铁匠强化（消耗 ${cost.toLocaleString()} 金币）
+                </button>
+              `
+          }
+        </div>
+      `;
+    }
+
+    const commonCount = player.inventory.filter((i) => i.rarity === 'common').length;
+    const magicCount = player.inventory.filter((i) => i.rarity === 'common' || i.rarity === 'magic').length;
+    const rareCount = player.inventory.filter(
+      (i) => i.rarity === 'common' || i.rarity === 'magic' || i.rarity === 'rare',
+    ).length;
+
+    return this.wrapModal(
+      '铁匠·赫拉德 — 神兵锻造与回收',
+      `<span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>`,
+      `
+        ${npc ? `<div class="npc-greeting-bar">“${escapeHtml(npc.greeting)}”</div>` : ''}
+        ${this.renderFeedbackBanner()}
+        <div class="bs-layout">
+          <div>
+            <div class="section-heading"><span>选择要强化的已穿戴装备</span></div>
+            <div class="equipped-list">${slotCards}</div>
+          </div>
+
+          <div>
+            <div class="section-heading"><span>铁匠熔炉</span></div>
+            ${forgeHtml}
+
+            <div class="salvage-box">
+              <div class="section-heading" style="margin-bottom:4px">
+                <span>一键装备回收（换取金币）</span>
+                <span class="tabular-nums">背包 ${player.inventory.length}/${INVENTORY_CAPACITY}</span>
+              </div>
+              <div style="font-size:11px; color:var(--text-muted)">仅回收背包内未穿戴的低阶装备，史诗与传奇暗金绝对安全保留。</div>
+              <div class="salvage-btns">
+                <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common" ${commonCount === 0 ? 'disabled' : ''}>
+                  回收所有普通装备 (${commonCount})
+                </button>
+                <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic" ${magicCount === 0 ? 'disabled' : ''}>
+                  回收普通+魔法装备 (${magicCount})
+                </button>
+                <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="rare" ${rareCount === 0 ? 'disabled' : ''}>
+                  回收普通+魔法+稀有装备 (${rareCount})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `,
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 5. Merchant Modal
+   * ------------------------------------------------------------------------ */
+  private renderMerchantModal(state: WorldState): string {
+    const { player } = state;
+    const npc = INITIAL_NPCS.find((n) => n.role === 'merchant');
+
+    const sellRows =
+      player.inventory.length === 0
+        ? `<div class="inspector-empty">背包内暂无可出售装备</div>`
+        : `<div class="sell-list">${player.inventory
+            .map((item) => {
+              const slotMeta = SLOT_META[item.slot];
+              return `
+                <div class="sell-item-row rarity-${item.rarity}">
+                  <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">${slotMeta.iconGlyph}</div>
+                  <div class="equip-slot-meta">
+                    <div class="equip-slot-name rarity-text-${item.rarity}">${escapeHtml(item.name)}</div>
+                    <div class="equip-slot-label tabular-nums">Lv.${item.level} · 战力 ${item.powerScore}</div>
+                  </div>
+                  <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold tabular-nums" data-action="sell-item" data-item-id="${escapeHtml(item.id)}">
+                    +${item.sellPrice}金
+                  </button>
+                </div>
+              `;
+            })
+            .join('')}</div>`;
+
+    return this.wrapModal(
+      '药剂师·阿卡拉 — 补给与收购',
+      `<span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>`,
+      `
+        ${npc ? `<div class="npc-greeting-bar">“${escapeHtml(npc.greeting)}”</div>` : ''}
+        ${this.renderFeedbackBanner()}
+
+        <div class="section-heading"><span>秘制药水补给</span></div>
+        <div class="potion-shop-grid">
+          <div class="potion-shop-card">
+            <div class="potion-shop-head">
+              <div class="potion-shop-icon">${SVG_POTION_HP_LG}</div>
+              <div style="flex:1">
+                <div style="font-size:14px; font-weight:700; color:#ff8088">生命药水</div>
+                <div style="font-size:11px; color:var(--text-secondary)">快捷键 [Q] · 瞬间恢复大量生命值</div>
+              </div>
+              <div class="tabular-nums" style="text-align:right">
+                <div style="font-size:12px; font-weight:700; color:#f5d04c">${HP_POTION_COST} 金/瓶</div>
+                <div style="font-size:11px; color:var(--text-muted)">持有 ${player.hpPotions}</div>
+              </div>
+            </div>
+            <div class="potion-shop-btns">
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="buy-potion" data-kind="hp" data-qty="1" ${player.gold < HP_POTION_COST ? 'disabled' : ''}>
+                购买 x1 (${HP_POTION_COST}金)
+              </button>
+              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-primary" data-action="buy-potion" data-kind="hp" data-qty="5" ${player.gold < HP_POTION_COST * 5 ? 'disabled' : ''}>
+                购买 x5 (${HP_POTION_COST * 5}金)
+              </button>
+            </div>
+          </div>
+
+          <div class="potion-shop-card">
+            <div class="potion-shop-head">
+              <div class="potion-shop-icon">${SVG_POTION_MP_LG}</div>
+              <div style="flex:1">
+                <div style="font-size:14px; font-weight:700; color:#7cc4ff">法力药水</div>
+                <div style="font-size:11px; color:var(--text-secondary)">快捷键 [E] · 瞬间恢复大量法力值</div>
+              </div>
+              <div class="tabular-nums" style="text-align:right">
+                <div style="font-size:12px; font-weight:700; color:#f5d04c">${MP_POTION_COST} 金/瓶</div>
+                <div style="font-size:11px; color:var(--text-muted)">持有 ${player.mpPotions}</div>
+              </div>
+            </div>
+            <div class="potion-shop-btns">
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="buy-potion" data-kind="mp" data-qty="1" ${player.gold < MP_POTION_COST ? 'disabled' : ''}>
+                购买 x1 (${MP_POTION_COST}金)
+              </button>
+              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="buy-potion" data-kind="mp" data-qty="5" ${player.gold < MP_POTION_COST * 5 ? 'disabled' : ''}>
+                购买 x5 (${MP_POTION_COST * 5}金)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-heading">
+          <span>背包装备快捷出售</span>
+          <span class="tabular-nums">${player.inventory.length} / ${INVENTORY_CAPACITY}</span>
+        </div>
+        ${sellRows}
+      `,
+      'modal-window-md',
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 6. Bounty Board Modal
+   * ------------------------------------------------------------------------ */
+  private renderBountyModal(state: WorldState): string {
+    const npc = INITIAL_NPCS.find((n) => n.role === 'bounty');
+
+    const rowsHtml = QUEST_DEFINITIONS.map((def) => {
+      const prog = state.quests.find((q) => q.id === def.id) ?? {
+        id: def.id,
+        progress: 0,
+        completed: false,
+        claimed: false,
+      };
+      const pct = Math.min(100, Math.round((prog.progress / def.requiredCount) * 100));
+      const claimable = prog.completed && !prog.claimed;
+
+      const rewardGearHtml = def.rewardRarity
+        ? `<span class="rarity-badge rarity-text-${def.rewardRarity}">必爆 ${RARITY_META[def.rewardRarity].label}装备</span>`
+        : '';
+
+      let actionHtml = `<span style="font-size:12px; color:var(--text-muted); white-space:nowrap" class="tabular-nums">进行中 ${prog.progress}/${def.requiredCount}</span>`;
+      if (prog.claimed) {
+        actionHtml = `<span class="rarity-badge" style="color:var(--jade)">已完成</span>`;
+      } else if (claimable) {
+        actionHtml = `<button type="button" class="gothic-btn gothic-btn-gold" data-action="claim-quest" data-quest-id="${def.id}">领取悬赏</button>`;
+      }
+
+      return `
+        <div class="bounty-card ${claimable ? 'is-claimable' : ''} ${prog.claimed ? 'is-claimed' : ''}">
+          <div class="bounty-main">
+            <div class="bounty-title-row">
+              <span class="bounty-title">${escapeHtml(def.title)}</span>
+              ${def.targetZone ? `<span class="hero-zone-danger">${ZONES[def.targetZone].name}</span>` : ''}
+            </div>
+            <div class="bounty-desc">${escapeHtml(def.description)}</div>
+            <div class="bounty-progress-wrap">
+              <div class="bounty-progress-track">
+                <div class="bounty-progress-fill ${prog.completed ? 'is-done' : ''}" style="width:${pct}%"></div>
+              </div>
+              <span class="tabular-nums" style="font-size:11px; color:var(--text-secondary)">${prog.progress} / ${def.requiredCount}</span>
+            </div>
+            <div class="bounty-rewards">
+              <span class="reward-pill metric-gold tabular-nums">+${def.rewardGold.toLocaleString()} 金币</span>
+              <span class="reward-pill tabular-nums" style="color:#c9a6ff">+${def.rewardExp.toLocaleString()} 经验</span>
+              ${rewardGearHtml}
+            </div>
+          </div>
+          <div>${actionHtml}</div>
+        </div>
+      `;
+    }).join('');
+
+    return this.wrapModal(
+      '悬赏官·凯恩 — 遗忘圣域讨伐悬赏',
+      `<span class="metric-gold tabular-nums">${state.player.gold.toLocaleString()} 金币</span>`,
+      `
+        ${npc ? `<div class="npc-greeting-bar">“${escapeHtml(npc.greeting)}”</div>` : ''}
+        <div class="bounty-list">${rowsHtml}</div>
+      `,
+      'modal-window-md',
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 7. World Map & Waypoints Modal
+   * ------------------------------------------------------------------------ */
+  private renderWorldMapModal(state: WorldState): string {
+    const { player } = state;
+
+    const zoneRects = ZONE_ORDER.map((zoneId) => {
+      const z = ZONES[zoneId];
+      const left = (z.bounds.x / WORLD_WIDTH) * 100;
+      const top = (z.bounds.y / WORLD_HEIGHT) * 100;
+      const width = (z.bounds.w / WORLD_WIDTH) * 100;
+      const height = (z.bounds.h / WORLD_HEIGHT) * 100;
+      return `
+        <div
+          class="map-zone-rect"
+          style="left:${left}%; top:${top}%; width:${width}%; height:${height}%; background: linear-gradient(135deg, ${z.groundTint} 0%, rgba(12,11,15,0.92) 100%);"
+        >
+          <div class="map-zone-label">${escapeHtml(z.name)}</div>
+          <div class="map-zone-lv">${z.safeZone ? '安全区' : `Lv.${z.minLevel}-${z.maxLevel}`}</div>
+        </div>
+      `;
+    }).join('');
+
+    const wpS = ZONES.sanctuary.waypoint;
+    const wpD = ZONES.darkwood.waypoint;
+    const wpB = ZONES.bonegrave.waypoint;
+    const wpL = ZONES.lavacavern.waypoint;
+    const toPct = (v: number, total: number) => ((v / total) * 100).toFixed(2);
+
+    const roadsSvg = `
+      <svg class="map-roads-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <g stroke="rgba(216,178,106,0.42)" stroke-width="0.85" stroke-dasharray="2 1.5" fill="none">
+          <line x1="${toPct(wpS.x, WORLD_WIDTH)}" y1="${toPct(wpS.y, WORLD_HEIGHT)}" x2="${toPct(wpD.x, WORLD_WIDTH)}" y2="${toPct(wpD.y, WORLD_HEIGHT)}" />
+          <line x1="${toPct(wpS.x, WORLD_WIDTH)}" y1="${toPct(wpS.y, WORLD_HEIGHT)}" x2="${toPct(wpB.x, WORLD_WIDTH)}" y2="${toPct(wpB.y, WORLD_HEIGHT)}" />
+          <line x1="${toPct(wpD.x, WORLD_WIDTH)}" y1="${toPct(wpD.y, WORLD_HEIGHT)}" x2="${toPct(wpL.x, WORLD_WIDTH)}" y2="${toPct(wpL.y, WORLD_HEIGHT)}" />
+          <line x1="${toPct(wpB.x, WORLD_WIDTH)}" y1="${toPct(wpB.y, WORLD_HEIGHT)}" x2="${toPct(wpL.x, WORLD_WIDTH)}" y2="${toPct(wpL.y, WORLD_HEIGHT)}" />
+        </g>
+      </svg>
+    `;
+
+    const waypointPins = ZONE_ORDER.map((zoneId) => {
+      const z = ZONES[zoneId];
+      const unlocked = zoneId === 'sanctuary' || player.unlockedWaypoints.includes(zoneId);
+      const left = toPct(z.waypoint.x, WORLD_WIDTH);
+      const top = toPct(z.waypoint.y, WORLD_HEIGHT);
+      return `
+        <div class="map-pin" style="left:${left}%; top:${top}%">
+          <button
+            type="button"
+            class="map-wp-btn ${unlocked ? '' : 'is-locked'}"
+            data-action="teleport"
+            data-zone="${zoneId}"
+            ${unlocked ? '' : 'disabled'}
+            title="${unlocked ? `点击传送至 ${z.name}` : `探索 ${z.name} 传送古阵后解锁`}"
+          ></button>
+          <span class="map-pin-label">${escapeHtml(z.name)}传送阵</span>
+        </div>
+      `;
+    }).join('');
+
+    const bossPins = INITIAL_CAMPS.filter((c) => c.bossCamp)
+      .map((camp) => {
+        const tplId = camp.templateIds[0];
+        const tpl = ENEMY_TEMPLATES[tplId];
+        if (!tpl) return '';
+        const alive = state.enemies.some((e) => e.templateId === tplId && e.hp > 0);
+        const left = toPct(camp.x, WORLD_WIDTH);
+        const top = toPct(camp.y, WORLD_HEIGHT);
+        return `
+          <div class="map-pin map-boss-pin" style="left:${left}%; top:${top}%; opacity:${alive ? 1 : 0.45}">
+            <div class="map-boss-dot">王</div>
+            <span class="map-pin-label" style="border-color:#c9463e; color:#ffd7c2">${escapeHtml(tpl.name)} Lv.${tpl.level}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    const playerLeft = toPct(player.x, WORLD_WIDTH);
+    const playerTop = toPct(player.y, WORLD_HEIGHT);
+
+    const waypointCards = ZONE_ORDER.map((zoneId) => {
+      const z = ZONES[zoneId];
+      const unlocked = zoneId === 'sanctuary' || player.unlockedWaypoints.includes(zoneId);
+      const isCurrent = state.currentZone === zoneId;
+
+      return `
+        <div class="waypoint-card ${isCurrent ? 'is-current' : ''}">
+          <div>
+            <div class="waypoint-name">
+              <span>${escapeHtml(z.name)}</span>
+              ${isCurrent ? '<span class="waypoint-tag-here">当前位置</span>' : ''}
+            </div>
+            <div class="waypoint-sub">${escapeHtml(z.subtitle)}</div>
+            <div style="font-size:10px; margin-top:3px; color:${unlocked ? '#6ce0ff' : 'var(--text-muted)'}">
+              ${unlocked ? '传送阵已激活' : '未解锁（徒步靠近区域传送阵即可激活）'}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="gothic-btn gothic-btn-sm ${unlocked ? 'gothic-btn-gold' : ''}"
+            data-action="teleport"
+            data-zone="${zoneId}"
+            ${unlocked ? '' : 'disabled'}
+          >
+            立即传送
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    return this.wrapModal(
+      '遗忘圣域大地图与古阵传送',
+      `<span class="hero-zone-danger">${escapeHtml(ZONES[state.currentZone].name)}</span>`,
+      `
+        <div class="worldmap-layout">
+          <div>
+            <div class="section-heading">
+              <span>无缝开放世界全景</span>
+              <span style="font-weight:500; color:var(--text-muted)">绿点：当前位置 · 红印：世界首领</span>
+            </div>
+            <div class="worldmap-canvas-wrap">
+              ${zoneRects}
+              ${roadsSvg}
+              ${waypointPins}
+              ${bossPins}
+              <div class="map-player-dot" data-map-player style="left:${playerLeft}%; top:${playerTop}%" title="你的当前位置"></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-heading"><span>圣域传送古阵 (4)</span></div>
+            <div class="waypoint-card-list">${waypointCards}</div>
+          </div>
+        </div>
+      `,
+    );
+  }
+
+  private renderFeedbackBanner(): string {
+    if (!this.feedback) return '';
+    return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
+  }
+
+  private wrapModal(
+    title: string,
+    headerStatsHtml: string,
+    bodyHtml: string,
+    extraWindowClass = '',
+  ): string {
+    return `
+      <div class="modal-backdrop" data-action="backdrop-close">
+        <div class="modal-window ${extraWindowClass}">
+          <div class="modal-header">
+            <div class="modal-header-left">
+              ${SVG_CREST}
+              <h2 class="modal-title">${escapeHtml(title)}</h2>
+            </div>
+            <div class="modal-header-stats">${headerStatsHtml}</div>
+            <button type="button" class="modal-close-btn" data-action="close-modal" title="关闭窗口 [ESC]">×</button>
+          </div>
+          <div class="modal-body">${bodyHtml}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Event Delegation
+   * ------------------------------------------------------------------------ */
+  private onInput(ev: Event): void {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+    if (target.dataset.role === 'hero-name-input') {
+      this.heroName = (target as HTMLInputElement).value;
+    }
+  }
+
+  private onDblClick(ev: MouseEvent): void {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+    const bagBtn = target.closest('[data-action="select-bag"]') as HTMLElement | null;
+    if (bagBtn && bagBtn.dataset.itemId) {
+      this.actions.equipItem(bagBtn.dataset.itemId);
+      this.selectedInvId = null;
+      this.forceRefresh();
+    }
+  }
+
+  private onClick(ev: MouseEvent): void {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    // Close when clicking directly on backdrop
+    if (target.dataset.action === 'backdrop-close') {
+      this.actions.closeModal();
+      return;
+    }
+
+    const actionEl = target.closest('[data-action]') as HTMLElement | null;
+    if (!actionEl) return;
+
+    const action = actionEl.dataset.action;
+    switch (action) {
+      case 'close-modal':
+        this.actions.closeModal();
+        break;
+
+      case 'select-class': {
+        const cls = actionEl.dataset.class as HeroClassId | undefined;
+        if (cls && cls !== this.selectedClass) {
+          this.selectedClass = cls;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'start-new': {
+        const cleanName = this.heroName.trim() || '暗影行者';
+        this.actions.startNewGame(this.selectedClass, cleanName);
+        break;
+      }
+
+      case 'continue-save':
+        this.actions.continueSavedGame();
+        break;
+
+      case 'select-bag': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          this.selectedInvSource = 'bag';
+          this.selectedInvId = id;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'select-equipped': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        if (slot) {
+          this.selectedInvSource = 'equipped';
+          this.selectedEquipSlot = slot;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'equip-item': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          this.actions.equipItem(id);
+          this.selectedInvId = null;
+          this.setFeedback(true, '已穿戴新装备，战力已刷新！');
+        }
+        break;
+      }
+
+      case 'unequip-slot': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        if (slot) {
+          this.actions.unequipSlot(slot);
+          this.setFeedback(true, `已卸下${SLOT_META[slot].label}并放回背包。`);
+        }
+        break;
+      }
+
+      case 'sell-item': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          this.actions.sellItem(id);
+          if (this.selectedInvId === id) {
+            this.selectedInvId = null;
+          }
+          this.setFeedback(true, '已出售装备，金币已入账。');
+        }
+        break;
+      }
+
+      case 'salvage': {
+        const maxRarity = actionEl.dataset.rarity as 'common' | 'magic' | 'rare' | undefined;
+        if (maxRarity) {
+          const res = this.actions.salvageLowRarity(maxRarity);
+          if (res.count > 0) {
+            this.selectedInvId = null;
+            this.setFeedback(true, `成功回收 ${res.count} 件装备，获得 ${res.gold.toLocaleString()} 金币！`);
+          } else {
+            this.setFeedback(false, '背包内没有符合条件的低阶装备可回收。');
+          }
+        }
+        break;
+      }
+
+      case 'alloc-attr': {
+        const attr = actionEl.dataset.attr as PrimaryAttrKey | undefined;
+        if (attr) {
+          this.actions.allocateAttr(attr);
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'reset-ask':
+        this.confirmReset = true;
+        this.forceRefresh();
+        break;
+
+      case 'reset-cancel':
+        this.confirmReset = false;
+        this.forceRefresh();
+        break;
+
+      case 'reset-confirm':
+        this.confirmReset = false;
+        this.actions.resetSaveAndReturnTitle();
+        break;
+
+      case 'bs-select': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        if (slot) {
+          this.selectedBlacksmithSlot = slot;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'bs-enhance': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        if (slot) {
+          const res = this.actions.enhanceEquipped(slot);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'buy-potion': {
+        const kind = actionEl.dataset.kind as 'hp' | 'mp' | undefined;
+        const qty = Number(actionEl.dataset.qty ?? 1);
+        if (kind && qty > 0) {
+          const ok = this.actions.buyPotion(kind, qty);
+          const label = kind === 'hp' ? '生命药水' : '法力药水';
+          this.setFeedback(ok, ok ? `成功购入 ${label} x${qty}！` : '金币不足，无法购买药水。');
+        }
+        break;
+      }
+
+      case 'claim-quest': {
+        const qid = actionEl.dataset.questId;
+        if (qid) {
+          this.actions.claimQuest(qid);
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'teleport': {
+        const zone = actionEl.dataset.zone as ZoneId | undefined;
+        if (zone) {
+          this.actions.teleportToZone(zone);
+          this.actions.closeModal();
+        }
+        break;
+      }
+    }
+  }
+
+  private setFeedback(ok: boolean, text: string): void {
+    this.feedback = { ok, text };
+    this.feedbackSeq += 1;
+    this.forceRefresh();
+  }
+
+  private forceRefresh(): void {
+    if (this.lastState) {
+      this.render(this.lastState);
+    }
+  }
+
+  public destroy(): void {
+    this.root.removeEventListener('click', this.handleClickBound);
+    this.root.removeEventListener('dblclick', this.handleDblClickBound);
+    this.root.removeEventListener('input', this.handleInputBound);
+    this.root.remove();
+  }
+}

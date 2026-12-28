@@ -1,0 +1,1696 @@
+import {
+  EQUIP_SLOTS,
+  HERO_CLASSES,
+  HP_POTION_COST,
+  INITIAL_NPCS,
+  INVENTORY_CAPACITY,
+  MAX_ENHANCE_LEVEL,
+  MP_POTION_COST,
+  QUEST_DEFINITIONS,
+  RARITY_META,
+  RARITY_ORDER,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  ZONES,
+  ZONE_ORDER,
+  expForLevel,
+  getZoneAt,
+} from '../shared/config.ts';
+import type {
+  ActiveModal,
+  EquipSlot,
+  EquipmentItem,
+  GameActions,
+  GroundLoot,
+  HeroClassId,
+  InputState,
+  ItemRarity,
+  PlayerState,
+  PrimaryAttrKey,
+  QaSceneId,
+  QuestProgress,
+  SavePayload,
+  SoundEvent,
+  WaypointEntity,
+  WorldState,
+  ZoneId,
+} from '../shared/types.ts';
+import {
+  damagePlayer,
+  executeSkill,
+  grantExpAndCheckLevelUp,
+  hasLegendaryEffect,
+  performBasicAttack,
+  pushNotice,
+  pushSound,
+  spawnEnemyProjectile,
+  spawnFloatingText,
+  spawnParticles,
+  updateCombatSystems,
+} from './combat.ts';
+import {
+  computePlayerStats,
+  enhanceItem,
+  generateEquipment,
+  getEnhanceCost,
+} from './loot.ts';
+import {
+  createInitialCamps,
+  generateWorldObstacles,
+  populateInitialEnemies,
+  resolveObstacleCollisions,
+  spawnEnemyFromTemplate,
+  updateWorldCampsAndEnemies,
+} from './world.ts';
+
+const SAVE_STORAGE_KEY = 'shadow_realm_arpg_save_v1';
+const MUTE_STORAGE_KEY = 'shadow_realm_arpg_muted_v1';
+const AUTOSAVE_INTERVAL_SEC = 12;
+
+const SANCTUARY_SPAWN_X = 760;
+const SANCTUARY_SPAWN_Y = 820;
+
+const memoryStorage = new Map<string, string>();
+
+function getStorageAdapter(): {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+} {
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function') {
+      return ls;
+    }
+  } catch {
+    // Fallback to memory storage when localStorage is inaccessible
+  }
+  return {
+    getItem: (key: string) => memoryStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memoryStorage.set(key, value);
+    },
+    removeItem: (key: string) => {
+      memoryStorage.delete(key);
+    },
+  };
+}
+
+function createSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildWaypoints(): WaypointEntity[] {
+  const colors: Record<ZoneId, string> = {
+    sanctuary: '#f5c85c',
+    darkwood: '#58d68d',
+    bonegrave: '#8a96ff',
+    lavacavern: '#ff6633',
+  };
+  return ZONE_ORDER.map((zoneId) => {
+    const z = ZONES[zoneId];
+    return {
+      id: zoneId,
+      name: z.name,
+      x: z.waypoint.x,
+      y: z.waypoint.y,
+      radius: 30,
+      color: colors[zoneId],
+    };
+  });
+}
+
+function createInitialQuests(): QuestProgress[] {
+  return QUEST_DEFINITIONS.map((def) => ({
+    id: def.id,
+    progress: 0,
+    completed: false,
+    claimed: false,
+  }));
+}
+
+function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState {
+  const cls = HERO_CLASSES[classId];
+  const starterRng = createSeededRng(
+    classId === 'warrior' ? 101 : classId === 'mage' ? 202 : 303,
+  );
+  const starterWeapon = generateEquipment(1, 'magic', 'weapon', starterRng);
+  starterWeapon.name =
+    classId === 'warrior'
+      ? '新兵精钢重剑'
+      : classId === 'mage'
+        ? '学徒奥术法杖'
+        : '林地猎手短弓';
+
+  const starterArmor = generateEquipment(1, 'common', 'armor', starterRng);
+  starterArmor.name =
+    classId === 'warrior'
+      ? '铁铸胸甲'
+      : classId === 'mage'
+        ? '布纹法袍'
+        : '巡林皮甲';
+
+  const attrs: Record<PrimaryAttrKey, number> = { ...cls.baseStats };
+  const equipment: Partial<Record<EquipSlot, EquipmentItem>> = {
+    weapon: starterWeapon,
+    armor: starterArmor,
+  };
+  const stats = computePlayerStats({ classId, level: 1, attrs, equipment });
+
+  const skillCooldowns: Record<string, number> = {};
+  for (const skill of cls.skills) {
+    skillCooldowns[skill.id] = 0;
+  }
+
+  const trimmedName = heroName?.trim();
+
+  return {
+    name: trimmedName && trimmedName.length > 0 ? trimmedName : cls.name,
+    classId,
+    level: 1,
+    exp: 0,
+    expToNext: expForLevel(1),
+    gold: 120,
+    hpPotions: 5,
+    mpPotions: 5,
+    x: SANCTUARY_SPAWN_X,
+    y: SANCTUARY_SPAWN_Y,
+    vx: 0,
+    vy: 0,
+    facing: Math.PI * 0.5,
+    radius: 20,
+    hp: stats.maxHp,
+    mp: stats.maxMp,
+    attrs,
+    unspentAttrPoints: 0,
+    equipment,
+    inventory: [],
+    skillCooldowns,
+    basicAttackCd: 0,
+    hitFlash: 0,
+    attackAnim: 0,
+    whirlwindTimer: 0,
+    invulnTimer: 0,
+    autoCombat: false,
+    stats,
+    kills: 0,
+    bossKills: 0,
+    legendaryDrops: 0,
+    unlockedWaypoints: ['sanctuary'],
+  };
+}
+
+let engineUidCounter = 1;
+function nextEngineId(prefix: string): string {
+  engineUidCounter += 1;
+  return `${prefix}_${engineUidCounter}`;
+}
+
+export class GameEngine implements GameActions {
+  private state: WorldState;
+  private muted: boolean;
+  private autosaveTimer = 0;
+
+  constructor() {
+    this.muted = this.loadMuteFlag();
+    this.state = this.createWorldState('warrior', false);
+  }
+
+  private loadMuteFlag(): boolean {
+    try {
+      return getStorageAdapter().getItem(MUTE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private createWorldState(
+    classId: HeroClassId,
+    started: boolean,
+    heroName?: string,
+  ): WorldState {
+    const obstacles = generateWorldObstacles();
+    const camps = createInitialCamps();
+    const enemies = populateInitialEnemies(camps, obstacles);
+    const player = createFreshPlayer(classId, heroName);
+    const currentZone = getZoneAt(player.x, player.y);
+
+    return {
+      started,
+      time: 0,
+      worldWidth: WORLD_WIDTH,
+      worldHeight: WORLD_HEIGHT,
+      currentZone,
+      player,
+      enemies,
+      summons: [],
+      projectiles: [],
+      effects: [],
+      particles: [],
+      floatingTexts: [],
+      loots: [],
+      npcs: INITIAL_NPCS.map((n) => ({ ...n })),
+      waypoints: buildWaypoints(),
+      obstacles,
+      camps,
+      quests: createInitialQuests(),
+      notices: [],
+      activeModal: 'none',
+      selectedTargetId: null,
+      moveTarget: null,
+      screenShake: 0,
+      soundQueue: [],
+      respawnBannerTimer: 0,
+      zoneBanner: started
+        ? {
+            title: ZONES[currentZone].name,
+            subtitle: ZONES[currentZone].subtitle,
+            timer: 3.0,
+          }
+        : null,
+    };
+  }
+
+  public getState(): WorldState {
+    return this.state;
+  }
+
+  public drainSoundQueue(): SoundEvent[] {
+    if (this.state.soundQueue.length === 0) return [];
+    const copy = [...this.state.soundQueue];
+    this.state.soundQueue.length = 0;
+    return copy;
+  }
+
+  public saveGame(): void {
+    if (!this.state.started) return;
+    try {
+      const {
+        stats: _stats,
+        hitFlash: _hitFlash,
+        attackAnim: _attackAnim,
+        whirlwindTimer: _whirlwindTimer,
+        invulnTimer: _invulnTimer,
+        vx: _vx,
+        vy: _vy,
+        ...persistedPlayer
+      } = this.state.player;
+
+      const payload: SavePayload = {
+        version: 1,
+        savedAt: Date.now(),
+        player: persistedPlayer,
+        quests: this.state.quests,
+      };
+      getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota or serialization errors safely
+    }
+  }
+
+  public hasSavedGame(): boolean {
+    try {
+      const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as Partial<SavePayload>;
+      return parsed.version === 1 && Boolean(parsed.player?.classId);
+    } catch {
+      return false;
+    }
+  }
+
+  public startNewGame(classId: HeroClassId, heroName?: string): void {
+    this.state = this.createWorldState(classId, true, heroName);
+    this.autosaveTimer = 0;
+    pushNotice(
+      this.state,
+      `欢迎来到遗忘圣域！向东踏入幽暗密林讨伐怪物，或拜访悬赏官·凯恩查看任务。`,
+      'info',
+    );
+    this.saveGame();
+  }
+
+  public continueSavedGame(): boolean {
+    try {
+      const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as Partial<SavePayload>;
+      if (
+        parsed.version !== 1 ||
+        !parsed.player ||
+        !(parsed.player.classId in HERO_CLASSES)
+      ) {
+        return false;
+      }
+
+      const fresh = this.createWorldState(parsed.player.classId, true);
+      const savedPlayer = parsed.player;
+      const stats = computePlayerStats({
+        classId: savedPlayer.classId,
+        level: savedPlayer.level,
+        attrs: savedPlayer.attrs,
+        equipment: savedPlayer.equipment ?? {},
+      });
+
+      const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)
+        ? [...new Set<ZoneId>(['sanctuary', ...savedPlayer.unlockedWaypoints])]
+        : (['sanctuary'] as ZoneId[]);
+
+      fresh.player = {
+        ...savedPlayer,
+        equipment: savedPlayer.equipment ?? {},
+        inventory: Array.isArray(savedPlayer.inventory) ? savedPlayer.inventory : [],
+        skillCooldowns: savedPlayer.skillCooldowns ?? {},
+        unlockedWaypoints: unlocked,
+        vx: 0,
+        vy: 0,
+        hitFlash: 0,
+        attackAnim: 0,
+        whirlwindTimer: 0,
+        invulnTimer: 0,
+        stats,
+        hp: Math.max(1, Math.min(stats.maxHp, savedPlayer.hp)),
+        mp: Math.max(0, Math.min(stats.maxMp, savedPlayer.mp)),
+      };
+
+      // Merge saved quest progress with current definitions
+      const savedMap = new Map<string, QuestProgress>();
+      if (Array.isArray(parsed.quests)) {
+        for (const q of parsed.quests) {
+          savedMap.set(q.id, q);
+        }
+      }
+      fresh.quests = QUEST_DEFINITIONS.map((def) => {
+        const existing = savedMap.get(def.id);
+        return existing
+          ? {
+              id: def.id,
+              progress: existing.progress,
+              completed: existing.completed,
+              claimed: existing.claimed,
+            }
+          : { id: def.id, progress: 0, completed: false, claimed: false };
+      });
+
+      fresh.currentZone = getZoneAt(fresh.player.x, fresh.player.y);
+      fresh.zoneBanner = {
+        title: ZONES[fresh.currentZone].name,
+        subtitle: ZONES[fresh.currentZone].subtitle,
+        timer: 2.8,
+      };
+      this.state = fresh;
+      this.autosaveTimer = 0;
+      pushNotice(this.state, `存档已载入，欢迎回到 ${ZONES[fresh.currentZone].name}！`, 'info');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public resetSaveAndReturnTitle(): void {
+    try {
+      getStorageAdapter().removeItem(SAVE_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    this.state = this.createWorldState('warrior', false);
+    this.autosaveTimer = 0;
+  }
+
+  public toggleMute(): boolean {
+    this.muted = !this.muted;
+    try {
+      getStorageAdapter().setItem(MUTE_STORAGE_KEY, this.muted ? '1' : '0');
+    } catch {
+      // Ignore
+    }
+    return this.muted;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public openModal(modal: ActiveModal): void {
+    this.state.activeModal = modal;
+    if (modal !== 'none') {
+      this.state.moveTarget = null;
+    }
+  }
+
+  public closeModal(): void {
+    this.state.activeModal = 'none';
+  }
+
+  public toggleAutoCombat(): void {
+    this.state.player.autoCombat = !this.state.player.autoCombat;
+    pushNotice(
+      this.state,
+      this.state.player.autoCombat
+        ? '自动挂机战斗已开启：自动寻怪、施法、拾取与喝药。'
+        : '自动挂机战斗已关闭。',
+      'info',
+    );
+  }
+
+  public useHpPotion(): void {
+    const player = this.state.player;
+    if (player.hpPotions <= 0 || player.hp >= player.stats.maxHp) return;
+    player.hpPotions -= 1;
+    const heal = Math.max(25, Math.round(player.stats.maxHp * 0.45));
+    player.hp = Math.min(player.stats.maxHp, player.hp + heal);
+    pushSound(this.state, 'potion');
+    spawnFloatingText(this.state, player.x, player.y - 30, `+${heal} HP`, '#5cff88', 1.1);
+    spawnParticles(this.state, player.x, player.y, '#ff5c6c', 10, 95, 4);
+  }
+
+  public useMpPotion(): void {
+    const player = this.state.player;
+    if (player.mpPotions <= 0 || player.mp >= player.stats.maxMp) return;
+    player.mpPotions -= 1;
+    const restore = Math.max(20, Math.round(player.stats.maxMp * 0.5));
+    player.mp = Math.min(player.stats.maxMp, player.mp + restore);
+    pushSound(this.state, 'potion');
+    spawnFloatingText(this.state, player.x, player.y - 30, `+${restore} MP`, '#5cb8ff', 1.1);
+    spawnParticles(this.state, player.x, player.y, '#4da8ff', 10, 95, 4);
+  }
+
+  public castSkill(slotKey: '1' | '2' | '3' | '4'): void {
+    if (!this.state.started) return;
+    const player = this.state.player;
+    const cls = HERO_CLASSES[player.classId];
+    const skill = cls.skills.find((s) => s.key === slotKey);
+    if (!skill) return;
+
+    if (player.level < skill.unlockLevel) {
+      pushNotice(
+        this.state,
+        `「${skill.name}」需要 Lv.${skill.unlockLevel} 才能解锁！`,
+        'danger',
+      );
+      return;
+    }
+
+    const cd = player.skillCooldowns[skill.id] ?? 0;
+    if (cd > 0) return;
+
+    if (player.mp < skill.manaCost) {
+      pushNotice(this.state, '法力不足！请按 E 喝蓝药或等待回复。', 'danger');
+      return;
+    }
+
+    player.mp = Math.max(0, player.mp - skill.manaCost);
+    const cdrScale = 1 - Math.min(50, player.stats.cdr) / 100;
+    player.skillCooldowns[skill.id] = Math.max(0.3, skill.cooldown * cdrScale);
+
+    // Choose smart target point: selected enemy -> nearest enemy within skill range -> facing direction
+    let targetX = player.x + Math.cos(player.facing) * Math.min(skill.range, 220);
+    let targetY = player.y + Math.sin(player.facing) * Math.min(skill.range, 220);
+
+    const selected = this.state.selectedTargetId
+      ? this.state.enemies.find((e) => e.id === this.state.selectedTargetId && e.hp > 0)
+      : undefined;
+
+    if (selected) {
+      targetX = selected.x;
+      targetY = selected.y;
+    } else {
+      let bestDist = skill.range + 120;
+      for (const enemy of this.state.enemies) {
+        if (enemy.hp <= 0) continue;
+        const d = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (d < bestDist) {
+          bestDist = d;
+          targetX = enemy.x;
+          targetY = enemy.y;
+        }
+      }
+    }
+
+    executeSkill(this.state, skill, targetX, targetY);
+  }
+
+  public pickupLootById(lootId: string): void {
+    const idx = this.state.loots.findIndex((l) => l.id === lootId);
+    if (idx === -1) return;
+    const loot = this.state.loots[idx];
+    const player = this.state.player;
+
+    if (loot.kind === 'gold') {
+      const amount = loot.amount ?? 10;
+      player.gold += amount;
+      this.state.loots.splice(idx, 1);
+      pushSound(this.state, 'loot_coin');
+      spawnFloatingText(this.state, loot.x, loot.y - 12, `+${amount} 金币`, '#ffd859', 0.95);
+      return;
+    }
+
+    if (loot.kind === 'hp_potion') {
+      const qty = loot.amount ?? 1;
+      player.hpPotions += qty;
+      this.state.loots.splice(idx, 1);
+      pushSound(this.state, 'loot_coin');
+      spawnFloatingText(this.state, loot.x, loot.y - 12, `+${qty} 生命药水`, '#ff707d', 0.95);
+      return;
+    }
+
+    if (loot.kind === 'mp_potion') {
+      const qty = loot.amount ?? 1;
+      player.mpPotions += qty;
+      this.state.loots.splice(idx, 1);
+      pushSound(this.state, 'loot_coin');
+      spawnFloatingText(this.state, loot.x, loot.y - 12, `+${qty} 法力药水`, '#66b8ff', 0.95);
+      return;
+    }
+
+    if (loot.kind === 'equipment' && loot.item) {
+      if (player.inventory.length >= INVENTORY_CAPACITY) {
+        pushNotice(this.state, '背包已满！请先回铁匠铺一键回收低阶装备。', 'danger');
+        return;
+      }
+      const item = loot.item;
+      player.inventory.push(item);
+      this.state.loots.splice(idx, 1);
+
+      const meta = RARITY_META[item.rarity];
+      pushSound(
+        this.state,
+        item.rarity === 'legendary'
+          ? 'loot_legendary'
+          : item.rarity === 'epic' || item.rarity === 'rare'
+            ? 'loot_rare'
+            : 'loot_coin',
+      );
+      spawnFloatingText(this.state, loot.x, loot.y - 16, `获得 ${item.name}`, meta.color, 1.05);
+      if (item.rarity === 'legendary' || item.rarity === 'epic') {
+        pushNotice(
+          this.state,
+          `拾取 ${meta.label} 装备「${item.name}」(战力 ${item.powerScore})`,
+          item.rarity === 'legendary' ? 'legendary' : 'gold',
+        );
+      }
+    }
+  }
+
+  public pickupNearbyLoot(): void {
+    const player = this.state.player;
+    const nearbyIds = this.state.loots
+      .filter((l) => Math.hypot(l.x - player.x, l.y - player.y) <= 180)
+      .map((l) => l.id);
+
+    for (const id of nearbyIds) {
+      this.pickupLootById(id);
+    }
+  }
+
+  public teleportToZone(zoneId: ZoneId): void {
+    const player = this.state.player;
+    if (zoneId !== 'sanctuary' && !player.unlockedWaypoints.includes(zoneId)) {
+      pushNotice(
+        this.state,
+        `尚未解锁「${ZONES[zoneId].name}」传送阵，请先徒步探索激活！`,
+        'danger',
+      );
+      return;
+    }
+
+    const wp = ZONES[zoneId].waypoint;
+    const resolved = resolveObstacleCollisions(
+      wp.x,
+      wp.y + 62,
+      player.radius,
+      this.state.obstacles,
+      this.state.worldWidth,
+      this.state.worldHeight,
+    );
+    player.x = resolved.x;
+    player.y = resolved.y;
+    player.vx = 0;
+    player.vy = 0;
+    this.state.currentZone = zoneId;
+    this.state.moveTarget = null;
+    this.state.selectedTargetId = null;
+    this.state.activeModal = 'none';
+    this.state.zoneBanner = {
+      title: ZONES[zoneId].name,
+      subtitle: ZONES[zoneId].subtitle,
+      timer: 3.0,
+    };
+
+    this.state.effects.push({
+      id: nextEngineId('efx'),
+      kind: 'teleport',
+      x: player.x,
+      y: player.y,
+      radius: 90,
+      color: '#6ec6ff',
+      timer: 0.7,
+      maxTimer: 0.7,
+      fromPlayer: true,
+    });
+    spawnParticles(this.state, player.x, player.y, '#88d4ff', 22, 140, 4.5);
+    pushSound(this.state, 'teleport');
+    this.saveGame();
+  }
+
+  private recomputePlayerStats(preserveRatio = false): void {
+    const player = this.state.player;
+    const prevMaxHp = Math.max(1, player.stats.maxHp);
+    const prevMaxMp = Math.max(1, player.stats.maxMp);
+    const hpRatio = player.hp / prevMaxHp;
+    const mpRatio = player.mp / prevMaxMp;
+
+    player.stats = computePlayerStats(player);
+
+    if (preserveRatio) {
+      player.hp = Math.min(player.stats.maxHp, Math.max(1, Math.round(player.stats.maxHp * hpRatio)));
+      player.mp = Math.min(player.stats.maxMp, Math.round(player.stats.maxMp * mpRatio));
+    } else {
+      player.hp = Math.min(player.stats.maxHp, player.hp);
+      player.mp = Math.min(player.stats.maxMp, player.mp);
+    }
+  }
+
+  public equipItem(itemId: string): void {
+    const player = this.state.player;
+    const idx = player.inventory.findIndex((it) => it.id === itemId);
+    if (idx === -1) return;
+
+    const item = player.inventory[idx];
+    const prev = player.equipment[item.slot];
+    player.inventory.splice(idx, 1);
+    if (prev) {
+      player.inventory.push(prev);
+    }
+    player.equipment[item.slot] = item;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'enhance_ok');
+    this.saveGame();
+  }
+
+  public unequipSlot(slot: EquipSlot): void {
+    const player = this.state.player;
+    const equipped = player.equipment[slot];
+    if (!equipped) return;
+
+    if (player.inventory.length >= INVENTORY_CAPACITY) {
+      pushNotice(this.state, '背包空间不足，无法卸下装备！', 'danger');
+      return;
+    }
+
+    delete player.equipment[slot];
+    player.inventory.push(equipped);
+    this.recomputePlayerStats(false);
+    this.saveGame();
+  }
+
+  public sellItem(itemId: string): void {
+    const player = this.state.player;
+    const idx = player.inventory.findIndex((it) => it.id === itemId);
+    if (idx === -1) return;
+    const [removed] = player.inventory.splice(idx, 1);
+    player.gold += removed.sellPrice;
+    pushSound(this.state, 'loot_coin');
+    pushNotice(this.state, `出售「${removed.name}」获得 ${removed.sellPrice} 金币`, 'gold');
+    this.saveGame();
+  }
+
+  public salvageLowRarity(
+    maxRarity: 'common' | 'magic' | 'rare',
+  ): { count: number; gold: number } {
+    const player = this.state.player;
+    const threshold = RARITY_ORDER.indexOf(maxRarity);
+    let count = 0;
+    let gold = 0;
+    const kept: EquipmentItem[] = [];
+
+    for (const item of player.inventory) {
+      if (RARITY_ORDER.indexOf(item.rarity) <= threshold) {
+        count += 1;
+        gold += item.sellPrice;
+      } else {
+        kept.push(item);
+      }
+    }
+
+    player.inventory = kept;
+    if (count > 0) {
+      player.gold += gold;
+      pushSound(this.state, 'loot_coin');
+      pushNotice(this.state, `一键回收 ${count} 件装备，获得 ${gold} 金币！`, 'gold');
+      this.saveGame();
+    }
+
+    return { count, gold };
+  }
+
+  public enhanceEquipped(slot: EquipSlot): { ok: boolean; message: string } {
+    const player = this.state.player;
+    const item = player.equipment[slot];
+    if (!item) {
+      return { ok: false, message: '该部位尚未穿戴装备。' };
+    }
+    if (item.enhanceLevel >= MAX_ENHANCE_LEVEL) {
+      return { ok: false, message: `「${item.name}」已强化至满级 +${MAX_ENHANCE_LEVEL}！` };
+    }
+
+    const cost = getEnhanceCost(item);
+    if (player.gold < cost) {
+      return { ok: false, message: `金币不足！本次强化需要 ${cost} 金币。` };
+    }
+
+    player.gold -= cost;
+    const res = enhanceItem(item);
+    if (res.ok) {
+      player.equipment[slot] = res.item;
+      this.recomputePlayerStats(false);
+      pushSound(this.state, 'enhance_ok');
+      const msg = `强化成功！「${res.item.name}」提升至 +${res.item.enhanceLevel}（战力 ${res.item.powerScore}）`;
+      pushNotice(this.state, msg, 'gold');
+      this.saveGame();
+      return { ok: true, message: msg };
+    }
+
+    pushSound(this.state, 'enhance_fail');
+    const msg = `强化失败，消耗 ${cost} 金币，装备完好无损。`;
+    pushNotice(this.state, msg, 'danger');
+    this.saveGame();
+    return { ok: false, message: msg };
+  }
+
+  public buyPotion(kind: 'hp' | 'mp', qty: number): boolean {
+    if (qty <= 0) return false;
+    const player = this.state.player;
+    const unitCost = kind === 'hp' ? HP_POTION_COST : MP_POTION_COST;
+    const total = unitCost * qty;
+    if (player.gold < total) {
+      pushNotice(this.state, `金币不足，需要 ${total} 金币！`, 'danger');
+      return false;
+    }
+    player.gold -= total;
+    if (kind === 'hp') {
+      player.hpPotions += qty;
+    } else {
+      player.mpPotions += qty;
+    }
+    pushSound(this.state, 'loot_coin');
+    pushNotice(
+      this.state,
+      `购买 ${qty} 瓶${kind === 'hp' ? '生命药水' : '法力药水'}（-${total} 金币）`,
+      'info',
+    );
+    this.saveGame();
+    return true;
+  }
+
+  public allocateAttr(attr: PrimaryAttrKey): boolean {
+    const player = this.state.player;
+    if (player.unspentAttrPoints <= 0) return false;
+    player.unspentAttrPoints -= 1;
+    player.attrs[attr] += 1;
+
+    const prevMaxHp = player.stats.maxHp;
+    const prevMaxMp = player.stats.maxMp;
+    player.stats = computePlayerStats(player);
+    const hpGain = Math.max(0, player.stats.maxHp - prevMaxHp);
+    const mpGain = Math.max(0, player.stats.maxMp - prevMaxMp);
+    player.hp = Math.min(player.stats.maxHp, player.hp + hpGain);
+    player.mp = Math.min(player.stats.maxMp, player.mp + mpGain);
+    this.saveGame();
+    return true;
+  }
+
+  public claimQuest(questId: string): boolean {
+    const quest = this.state.quests.find((q) => q.id === questId);
+    const def = QUEST_DEFINITIONS.find((d) => d.id === questId);
+    if (!quest || !def || !quest.completed || quest.claimed) return false;
+
+    quest.claimed = true;
+    const player = this.state.player;
+    player.gold += def.rewardGold;
+    grantExpAndCheckLevelUp(this.state, def.rewardExp);
+
+    if (def.rewardRarity) {
+      const rewardItem = generateEquipment(
+        Math.max(player.level, 3),
+        def.rewardRarity,
+      );
+      if (player.inventory.length < INVENTORY_CAPACITY) {
+        player.inventory.push(rewardItem);
+      } else {
+        this.state.loots.push({
+          id: nextEngineId('loot'),
+          x: player.x + 28,
+          y: player.y + 18,
+          vx: 40,
+          vy: 20,
+          age: 0,
+          kind: 'equipment',
+          item: rewardItem,
+        });
+      }
+      if (def.rewardRarity === 'legendary') {
+        player.legendaryDrops += 1;
+      }
+      pushNotice(
+        this.state,
+        `领取悬赏「${def.title}」奖励：+${def.rewardGold} 金币，+${def.rewardExp} 经验，获赠「${rewardItem.name}」！`,
+        def.rewardRarity === 'legendary' ? 'legendary' : 'gold',
+      );
+    } else {
+      pushNotice(
+        this.state,
+        `领取悬赏「${def.title}」奖励：+${def.rewardGold} 金币，+${def.rewardExp} 经验！`,
+        'gold',
+      );
+    }
+
+    pushSound(this.state, 'quest_complete');
+    this.saveGame();
+    return true;
+  }
+
+  public interactNearestNpc(): boolean {
+    if (!this.state.started) return false;
+    const player = this.state.player;
+
+    let nearestNpc = this.state.npcs[0] ?? null;
+    let nearestNpcDist = Number.POSITIVE_INFINITY;
+    for (const npc of this.state.npcs) {
+      const d = Math.hypot(npc.x - player.x, npc.y - player.y);
+      if (d < nearestNpcDist) {
+        nearestNpcDist = d;
+        nearestNpc = npc;
+      }
+    }
+
+    if (nearestNpc && nearestNpcDist <= 185) {
+      this.openModal(nearestNpc.role);
+      return true;
+    }
+
+    for (const wp of this.state.waypoints) {
+      if (Math.hypot(wp.x - player.x, wp.y - player.y) <= 155) {
+        this.openModal('worldmap');
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  public handleWorldClick(worldX: number, worldY: number): void {
+    if (!this.state.started || this.state.activeModal !== 'none') return;
+    const player = this.state.player;
+
+    // 1. Check clicked ground loot
+    for (const loot of this.state.loots) {
+      if (Math.hypot(worldX - loot.x, worldY - loot.y) <= 36) {
+        if (Math.hypot(player.x - loot.x, player.y - loot.y) <= 210) {
+          this.pickupLootById(loot.id);
+        } else {
+          this.state.moveTarget = { x: loot.x, y: loot.y };
+          this.state.selectedTargetId = null;
+        }
+        return;
+      }
+    }
+
+    // 2. Check clicked NPC
+    for (const npc of this.state.npcs) {
+      if (Math.hypot(worldX - npc.x, worldY - npc.y) <= npc.radius + 26) {
+        if (Math.hypot(player.x - npc.x, player.y - npc.y) <= 240) {
+          this.openModal(npc.role);
+        } else {
+          this.state.moveTarget = { x: npc.x, y: npc.y + 42 };
+          this.state.selectedTargetId = null;
+        }
+        return;
+      }
+    }
+
+    // 3. Check clicked Waypoint
+    for (const wp of this.state.waypoints) {
+      if (Math.hypot(worldX - wp.x, worldY - wp.y) <= wp.radius + 24) {
+        if (Math.hypot(player.x - wp.x, player.y - wp.y) <= 240) {
+          this.openModal('worldmap');
+        } else {
+          this.state.moveTarget = { x: wp.x, y: wp.y + 48 };
+          this.state.selectedTargetId = null;
+        }
+        return;
+      }
+    }
+
+    // 4. Check clicked Enemy
+    for (const enemy of this.state.enemies) {
+      if (enemy.hp <= 0) continue;
+      if (Math.hypot(worldX - enemy.x, worldY - enemy.y) <= enemy.radius + 24) {
+        this.state.selectedTargetId = enemy.id;
+        this.state.moveTarget = null;
+        const angle = Math.atan2(enemy.y - player.y, enemy.x - player.x);
+        player.facing = angle;
+        const cls = HERO_CLASSES[player.classId];
+        const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (dist <= cls.attackRange + enemy.radius + 14 && player.basicAttackCd <= 0) {
+          performBasicAttack(this.state, angle);
+        }
+        return;
+      }
+    }
+
+    // 5. Click ground -> set moveTarget
+    this.state.selectedTargetId = null;
+    this.state.moveTarget = {
+      x: Math.max(player.radius, Math.min(this.state.worldWidth - player.radius, worldX)),
+      y: Math.max(player.radius, Math.min(this.state.worldHeight - player.radius, worldY)),
+    };
+  }
+
+  private getEffectiveMoveSpeed(): number {
+    const player = this.state.player;
+    let speed = player.stats.moveSpeed;
+    if (
+      player.hp / Math.max(1, player.stats.maxHp) < 0.35 &&
+      hasLegendaryEffect(player, '提升 20% 移速')
+    ) {
+      speed *= 1.2;
+    }
+    return speed;
+  }
+
+  private movePlayerBy(vx: number, vy: number, dt: number): void {
+    const player = this.state.player;
+    player.vx = vx;
+    player.vy = vy;
+    if (Math.abs(vx) > 0.01 || Math.abs(vy) > 0.01) {
+      player.facing = Math.atan2(vy, vx);
+      const resolved = resolveObstacleCollisions(
+        player.x + vx * dt,
+        player.y + vy * dt,
+        player.radius,
+        this.state.obstacles,
+        this.state.worldWidth,
+        this.state.worldHeight,
+      );
+      player.x = resolved.x;
+      player.y = resolved.y;
+    }
+  }
+
+  private runAutoCombat(dt: number): void {
+    const player = this.state.player;
+    const cls = HERO_CLASSES[player.classId];
+
+    // Auto potions
+    if (player.hp / Math.max(1, player.stats.maxHp) < 0.45 && player.hpPotions > 0) {
+      this.useHpPotion();
+    }
+    if (player.mp / Math.max(1, player.stats.maxMp) < 0.25 && player.mpPotions > 0) {
+      this.useMpPotion();
+    }
+
+    // Auto pickup nearby loot
+    for (const loot of [...this.state.loots]) {
+      if (Math.hypot(loot.x - player.x, loot.y - player.y) <= 150) {
+        if (loot.kind !== 'equipment' || player.inventory.length < INVENTORY_CAPACITY) {
+          this.pickupLootById(loot.id);
+        }
+      }
+    }
+
+    // Find nearest alive enemy
+    let target = this.state.selectedTargetId
+      ? this.state.enemies.find((e) => e.id === this.state.selectedTargetId && e.hp > 0)
+      : undefined;
+
+    if (!target) {
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const enemy of this.state.enemies) {
+        if (enemy.hp <= 0) continue;
+        const d = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (d < bestDist) {
+          bestDist = d;
+          target = enemy;
+        }
+      }
+      if (target) {
+        this.state.selectedTargetId = target.id;
+      }
+    }
+
+    if (!target) {
+      player.vx = 0;
+      player.vy = 0;
+      return;
+    }
+
+    const dx = target.x - player.x;
+    const dy = target.y - player.y;
+    const dist = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+    const engageRange = cls.attackRange + target.radius;
+
+    if (dist > engageRange * 0.92) {
+      const spd = this.getEffectiveMoveSpeed();
+      this.movePlayerBy((dx / Math.max(0.001, dist)) * spd, (dy / Math.max(0.001, dist)) * spd, dt);
+    } else {
+      player.vx = 0;
+      player.vy = 0;
+      player.facing = angle;
+    }
+
+    // Auto cast unlocked ready skills (prefer stronger slots 4->1)
+    if (dist <= Math.max(engageRange + 80, 260)) {
+      const orderedKeys: Array<'4' | '3' | '2' | '1'> = ['4', '3', '2', '1'];
+      for (const key of orderedKeys) {
+        const skill = cls.skills.find((s) => s.key === key);
+        if (!skill) continue;
+        if (player.level < skill.unlockLevel) continue;
+        if ((player.skillCooldowns[skill.id] ?? 0) > 0) continue;
+        if (player.mp < skill.manaCost) continue;
+        if (dist <= skill.range + target.radius) {
+          this.castSkill(key);
+          break;
+        }
+      }
+    }
+
+    if (dist <= engageRange + 12 && player.basicAttackCd <= 0) {
+      performBasicAttack(this.state, angle);
+    }
+  }
+
+  public update(dt: number, input: InputState): void {
+    const clampedDt = Math.max(0, Math.min(dt, 0.05));
+    this.state.time += clampedDt;
+
+    // Always tick notices and banners
+    for (let i = this.state.notices.length - 1; i >= 0; i -= 1) {
+      this.state.notices[i].age += clampedDt;
+      if (this.state.notices[i].age > 4.5) {
+        this.state.notices.splice(i, 1);
+      }
+    }
+    if (this.state.zoneBanner) {
+      this.state.zoneBanner.timer -= clampedDt;
+      if (this.state.zoneBanner.timer <= 0) {
+        this.state.zoneBanner = null;
+      }
+    }
+    if (this.state.respawnBannerTimer > 0) {
+      this.state.respawnBannerTimer = Math.max(0, this.state.respawnBannerTimer - clampedDt);
+    }
+    if (this.state.screenShake > 0) {
+      this.state.screenShake = Math.max(0, this.state.screenShake - clampedDt);
+    }
+
+    if (!this.state.started) {
+      // Gentle ambient motion on title screen
+      updateCombatSystems(this.state, clampedDt);
+      return;
+    }
+
+    const player = this.state.player;
+    const cls = HERO_CLASSES[player.classId];
+
+    // Decrement player timers & skill cooldowns
+    if (player.basicAttackCd > 0) player.basicAttackCd = Math.max(0, player.basicAttackCd - clampedDt);
+    if (player.hitFlash > 0) player.hitFlash = Math.max(0, player.hitFlash - clampedDt);
+    if (player.attackAnim > 0) player.attackAnim = Math.max(0, player.attackAnim - clampedDt);
+    if (player.whirlwindTimer > 0) player.whirlwindTimer = Math.max(0, player.whirlwindTimer - clampedDt);
+    if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - clampedDt);
+
+    for (const key of Object.keys(player.skillCooldowns)) {
+      if (player.skillCooldowns[key] > 0) {
+        player.skillCooldowns[key] = Math.max(0, player.skillCooldowns[key] - clampedDt);
+      }
+    }
+
+    // Player movement & combat controls when no modal blocks input
+    if (this.state.activeModal === 'none') {
+      const ix = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const iy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+      const moveSpeed = this.getEffectiveMoveSpeed();
+
+      if (ix !== 0 || iy !== 0) {
+        const len = Math.hypot(ix, iy);
+        this.state.moveTarget = null;
+        this.movePlayerBy((ix / len) * moveSpeed, (iy / len) * moveSpeed, clampedDt);
+      } else if (this.state.moveTarget) {
+        const dx = this.state.moveTarget.x - player.x;
+        const dy = this.state.moveTarget.y - player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 10) {
+          this.state.moveTarget = null;
+          player.vx = 0;
+          player.vy = 0;
+        } else {
+          this.movePlayerBy((dx / dist) * moveSpeed, (dy / dist) * moveSpeed, clampedDt);
+        }
+      } else if (player.autoCombat) {
+        this.runAutoCombat(clampedDt);
+      } else if (this.state.selectedTargetId) {
+        const target = this.state.enemies.find(
+          (e) => e.id === this.state.selectedTargetId && e.hp > 0,
+        );
+        if (!target) {
+          this.state.selectedTargetId = null;
+          player.vx = 0;
+          player.vy = 0;
+        } else {
+          const dx = target.x - player.x;
+          const dy = target.y - player.y;
+          const dist = Math.hypot(dx, dy);
+          const angle = Math.atan2(dy, dx);
+          const range = cls.attackRange + target.radius;
+          if (dist > range) {
+            this.movePlayerBy((dx / dist) * moveSpeed, (dy / dist) * moveSpeed, clampedDt);
+          } else {
+            player.vx = 0;
+            player.vy = 0;
+            player.facing = angle;
+            if (player.basicAttackCd <= 0) {
+              performBasicAttack(this.state, angle);
+            }
+          }
+        }
+      } else {
+        player.vx = 0;
+        player.vy = 0;
+      }
+
+      // Manual mouse hold basic attack
+      if (input.mouseDown && !this.state.moveTarget && player.basicAttackCd <= 0) {
+        const aimAngle = Math.atan2(
+          input.mouseWorldY - player.y,
+          input.mouseWorldX - player.x,
+        );
+        performBasicAttack(this.state, aimAngle);
+      }
+    } else {
+      player.vx = 0;
+      player.vy = 0;
+    }
+
+    // Zone transition detection
+    const newZone = getZoneAt(player.x, player.y);
+    if (newZone !== this.state.currentZone) {
+      this.state.currentZone = newZone;
+      this.state.zoneBanner = {
+        title: ZONES[newZone].name,
+        subtitle: ZONES[newZone].subtitle,
+        timer: 3.0,
+      };
+    }
+
+    // Safe zone fast regen vs wilderness gentle regen (only while alive)
+    if (player.hp > 0) {
+      if (ZONES[this.state.currentZone].safeZone) {
+        player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * 0.2 * clampedDt);
+        player.mp = Math.min(player.stats.maxMp, player.mp + player.stats.maxMp * 0.24 * clampedDt);
+      } else {
+        player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * 0.015 * clampedDt);
+        player.mp = Math.min(player.stats.maxMp, player.mp + player.stats.maxMp * 0.035 * clampedDt);
+      }
+    }
+
+    // Waypoint auto-unlock on proximity
+    for (const wp of this.state.waypoints) {
+      if (player.unlockedWaypoints.includes(wp.id)) continue;
+      if (Math.hypot(player.x - wp.x, player.y - wp.y) <= wp.radius + 78) {
+        player.unlockedWaypoints.push(wp.id);
+        pushSound(this.state, 'teleport');
+        spawnParticles(this.state, wp.x, wp.y, wp.color, 20, 130, 4.5);
+        spawnFloatingText(this.state, wp.x, wp.y - 38, `解锁传送阵：${wp.name}`, '#ffe27a', 1.2);
+        pushNotice(this.state, `已激活「${wp.name}」传送古阵！按 M 可随时传送。`, 'gold');
+        this.saveGame();
+      }
+    }
+
+    // Ground loot bounce physics & gold/potion auto-magnet
+    for (let i = this.state.loots.length - 1; i >= 0; i -= 1) {
+      const loot = this.state.loots[i];
+      loot.age += clampedDt;
+      loot.x += loot.vx * clampedDt;
+      loot.y += loot.vy * clampedDt;
+      loot.vx *= Math.pow(0.02, clampedDt);
+      loot.vy *= Math.pow(0.02, clampedDt);
+      loot.x = Math.max(24, Math.min(this.state.worldWidth - 24, loot.x));
+      loot.y = Math.max(24, Math.min(this.state.worldHeight - 24, loot.y));
+
+      const dist = Math.hypot(player.x - loot.x, player.y - loot.y);
+      if (loot.kind === 'gold' && loot.age > 0.22 && dist <= 185) {
+        if (dist <= 34) {
+          this.pickupLootById(loot.id);
+          continue;
+        }
+        const pull = 360 * clampedDt;
+        loot.x += ((player.x - loot.x) / Math.max(1, dist)) * pull;
+        loot.y += ((player.y - loot.y) / Math.max(1, dist)) * pull;
+      } else if (
+        (loot.kind === 'hp_potion' || loot.kind === 'mp_potion') &&
+        loot.age > 0.3 &&
+        dist <= 46
+      ) {
+        this.pickupLootById(loot.id);
+      }
+    }
+
+    // World camps, enemies & combat systems
+    updateWorldCampsAndEnemies(
+      this.state,
+      clampedDt,
+      (enemy, dmg) => {
+        damagePlayer(this.state, enemy, dmg);
+      },
+      (enemy) => {
+        spawnEnemyProjectile(this.state, enemy);
+      },
+    );
+    updateCombatSystems(this.state, clampedDt);
+
+    // Player death safe respawn in Sanctuary
+    if (player.hp <= 0) {
+      player.x = SANCTUARY_SPAWN_X;
+      player.y = SANCTUARY_SPAWN_Y;
+      player.vx = 0;
+      player.vy = 0;
+      player.hp = player.stats.maxHp;
+      player.mp = player.stats.maxMp;
+      player.invulnTimer = 2.0;
+      this.state.currentZone = 'sanctuary';
+      this.state.moveTarget = null;
+      this.state.selectedTargetId = null;
+      this.state.respawnBannerTimer = 3.5;
+      this.state.zoneBanner = {
+        title: ZONES.sanctuary.name,
+        subtitle: '灵魂重塑 · 生命与法力已完全恢复',
+        timer: 3.0,
+      };
+      this.state.effects.push({
+        id: nextEngineId('efx'),
+        kind: 'teleport',
+        x: player.x,
+        y: player.y,
+        radius: 100,
+        color: '#ffe07d',
+        timer: 0.8,
+        maxTimer: 0.8,
+        fromPlayer: true,
+      });
+      pushSound(this.state, 'teleport');
+      pushNotice(this.state, '你已重伤倒下，灵魂被圣光传送回庇护镇并完全恢复！', 'danger');
+    }
+
+    // Periodic autosave
+    this.autosaveTimer += clampedDt;
+    if (this.autosaveTimer >= AUTOSAVE_INTERVAL_SEC) {
+      this.autosaveTimer = 0;
+      this.saveGame();
+    }
+  }
+
+  public applyQaScene(scene: QaSceneId): void {
+    const rng = createSeededRng(scene.charCodeAt(0) * 977 + scene.length * 131);
+
+    const equipLoadout = (
+      level: number,
+      slots: Partial<Record<EquipSlot, { rarity: ItemRarity; enhance?: number }>>,
+    ): void => {
+      const player = this.state.player;
+      player.equipment = {};
+      for (const slot of EQUIP_SLOTS) {
+        const spec = slots[slot];
+        if (!spec) continue;
+        let item = generateEquipment(level, spec.rarity, slot, rng);
+        const enh = spec.enhance ?? 0;
+        for (let i = 0; i < enh; i += 1) {
+          const upgraded = enhanceItem(item, () => 0);
+          item = upgraded.item;
+        }
+        player.equipment[slot] = item;
+      }
+      player.stats = computePlayerStats(player);
+      player.hp = player.stats.maxHp;
+      player.mp = player.stats.maxMp;
+    };
+
+    const setLevel = (level: number): void => {
+      const player = this.state.player;
+      const cls = HERO_CLASSES[player.classId];
+      player.level = level;
+      player.exp = Math.round(expForLevel(level) * 0.42);
+      player.expToNext = expForLevel(level);
+      const gained = Math.max(0, level - 1) * 5;
+      player.attrs = { ...cls.baseStats };
+      player.attrs[cls.primaryAttr] += Math.round(gained * 0.65);
+      player.attrs.vit += Math.round(gained * 0.35);
+      player.unspentAttrPoints = 3;
+    };
+
+    switch (scene) {
+      case 'title': {
+        this.state = this.createWorldState('warrior', false);
+        this.state.activeModal = 'none';
+        break;
+      }
+
+      case 'town': {
+        this.state = this.createWorldState('warrior', true, '裂魂战神');
+        setLevel(8);
+        this.state.player.x = 760;
+        this.state.player.y = 795;
+        this.state.player.gold = 1860;
+        this.state.player.unlockedWaypoints = ['sanctuary', 'darkwood'];
+        equipLoadout(8, {
+          weapon: { rarity: 'legendary', enhance: 3 },
+          helmet: { rarity: 'rare', enhance: 2 },
+          armor: { rarity: 'epic', enhance: 2 },
+          gloves: { rarity: 'magic' },
+          boots: { rarity: 'rare' },
+          ring: { rarity: 'magic' },
+        });
+        this.state.currentZone = 'sanctuary';
+        this.state.zoneBanner = null;
+        break;
+      }
+
+      case 'combat': {
+        this.state = this.createWorldState('mage', true, '奥术毁灭者');
+        setLevel(10);
+        const px = 2360;
+        const py = 720;
+        this.state.player.x = px;
+        this.state.player.y = py;
+        this.state.player.facing = 0.15;
+        this.state.player.gold = 2450;
+        this.state.player.unlockedWaypoints = ['sanctuary', 'darkwood'];
+        equipLoadout(10, {
+          weapon: { rarity: 'epic', enhance: 4 },
+          helmet: { rarity: 'rare' },
+          armor: { rarity: 'rare' },
+          amulet: { rarity: 'epic' },
+          ring: { rarity: 'legendary' },
+        });
+        this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.84);
+        this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.72);
+        this.state.currentZone = 'darkwood';
+        this.state.zoneBanner = null;
+
+        // Place active darkwood enemies around the battle
+        const battleCoords: Array<[string, number, number, number]> = [
+          ['wolf', px + 165, py - 45, 0.55],
+          ['goblin', px + 215, py + 35, 0.4],
+          ['wolf', px + 145, py + 95, 0.7],
+          ['goblin', px + 260, py - 20, 0.65],
+          ['goblin', px - 120, py + 75, 0.8],
+        ];
+        const stagedEnemies = battleCoords.map(([tplId, ex, ey, hpRatio]) => {
+          const e = spawnEnemyFromTemplate(tplId, ex, ey);
+          e.hp = Math.round(e.maxHp * hpRatio);
+          e.hitFlash = 0.12;
+          return e;
+        });
+        this.state.enemies.push(...stagedEnemies);
+        this.state.selectedTargetId = stagedEnemies[0].id;
+
+        // Active fireball projectile + lightning bolt + meteor zone
+        this.state.projectiles.push({
+          id: nextEngineId('qa_proj'),
+          fromPlayer: true,
+          x: px + 88,
+          y: py - 18,
+          vx: 480,
+          vy: -110,
+          radius: 13,
+          damage: 2.1,
+          color: '#ff6a26',
+          glowColor: '#ffe07d',
+          life: 0.7,
+          maxLife: 1.0,
+          pierce: 0,
+          hitIds: [],
+          splashRadius: 90,
+        });
+        this.state.effects.push(
+          {
+            id: nextEngineId('qa_fx'),
+            kind: 'lightning_bolt',
+            x: px,
+            y: py,
+            targetX: stagedEnemies[0].x,
+            targetY: stagedEnemies[0].y,
+            radius: 22,
+            color: '#7ab6ff',
+            timer: 0.3,
+            maxTimer: 0.38,
+            fromPlayer: true,
+          },
+          {
+            id: nextEngineId('qa_fx'),
+            kind: 'meteor',
+            x: px + 205,
+            y: py + 25,
+            radius: 145,
+            color: '#ff421c',
+            timer: 3.1,
+            maxTimer: 4.0,
+            tickTimer: 0.3,
+            dps: 1.15,
+            fromPlayer: true,
+          },
+        );
+        spawnFloatingText(this.state, stagedEnemies[0].x, stagedEnemies[0].y - 32, '暴击 368', '#ffd447', 1.35);
+        spawnFloatingText(this.state, stagedEnemies[1].x, stagedEnemies[1].y - 26, '214', '#ffffff', 1.05);
+        spawnParticles(this.state, stagedEnemies[0].x, stagedEnemies[0].y, '#ff9a3c', 18, 120, 4.5);
+
+        // Nearby loot drops
+        this.state.loots.push(
+          {
+            id: nextEngineId('qa_loot'),
+            x: px + 85,
+            y: py + 95,
+            vx: 0,
+            vy: 0,
+            age: 1.5,
+            kind: 'gold',
+            amount: 88,
+          },
+          {
+            id: nextEngineId('qa_loot'),
+            x: px + 125,
+            y: py + 120,
+            vx: 0,
+            vy: 0,
+            age: 1.5,
+            kind: 'equipment',
+            item: generateEquipment(10, 'rare', 'ring', rng),
+          },
+        );
+        break;
+      }
+
+      case 'loot': {
+        this.state = this.createWorldState('ranger', true, '荒野猎魂者');
+        setLevel(12);
+        const px = 920;
+        const py = 2580;
+        this.state.player.x = px;
+        this.state.player.y = py;
+        this.state.player.gold = 3420;
+        this.state.player.unlockedWaypoints = ['sanctuary', 'darkwood', 'bonegrave'];
+        equipLoadout(12, {
+          weapon: { rarity: 'legendary', enhance: 4 },
+          armor: { rarity: 'epic', enhance: 2 },
+          boots: { rarity: 'rare' },
+          ring: { rarity: 'epic' },
+        });
+        this.state.currentZone = 'bonegrave';
+        this.state.zoneBanner = null;
+
+        // Dramatic semicircle of all 5 rarities + gold piles + potions
+        const rarities: ItemRarity[] = ['common', 'magic', 'rare', 'epic', 'legendary'];
+        const slots: EquipSlot[] = ['boots', 'gloves', 'helmet', 'armor', 'weapon'];
+        const lootDrops: GroundLoot[] = rarities.map((rarity, i) => {
+          const angle = -Math.PI * 0.8 + (i / (rarities.length - 1)) * Math.PI * 0.85;
+          return {
+            id: nextEngineId('qa_loot'),
+            x: Math.round(px + Math.cos(angle) * 145),
+            y: Math.round(py + Math.sin(angle) * 105),
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'equipment',
+            item: generateEquipment(12, rarity, slots[i], rng),
+          };
+        });
+        lootDrops.push(
+          {
+            id: nextEngineId('qa_loot'),
+            x: px - 95,
+            y: py + 72,
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'gold',
+            amount: 320,
+          },
+          {
+            id: nextEngineId('qa_loot'),
+            x: px + 18,
+            y: py + 95,
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'gold',
+            amount: 540,
+          },
+          {
+            id: nextEngineId('qa_loot'),
+            x: px + 110,
+            y: py + 68,
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'hp_potion',
+            amount: 2,
+          },
+        );
+        this.state.loots.push(...lootDrops);
+
+        // Summon spirit wolf companion
+        this.state.summons.push({
+          id: nextEngineId('qa_wolf'),
+          name: '幽冥灵狼',
+          x: px - 68,
+          y: py + 24,
+          facing: 0,
+          radius: 18,
+          hp: 420,
+          maxHp: 420,
+          atk: 64,
+          attackTimer: 0,
+          lifeTimer: 20,
+          maxLife: 28,
+        });
+        break;
+      }
+
+      case 'inventory': {
+        this.state = this.createWorldState('warrior', true, '裂魂战神');
+        setLevel(12);
+        this.state.player.x = 760;
+        this.state.player.y = 805;
+        this.state.player.gold = 4850;
+        this.state.player.kills = 86;
+        this.state.player.bossKills = 3;
+        this.state.player.legendaryDrops = 4;
+        this.state.player.unlockedWaypoints = ['sanctuary', 'darkwood', 'bonegrave'];
+        equipLoadout(12, {
+          weapon: { rarity: 'legendary', enhance: 5 },
+          helmet: { rarity: 'epic', enhance: 3 },
+          armor: { rarity: 'epic', enhance: 4 },
+          gloves: { rarity: 'rare', enhance: 2 },
+          boots: { rarity: 'rare', enhance: 2 },
+          amulet: { rarity: 'epic', enhance: 3 },
+          ring: { rarity: 'legendary', enhance: 3 },
+        });
+
+        const bagSpecs: Array<[ItemRarity, EquipSlot, number]> = [
+          ['legendary', 'weapon', 13],
+          ['legendary', 'amulet', 12],
+          ['epic', 'armor', 12],
+          ['epic', 'helmet', 11],
+          ['epic', 'ring', 12],
+          ['rare', 'weapon', 11],
+          ['rare', 'gloves', 10],
+          ['rare', 'boots', 10],
+          ['rare', 'ring', 11],
+          ['magic', 'helmet', 9],
+          ['magic', 'armor', 9],
+          ['magic', 'boots', 8],
+          ['common', 'gloves', 8],
+          ['common', 'weapon', 7],
+        ];
+        this.state.player.inventory = bagSpecs.map(([r, s, lv]) =>
+          generateEquipment(lv, r, s, rng),
+        );
+        this.state.activeModal = 'inventory';
+        this.state.currentZone = 'sanctuary';
+        this.state.zoneBanner = null;
+        break;
+      }
+
+      case 'boss': {
+        this.state = this.createWorldState('warrior', true, '裂魂战神');
+        setLevel(18);
+        const bossX = 3840;
+        const bossY = 3840;
+        this.state.player.x = bossX - 135;
+        this.state.player.y = bossY + 38;
+        this.state.player.facing = Math.atan2(bossY - this.state.player.y, bossX - this.state.player.x);
+        this.state.player.gold = 9600;
+        this.state.player.unlockedWaypoints = [
+          'sanctuary',
+          'darkwood',
+          'bonegrave',
+          'lavacavern',
+        ];
+        equipLoadout(18, {
+          weapon: { rarity: 'legendary', enhance: 7 },
+          helmet: { rarity: 'epic', enhance: 5 },
+          armor: { rarity: 'legendary', enhance: 6 },
+          gloves: { rarity: 'epic', enhance: 4 },
+          boots: { rarity: 'epic', enhance: 4 },
+          amulet: { rarity: 'legendary', enhance: 5 },
+          ring: { rarity: 'legendary', enhance: 5 },
+        });
+        this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.78);
+        this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.65);
+        this.state.currentZone = 'lavacavern';
+        this.state.zoneBanner = null;
+
+        // Ensure abyss_lord is positioned cleanly at ~66% HP with active telegraph ring
+        this.state.enemies = this.state.enemies.filter((e) => e.templateId !== 'abyss_lord');
+        const boss = spawnEnemyFromTemplate('abyss_lord', bossX, bossY);
+        boss.hp = Math.round(boss.maxHp * 0.66);
+        boss.bossPhase = 2;
+        boss.hitFlash = 0.14;
+        boss.telegraph = {
+          x: this.state.player.x + 36,
+          y: this.state.player.y - 10,
+          radius: 138,
+          timer: 0.92,
+          maxTimer: 1.5,
+        };
+        this.state.enemies.push(boss);
+        this.state.selectedTargetId = boss.id;
+        this.state.player.basicAttackCd = 1.5;
+        this.state.player.attackAnim = 0.18;
+
+        this.state.effects.push({
+          id: nextEngineId('qa_fx'),
+          kind: 'slash_arc',
+          x: this.state.player.x,
+          y: this.state.player.y,
+          angle: this.state.player.facing,
+          radius: 145,
+          color: '#ff9642',
+          timer: 0.25,
+          maxTimer: 0.32,
+          fromPlayer: true,
+        });
+        spawnParticles(this.state, boss.x, boss.y, '#ff5e1f', 26, 150, 5.5);
+        spawnFloatingText(this.state, boss.x, boss.y - 62, '暴击 892', '#ffd447', 1.45);
+        break;
+      }
+    }
+  }
+}

@@ -1,0 +1,318 @@
+import './ui/styles.css';
+import { GameEngine } from './core/engine.ts';
+import { SoundManager } from './render/audio.ts';
+import { GameRenderer } from './render/renderer.ts';
+import { HudView } from './ui/hud.ts';
+import { ModalView } from './ui/modals.ts';
+import type { GameActions, InputState, QaSceneId } from './shared/types.ts';
+
+const VALID_QA_SCENES: Set<QaSceneId> = new Set([
+  'title',
+  'town',
+  'combat',
+  'loot',
+  'inventory',
+  'boss',
+]);
+
+function bootstrap(): void {
+  const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
+  const hudRoot = document.getElementById('hud-root');
+  const modalRoot = document.getElementById('modal-root');
+
+  if (!canvas || !hudRoot || !modalRoot) {
+    throw new Error('Missing required root DOM elements (#game-canvas, #hud-root, #modal-root)');
+  }
+
+  const engine = new GameEngine();
+  const renderer = new GameRenderer(canvas);
+  const sound = new SoundManager();
+
+  const actions: GameActions = {
+    startNewGame: (classId, heroName) => {
+      sound.unlock();
+      engine.startNewGame(classId, heroName);
+    },
+    continueSavedGame: () => {
+      sound.unlock();
+      return engine.continueSavedGame();
+    },
+    hasSavedGame: () => engine.hasSavedGame(),
+    castSkill: (slotKey) => {
+      sound.unlock();
+      engine.castSkill(slotKey);
+    },
+    useHpPotion: () => {
+      sound.unlock();
+      engine.useHpPotion();
+    },
+    useMpPotion: () => {
+      sound.unlock();
+      engine.useMpPotion();
+    },
+    pickupNearbyLoot: () => {
+      sound.unlock();
+      engine.pickupNearbyLoot();
+    },
+    pickupLootById: (lootId) => {
+      sound.unlock();
+      engine.pickupLootById(lootId);
+    },
+    toggleAutoCombat: () => {
+      sound.unlock();
+      engine.toggleAutoCombat();
+    },
+    teleportToZone: (zoneId) => {
+      sound.unlock();
+      engine.teleportToZone(zoneId);
+    },
+    openModal: (modal) => {
+      sound.unlock();
+      engine.openModal(modal);
+    },
+    closeModal: () => engine.closeModal(),
+    equipItem: (itemId) => {
+      sound.unlock();
+      engine.equipItem(itemId);
+    },
+    unequipSlot: (slot) => engine.unequipSlot(slot),
+    sellItem: (itemId) => {
+      sound.unlock();
+      engine.sellItem(itemId);
+    },
+    salvageLowRarity: (maxRarity) => {
+      sound.unlock();
+      return engine.salvageLowRarity(maxRarity);
+    },
+    enhanceEquipped: (slot) => {
+      sound.unlock();
+      return engine.enhanceEquipped(slot);
+    },
+    buyPotion: (kind, qty) => {
+      sound.unlock();
+      return engine.buyPotion(kind, qty);
+    },
+    allocateAttr: (attr) => {
+      sound.unlock();
+      return engine.allocateAttr(attr);
+    },
+    claimQuest: (questId) => {
+      sound.unlock();
+      return engine.claimQuest(questId);
+    },
+    interactNearestNpc: () => {
+      sound.unlock();
+      return engine.interactNearestNpc();
+    },
+    resetSaveAndReturnTitle: () => engine.resetSaveAndReturnTitle(),
+    toggleMute: () => {
+      sound.unlock();
+      const muted = sound.toggleMute();
+      if (engine.isMuted() !== muted) {
+        engine.toggleMute();
+      }
+      return muted;
+    },
+    isMuted: () => sound.isMuted(),
+  };
+
+  const hud = new HudView(hudRoot, actions);
+  const modals = new ModalView(modalRoot, actions);
+
+  const input: InputState = {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    mouseWorldX: 760,
+    mouseWorldY: 740,
+    mouseDown: false,
+  };
+
+  let lastMouseScreenX = window.innerWidth * 0.5;
+  let lastMouseScreenY = window.innerHeight * 0.5;
+
+  const isTypingInInput = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+  };
+
+  window.addEventListener('resize', () => {
+    renderer.resize();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (isTypingInInput(e.target)) return;
+    sound.unlock();
+    const state = engine.getState();
+
+    if (e.key === 'Escape') {
+      if (state.activeModal !== 'none') {
+        engine.closeModal();
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (!state.started) return;
+
+    const key = e.key.toLowerCase();
+    if (key === 'w' || e.key === 'ArrowUp') {
+      input.up = true;
+      return;
+    }
+    if (key === 's' || e.key === 'ArrowDown') {
+      input.down = true;
+      return;
+    }
+    if (key === 'a' || e.key === 'ArrowLeft') {
+      input.left = true;
+      return;
+    }
+    if (key === 'd' || e.key === 'ArrowRight') {
+      input.right = true;
+      return;
+    }
+
+    if (e.repeat) return;
+
+    if (key === 'i' || key === 'b') {
+      engine.openModal(state.activeModal === 'inventory' ? 'none' : 'inventory');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'c') {
+      engine.openModal(state.activeModal === 'character' ? 'none' : 'character');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'm') {
+      engine.openModal(state.activeModal === 'worldmap' ? 'none' : 'worldmap');
+      e.preventDefault();
+      return;
+    }
+
+    // Do not cast combat actions while a modal is open
+    if (state.activeModal !== 'none') return;
+
+    if (key === '1' || key === '2' || key === '3' || key === '4') {
+      engine.castSkill(key);
+      e.preventDefault();
+    } else if (key === 'q') {
+      engine.useHpPotion();
+      e.preventDefault();
+    } else if (key === 'e') {
+      engine.useMpPotion();
+      e.preventDefault();
+    } else if (e.code === 'Space') {
+      engine.pickupNearbyLoot();
+      e.preventDefault();
+    } else if (key === 'f') {
+      if (!engine.interactNearestNpc()) {
+        engine.pickupNearbyLoot();
+      }
+      e.preventDefault();
+    } else if (key === 't') {
+      engine.teleportToZone('sanctuary');
+      e.preventDefault();
+    } else if (key === 'z') {
+      engine.toggleAutoCombat();
+      e.preventDefault();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    const key = e.key.toLowerCase();
+    if (key === 'w' || e.key === 'ArrowUp') input.up = false;
+    if (key === 's' || e.key === 'ArrowDown') input.down = false;
+    if (key === 'a' || e.key === 'ArrowLeft') input.left = false;
+    if (key === 'd' || e.key === 'ArrowRight') input.right = false;
+  });
+
+  window.addEventListener('blur', () => {
+    input.up = false;
+    input.down = false;
+    input.left = false;
+    input.right = false;
+    input.mouseDown = false;
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    lastMouseScreenX = e.clientX - rect.left;
+    lastMouseScreenY = e.clientY - rect.top;
+    const worldPos = renderer.screenToWorld(lastMouseScreenX, lastMouseScreenY);
+    input.mouseWorldX = worldPos.x;
+    input.mouseWorldY = worldPos.y;
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    sound.unlock();
+    const state = engine.getState();
+    if (!state.started || state.activeModal !== 'none') return;
+
+    const rect = canvas.getBoundingClientRect();
+    lastMouseScreenX = e.clientX - rect.left;
+    lastMouseScreenY = e.clientY - rect.top;
+    const worldPos = renderer.screenToWorld(lastMouseScreenX, lastMouseScreenY);
+    input.mouseWorldX = worldPos.x;
+    input.mouseWorldY = worldPos.y;
+    input.mouseDown = true;
+    engine.handleWorldClick(worldPos.x, worldPos.y);
+  });
+
+  window.addEventListener('mouseup', () => {
+    input.mouseDown = false;
+  });
+
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
+  // Deterministic QA entry hook (?qa-scene=title|town|combat|loot|inventory|boss)
+  const params = new URLSearchParams(window.location.search);
+  const qaScene = params.get('qa-scene') as QaSceneId | null;
+  if (qaScene && VALID_QA_SCENES.has(qaScene)) {
+    engine.applyQaScene(qaScene);
+  }
+
+  // Expose lightweight QA/debug handle
+  (window as unknown as Record<string, unknown>).__SHADOW_REALM__ = {
+    getState: () => engine.getState(),
+    applyQaScene: (scene: QaSceneId) => engine.applyQaScene(scene),
+    actions,
+  };
+
+  renderer.resize();
+
+  let lastTime = performance.now();
+  const frame = (now: number) => {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+
+    const worldPos = renderer.screenToWorld(lastMouseScreenX, lastMouseScreenY);
+    input.mouseWorldX = worldPos.x;
+    input.mouseWorldY = worldPos.y;
+
+    const state = engine.getState();
+    const shouldFreezeForQa = Boolean(qaScene && (qaScene === 'combat' || qaScene === 'loot' || qaScene === 'boss'));
+    engine.update(shouldFreezeForQa ? 0.002 : dt, input);
+
+    const soundEvents = engine.drainSoundQueue();
+    for (const ev of soundEvents) {
+      sound.play(ev);
+    }
+
+    renderer.render(state);
+    hud.render(state);
+    modals.render(state);
+
+    requestAnimationFrame(frame);
+  };
+
+  requestAnimationFrame(frame);
+}
+
+bootstrap();
