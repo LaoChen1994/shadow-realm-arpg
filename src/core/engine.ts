@@ -9,6 +9,7 @@ import {
   QUEST_DEFINITIONS,
   RARITY_META,
   RARITY_ORDER,
+  RIFT_ARENA,
   SHRINE_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -20,6 +21,7 @@ import {
 } from '../shared/config.ts';
 import type {
   ActiveModal,
+  EnemyEntity,
   EquipSlot,
   EquipmentItem,
   GameActions,
@@ -27,10 +29,12 @@ import type {
   HeroClassId,
   InputState,
   ItemRarity,
+  ItemSetId,
   PlayerState,
   PrimaryAttrKey,
   QaSceneId,
   QuestProgress,
+  RiftState,
   SavePayload,
   SoundEvent,
   WaypointEntity,
@@ -60,12 +64,14 @@ import {
   rollChestDrops,
 } from './loot.ts';
 import {
+  clampToRiftArena,
   createInitialCamps,
   createInitialInteractables,
   generateWorldObstacles,
   populateInitialEnemies,
   resolveObstacleCollisions,
   spawnEnemyFromTemplate,
+  spawnScaledRiftEnemy,
   updateWorldCampsAndEnemies,
 } from './world.ts';
 
@@ -130,6 +136,22 @@ function buildWaypoints(): WaypointEntity[] {
       color: colors[zoneId],
     };
   });
+}
+
+function createInactiveRift(): RiftState {
+  return {
+    active: false,
+    tier: 1,
+    progress: 0,
+    timeLeft: RIFT_ARENA.timeLimitSec,
+    maxTime: RIFT_ARENA.timeLimitSec,
+    guardianSpawned: false,
+    cleared: false,
+    failed: false,
+    clearTime: 0,
+    rank: null,
+    returnPos: { x: SANCTUARY_SPAWN_X, y: SANCTUARY_SPAWN_Y },
+  };
 }
 
 function createInitialQuests(): QuestProgress[] {
@@ -213,6 +235,7 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     killStreak: 0,
     killStreakTimer: 0,
     bestKillStreak: 0,
+    highestRiftTier: 0,
   };
 }
 
@@ -227,6 +250,12 @@ export class GameEngine implements GameActions {
   private muted: boolean;
   private autosaveTimer = 0;
   private qaMode = false;
+  private overworldSnapshot: {
+    enemies: EnemyEntity[];
+    loots: GroundLoot[];
+    interactables: WorldInteractable[];
+    currentZone: ZoneId;
+  } | null = null;
 
   constructor() {
     this.muted = this.loadMuteFlag();
@@ -258,6 +287,7 @@ export class GameEngine implements GameActions {
       worldWidth: WORLD_WIDTH,
       worldHeight: WORLD_HEIGHT,
       currentZone,
+      rift: createInactiveRift(),
       player,
       enemies,
       summons: [],
@@ -392,6 +422,8 @@ export class GameEngine implements GameActions {
           typeof savedPlayer.killStreakTimer === 'number' ? savedPlayer.killStreakTimer : 0,
         bestKillStreak:
           typeof savedPlayer.bestKillStreak === 'number' ? savedPlayer.bestKillStreak : 0,
+        highestRiftTier:
+          typeof savedPlayer.highestRiftTier === 'number' ? savedPlayer.highestRiftTier : 0,
         vx: 0,
         vy: 0,
         hitFlash: 0,
@@ -635,6 +667,9 @@ export class GameEngine implements GameActions {
   }
 
   public teleportToZone(zoneId: ZoneId): void {
+    if (this.state.rift.active) {
+      this.exitRift();
+    }
     const player = this.state.player;
     if (zoneId !== 'sanctuary' && !player.unlockedWaypoints.includes(zoneId)) {
       pushNotice(
@@ -1036,6 +1071,159 @@ export class GameEngine implements GameActions {
     return false;
   }
 
+  private spawnRiftWave(tier: number, count: number, minDistFromCenter = 180): void {
+    const mobPool = ['goblin', 'wolf', 'skeleton', 'flame_imp'];
+    const elitePool = ['necromancer', 'cursed_knight', 'lava_golem'];
+
+    for (let i = 0; i < count; i += 1) {
+      const angle = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.45;
+      const dist =
+        minDistFromCenter + Math.random() * (RIFT_ARENA.radius - 110 - minDistFromCenter);
+      const ex = RIFT_ARENA.centerX + Math.cos(angle) * dist;
+      const ey = RIFT_ARENA.centerY + Math.sin(angle) * dist;
+      const isElite = i % 3 === 0;
+      const pool = isElite ? elitePool : mobPool;
+      const tplId = pool[Math.floor(Math.random() * pool.length)];
+      this.state.enemies.push(spawnScaledRiftEnemy(tplId, tier, ex, ey, false));
+    }
+  }
+
+  public enterRift(tier: number): void {
+    if (!this.state.started) return;
+    const player = this.state.player;
+    const clampedTier = Math.max(
+      1,
+      Math.min(player.highestRiftTier + 1, Math.floor(tier)),
+    );
+
+    if (!this.state.rift.active) {
+      this.overworldSnapshot = {
+        enemies: this.state.enemies,
+        loots: this.state.loots,
+        interactables: this.state.interactables,
+        currentZone: this.state.currentZone,
+      };
+    }
+
+    const returnPos =
+      this.state.currentZone === 'sanctuary'
+        ? { x: player.x, y: player.y }
+        : { x: 620, y: 860 };
+
+    this.state.rift = {
+      active: true,
+      tier: clampedTier,
+      progress: 0,
+      timeLeft: RIFT_ARENA.timeLimitSec,
+      maxTime: RIFT_ARENA.timeLimitSec,
+      guardianSpawned: false,
+      cleared: false,
+      failed: false,
+      clearTime: 0,
+      rank: null,
+      returnPos,
+    };
+
+    this.state.enemies = [];
+    this.state.loots = [];
+    this.state.interactables = [];
+    this.state.projectiles = [];
+    this.state.effects = [];
+    this.state.selectedTargetId = null;
+    this.state.moveTarget = null;
+    this.state.activeModal = 'none';
+
+    player.x = RIFT_ARENA.centerX;
+    player.y = RIFT_ARENA.centerY + 260;
+    player.vx = 0;
+    player.vy = 0;
+    player.facing = -Math.PI * 0.5;
+    this.state.currentZone = 'lavacavern';
+
+    this.spawnRiftWave(clampedTier, 10, 140);
+
+    this.state.effects.push({
+      id: nextEngineId('efx'),
+      kind: 'teleport',
+      x: player.x,
+      y: player.y,
+      radius: 110,
+      color: '#b46bff',
+      timer: 0.75,
+      maxTimer: 0.75,
+      fromPlayer: true,
+    });
+    spawnParticles(this.state, player.x, player.y, '#c78aff', 24, 150, 5);
+    pushSound(this.state, 'teleport');
+    this.state.zoneBanner = {
+      title: `深渊秘境 · 第 ${clampedTier} 层`,
+      subtitle: '限时清剿魔潮，进度 100% 召唤秘境守护者！',
+      timer: 3.2,
+    };
+    pushNotice(
+      this.state,
+      `踏入深渊秘境第 ${clampedTier} 层！击杀魔潮召唤守护者赢取传奇套装！`,
+      'gold',
+    );
+  }
+
+  public exitRift(): void {
+    if (!this.state.rift.active) return;
+    const player = this.state.player;
+    const returnPos = this.state.rift.returnPos;
+
+    if (this.overworldSnapshot) {
+      this.state.enemies = this.overworldSnapshot.enemies;
+      this.state.loots = this.overworldSnapshot.loots;
+      this.state.interactables = this.overworldSnapshot.interactables;
+      this.overworldSnapshot = null;
+    } else {
+      this.state.enemies = populateInitialEnemies(
+        this.state.camps,
+        this.state.obstacles,
+      );
+      this.state.loots = [];
+      this.state.interactables = createInitialInteractables();
+    }
+
+    this.state.projectiles = [];
+    this.state.effects = [];
+    this.state.selectedTargetId = null;
+    this.state.moveTarget = null;
+    this.state.activeModal = 'none';
+    this.state.rift = createInactiveRift();
+
+    const safeSanctuaryPos =
+      returnPos.x < 1450 && returnPos.y < 1450
+        ? returnPos
+        : { x: 630, y: 860 };
+    player.x = safeSanctuaryPos.x;
+    player.y = safeSanctuaryPos.y;
+    player.vx = 0;
+    player.vy = 0;
+    this.state.currentZone = 'sanctuary';
+
+    this.state.effects.push({
+      id: nextEngineId('efx'),
+      kind: 'teleport',
+      x: player.x,
+      y: player.y,
+      radius: 95,
+      color: '#b46bff',
+      timer: 0.7,
+      maxTimer: 0.7,
+      fromPlayer: true,
+    });
+    spawnParticles(this.state, player.x, player.y, '#c78aff', 20, 140, 4.5);
+    pushSound(this.state, 'teleport');
+    this.state.zoneBanner = {
+      title: ZONES.sanctuary.name,
+      subtitle: ZONES.sanctuary.subtitle,
+      timer: 2.6,
+    };
+    this.saveGame();
+  }
+
   public handleWorldClick(worldX: number, worldY: number): void {
     if (!this.state.started || this.state.activeModal !== 'none') return;
     const player = this.state.player;
@@ -1136,14 +1324,18 @@ export class GameEngine implements GameActions {
     player.vy = vy;
     if (Math.abs(vx) > 0.01 || Math.abs(vy) > 0.01) {
       player.facing = Math.atan2(vy, vx);
-      const resolved = resolveObstacleCollisions(
-        player.x + vx * dt,
-        player.y + vy * dt,
-        player.radius,
-        this.state.obstacles,
-        this.state.worldWidth,
-        this.state.worldHeight,
-      );
+      const nextX = player.x + vx * dt;
+      const nextY = player.y + vy * dt;
+      const resolved = this.state.rift.active
+        ? clampToRiftArena(nextX, nextY, player.radius)
+        : resolveObstacleCollisions(
+            nextX,
+            nextY,
+            player.radius,
+            this.state.obstacles,
+            this.state.worldWidth,
+            this.state.worldHeight,
+          );
       player.x = resolved.x;
       player.y = resolved.y;
     }
@@ -1253,7 +1445,7 @@ export class GameEngine implements GameActions {
       this.state.respawnBannerTimer = Math.max(0, this.state.respawnBannerTimer - clampedDt);
     }
     if (this.state.screenShake > 0) {
-      this.state.screenShake = Math.max(0, this.state.screenShake - clampedDt);
+      this.state.screenShake = Math.max(0, this.state.screenShake - clampedDt * 24);
     }
 
     if (!this.state.started) {
@@ -1368,46 +1560,75 @@ export class GameEngine implements GameActions {
       player.vy = 0;
     }
 
-    // Zone transition detection
-    const newZone = getZoneAt(player.x, player.y);
-    if (newZone !== this.state.currentZone) {
-      this.state.currentZone = newZone;
-      this.state.zoneBanner = {
-        title: ZONES[newZone].name,
-        subtitle: ZONES[newZone].subtitle,
-        timer: 3.0,
-      };
-    }
+    if (this.state.rift.active) {
+      // Enforce circular Rift arena bounds & Rift timer / waves
+      const clamped = clampToRiftArena(player.x, player.y, player.radius);
+      player.x = clamped.x;
+      player.y = clamped.y;
 
-    // Safe zone fast regen vs wilderness gentle regen (only while alive)
-    if (player.hp > 0) {
-      if (ZONES[this.state.currentZone].safeZone) {
-        player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * 0.2 * clampedDt);
-        player.mp = Math.min(player.stats.maxMp, player.mp + player.stats.maxMp * 0.24 * clampedDt);
-      } else {
+      if (player.hp > 0) {
         player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * 0.015 * clampedDt);
         player.mp = Math.min(player.stats.maxMp, player.mp + player.stats.maxMp * 0.035 * clampedDt);
       }
-    }
 
-    // Waypoint auto-unlock on proximity
-    for (const wp of this.state.waypoints) {
-      if (player.unlockedWaypoints.includes(wp.id)) continue;
-      if (Math.hypot(player.x - wp.x, player.y - wp.y) <= wp.radius + 78) {
-        player.unlockedWaypoints.push(wp.id);
-        pushSound(this.state, 'teleport');
-        spawnParticles(this.state, wp.x, wp.y, wp.color, 20, 130, 4.5);
-        spawnFloatingText(this.state, wp.x, wp.y - 38, `解锁传送阵：${wp.name}`, '#ffe27a', 1.2);
-        pushNotice(this.state, `已激活「${wp.name}」传送古阵！按 M 可随时传送。`, 'gold');
-        this.saveGame();
+      if (!this.state.rift.cleared && !this.state.rift.failed) {
+        this.state.rift.timeLeft = Math.max(0, this.state.rift.timeLeft - clampedDt);
+        if (this.state.rift.timeLeft <= 0) {
+          this.state.rift.failed = true;
+          pushNotice(
+            this.state,
+            `深渊秘境第 ${this.state.rift.tier} 层挑战超时！可随时退出返回庇护镇。`,
+            'danger',
+          );
+        } else if (
+          !this.state.rift.guardianSpawned &&
+          this.state.enemies.length < 7
+        ) {
+          this.spawnRiftWave(this.state.rift.tier, 5, RIFT_ARENA.radius * 0.58);
+        }
       }
-    }
+    } else {
+      // Zone transition detection
+      const newZone = getZoneAt(player.x, player.y);
+      if (newZone !== this.state.currentZone) {
+        this.state.currentZone = newZone;
+        this.state.zoneBanner = {
+          title: ZONES[newZone].name,
+          subtitle: ZONES[newZone].subtitle,
+          timer: 3.0,
+        };
+      }
 
-    // Auto-trigger unopened chests & shrines when walking directly onto them
-    for (const inter of this.state.interactables) {
-      if (inter.opened) continue;
-      if (Math.hypot(player.x - inter.x, player.y - inter.y) <= 52) {
-        this.activateInteractable(inter);
+      // Safe zone fast regen vs wilderness gentle regen (only while alive)
+      if (player.hp > 0) {
+        if (ZONES[this.state.currentZone].safeZone) {
+          player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * 0.2 * clampedDt);
+          player.mp = Math.min(player.stats.maxMp, player.mp + player.stats.maxMp * 0.24 * clampedDt);
+        } else {
+          player.hp = Math.min(player.stats.maxHp, player.hp + player.stats.maxHp * 0.015 * clampedDt);
+          player.mp = Math.min(player.stats.maxMp, player.mp + player.stats.maxMp * 0.035 * clampedDt);
+        }
+      }
+
+      // Waypoint auto-unlock on proximity
+      for (const wp of this.state.waypoints) {
+        if (player.unlockedWaypoints.includes(wp.id)) continue;
+        if (Math.hypot(player.x - wp.x, player.y - wp.y) <= wp.radius + 78) {
+          player.unlockedWaypoints.push(wp.id);
+          pushSound(this.state, 'teleport');
+          spawnParticles(this.state, wp.x, wp.y, wp.color, 20, 130, 4.5);
+          spawnFloatingText(this.state, wp.x, wp.y - 38, `解锁传送阵：${wp.name}`, '#ffe27a', 1.2);
+          pushNotice(this.state, `已激活「${wp.name}」传送古阵！按 M 可随时传送。`, 'gold');
+          this.saveGame();
+        }
+      }
+
+      // Auto-trigger unopened chests & shrines when walking directly onto them
+      for (const inter of this.state.interactables) {
+        if (inter.opened) continue;
+        if (Math.hypot(player.x - inter.x, player.y - inter.y) <= 52) {
+          this.activateInteractable(inter);
+        }
       }
     }
 
@@ -1441,6 +1662,7 @@ export class GameEngine implements GameActions {
     }
 
     // World camps, enemies & combat systems
+    const wasRiftCleared = this.state.rift.cleared;
     updateWorldCampsAndEnemies(
       this.state,
       clampedDt,
@@ -1452,38 +1674,51 @@ export class GameEngine implements GameActions {
       },
     );
     updateCombatSystems(this.state, clampedDt);
+    if (!wasRiftCleared && this.state.rift.cleared) {
+      this.saveGame();
+    }
 
     // Player death safe respawn in Sanctuary
     if (player.hp <= 0) {
-      player.x = SANCTUARY_SPAWN_X;
-      player.y = SANCTUARY_SPAWN_Y;
-      player.vx = 0;
-      player.vy = 0;
-      player.hp = player.stats.maxHp;
-      player.mp = player.stats.maxMp;
-      player.invulnTimer = 2.0;
-      this.state.currentZone = 'sanctuary';
-      this.state.moveTarget = null;
-      this.state.selectedTargetId = null;
-      this.state.respawnBannerTimer = 3.5;
-      this.state.zoneBanner = {
-        title: ZONES.sanctuary.name,
-        subtitle: '灵魂重塑 · 生命与法力已完全恢复',
-        timer: 3.0,
-      };
-      this.state.effects.push({
-        id: nextEngineId('efx'),
-        kind: 'teleport',
-        x: player.x,
-        y: player.y,
-        radius: 100,
-        color: '#ffe07d',
-        timer: 0.8,
-        maxTimer: 0.8,
-        fromPlayer: true,
-      });
-      pushSound(this.state, 'teleport');
-      pushNotice(this.state, '你已重伤倒下，灵魂被圣光传送回庇护镇并完全恢复！', 'danger');
+      if (this.state.rift.active) {
+        this.state.rift.failed = true;
+        player.hp = player.stats.maxHp;
+        player.mp = player.stats.maxMp;
+        player.invulnTimer = 2.0;
+        this.exitRift();
+        this.state.respawnBannerTimer = 3.5;
+        pushNotice(this.state, '你在深渊秘境中重伤倒下，灵魂已安全传回庇护镇并完全恢复！', 'danger');
+      } else {
+        player.x = SANCTUARY_SPAWN_X;
+        player.y = SANCTUARY_SPAWN_Y;
+        player.vx = 0;
+        player.vy = 0;
+        player.hp = player.stats.maxHp;
+        player.mp = player.stats.maxMp;
+        player.invulnTimer = 2.0;
+        this.state.currentZone = 'sanctuary';
+        this.state.moveTarget = null;
+        this.state.selectedTargetId = null;
+        this.state.respawnBannerTimer = 3.5;
+        this.state.zoneBanner = {
+          title: ZONES.sanctuary.name,
+          subtitle: '灵魂重塑 · 生命与法力已完全恢复',
+          timer: 3.0,
+        };
+        this.state.effects.push({
+          id: nextEngineId('efx'),
+          kind: 'teleport',
+          x: player.x,
+          y: player.y,
+          radius: 100,
+          color: '#ffe07d',
+          timer: 0.8,
+          maxTimer: 0.8,
+          fromPlayer: true,
+        });
+        pushSound(this.state, 'teleport');
+        pushNotice(this.state, '你已重伤倒下，灵魂被圣光传送回庇护镇并完全恢复！', 'danger');
+      }
     }
 
     // Periodic autosave (fast 3s cadence + immediate on progress)
@@ -1500,14 +1735,16 @@ export class GameEngine implements GameActions {
 
     const equipLoadout = (
       level: number,
-      slots: Partial<Record<EquipSlot, { rarity: ItemRarity; enhance?: number }>>,
+      slots: Partial<
+        Record<EquipSlot, { rarity: ItemRarity; enhance?: number; setId?: ItemSetId }>
+      >,
     ): void => {
       const player = this.state.player;
       player.equipment = {};
       for (const slot of EQUIP_SLOTS) {
         const spec = slots[slot];
         if (!spec) continue;
-        let item = generateEquipment(level, spec.rarity, slot, rng);
+        let item = generateEquipment(level, spec.rarity, slot, rng, spec.setId);
         const enh = spec.enhance ?? 0;
         for (let i = 0; i < enh; i += 1) {
           const upgraded = enhanceItem(item, () => 0);
@@ -1810,18 +2047,18 @@ export class GameEngine implements GameActions {
         this.state.player.legendaryDrops = 4;
         this.state.player.unlockedWaypoints = ['sanctuary', 'darkwood', 'bonegrave'];
         equipLoadout(12, {
-          weapon: { rarity: 'legendary', enhance: 5 },
-          helmet: { rarity: 'epic', enhance: 3 },
-          armor: { rarity: 'epic', enhance: 4 },
+          weapon: { rarity: 'legendary', enhance: 5, setId: 'crimson_warlord' },
+          helmet: { rarity: 'epic', enhance: 3, setId: 'crimson_warlord' },
+          armor: { rarity: 'epic', enhance: 4, setId: 'crimson_warlord' },
           gloves: { rarity: 'rare', enhance: 2 },
           boots: { rarity: 'rare', enhance: 2 },
           amulet: { rarity: 'epic', enhance: 3 },
           ring: { rarity: 'legendary', enhance: 3 },
         });
 
-        const bagSpecs: Array<[ItemRarity, EquipSlot, number]> = [
-          ['legendary', 'weapon', 13],
-          ['legendary', 'amulet', 12],
+        const bagSpecs: Array<[ItemRarity, EquipSlot, number, ItemSetId?]> = [
+          ['legendary', 'gloves', 13, 'crimson_warlord'],
+          ['legendary', 'amulet', 12, 'arcane_tempest'],
           ['epic', 'armor', 12],
           ['epic', 'helmet', 11],
           ['epic', 'ring', 12],
@@ -1835,8 +2072,8 @@ export class GameEngine implements GameActions {
           ['common', 'gloves', 8],
           ['common', 'weapon', 7],
         ];
-        this.state.player.inventory = bagSpecs.map(([r, s, lv]) =>
-          generateEquipment(lv, r, s, rng),
+        this.state.player.inventory = bagSpecs.map(([r, s, lv, setId]) =>
+          generateEquipment(lv, r, s, rng, setId),
         );
         this.state.activeModal = 'inventory';
         this.state.currentZone = 'sanctuary';
@@ -1905,6 +2142,135 @@ export class GameEngine implements GameActions {
         });
         spawnParticles(this.state, boss.x, boss.y, '#ff5e1f', 26, 150, 5.5);
         spawnFloatingText(this.state, boss.x, boss.y - 62, '暴击 892', '#ffd447', 1.45);
+        break;
+      }
+
+      case 'rift': {
+        this.state = this.createWorldState('warrior', true, '赤月战神');
+        setLevel(15);
+        this.state.player.gold = 8240;
+        this.state.player.highestRiftTier = 5;
+        this.state.player.unlockedWaypoints = [
+          'sanctuary',
+          'darkwood',
+          'bonegrave',
+          'lavacavern',
+        ];
+        equipLoadout(15, {
+          weapon: { rarity: 'legendary', enhance: 6, setId: 'crimson_warlord' },
+          helmet: { rarity: 'epic', enhance: 4, setId: 'crimson_warlord' },
+          armor: { rarity: 'legendary', enhance: 5, setId: 'crimson_warlord' },
+          gloves: { rarity: 'epic', enhance: 4, setId: 'crimson_warlord' },
+          boots: { rarity: 'epic', enhance: 3 },
+          amulet: { rarity: 'legendary', enhance: 4 },
+          ring: { rarity: 'legendary', enhance: 4 },
+        });
+        this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.82);
+        this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.74);
+        this.state.player.killStreak = 24;
+        this.state.player.killStreakTimer = 5.1;
+        this.state.player.bestKillStreak = 24;
+
+        const cx = RIFT_ARENA.centerX;
+        const cy = RIFT_ARENA.centerY;
+        this.state.player.x = cx - 120;
+        this.state.player.y = cy + 65;
+        this.state.player.facing = Math.atan2(cy - 30 - this.state.player.y, cx + 40 - this.state.player.x);
+        this.state.currentZone = 'lavacavern';
+        this.state.zoneBanner = null;
+        this.state.enemies = [];
+        this.state.interactables = [];
+        this.state.loots = [];
+
+        this.state.rift = {
+          active: true,
+          tier: 5,
+          progress: 100,
+          timeLeft: 128,
+          maxTime: RIFT_ARENA.timeLimitSec,
+          guardianSpawned: true,
+          cleared: false,
+          failed: false,
+          clearTime: 0,
+          rank: null,
+          returnPos: { x: 620, y: 860 },
+        };
+
+        const guardian = spawnScaledRiftEnemy('abyss_lord', 5, cx + 45, cy - 30, true, rng);
+        guardian.hp = Math.round(guardian.maxHp * 0.58);
+        guardian.bossPhase = 2;
+        guardian.hitFlash = 0.14;
+        guardian.telegraph = {
+          x: this.state.player.x + 42,
+          y: this.state.player.y - 18,
+          radius: 132,
+          timer: 0.95,
+          maxTimer: 1.5,
+        };
+        this.state.enemies.push(guardian);
+        this.state.selectedTargetId = guardian.id;
+
+        this.state.effects.push(
+          {
+            id: nextEngineId('qa_fx'),
+            kind: 'nova',
+            x: guardian.x,
+            y: guardian.y,
+            radius: 110,
+            color: '#ff6e42',
+            timer: 0.3,
+            maxTimer: 0.36,
+            fromPlayer: true,
+          },
+          {
+            id: nextEngineId('qa_fx'),
+            kind: 'slash_arc',
+            x: this.state.player.x,
+            y: this.state.player.y,
+            angle: this.state.player.facing,
+            radius: 145,
+            color: '#ff9642',
+            timer: 0.24,
+            maxTimer: 0.32,
+            fromPlayer: true,
+          },
+        );
+        spawnParticles(this.state, guardian.x, guardian.y, '#ff6e42', 26, 150, 5.5);
+        spawnFloatingText(this.state, guardian.x, guardian.y - 62, '暴击 1124', '#ffd447', 1.45);
+
+        // Epic & Legendary set loot nearby
+        this.state.loots.push(
+          {
+            id: nextEngineId('qa_loot'),
+            x: cx - 195,
+            y: cy + 128,
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'equipment',
+            item: generateEquipment(16, 'legendary', 'weapon', rng, 'crimson_warlord'),
+          },
+          {
+            id: nextEngineId('qa_loot'),
+            x: cx - 140,
+            y: cy + 162,
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'equipment',
+            item: generateEquipment(16, 'epic', 'helmet', rng, 'arcane_tempest'),
+          },
+          {
+            id: nextEngineId('qa_loot'),
+            x: cx - 72,
+            y: cy + 150,
+            vx: 0,
+            vy: 0,
+            age: 2.0,
+            kind: 'gold',
+            amount: 460,
+          },
+        );
         break;
       }
     }

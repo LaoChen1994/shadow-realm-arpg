@@ -7,11 +7,14 @@ import {
   INITIAL_CAMPS,
   INITIAL_NPCS,
   INVENTORY_CAPACITY,
+  ITEM_SET_ORDER,
+  ITEM_SETS,
   MAX_ENHANCE_LEVEL,
   MAX_LEVEL,
   MP_POTION_COST,
   QUEST_DEFINITIONS,
   RARITY_META,
+  RIFT_ARENA,
   SHRINE_META,
   SLOT_META,
   WORLD_HEIGHT,
@@ -111,6 +114,7 @@ export class ModalView {
   private selectedInvId: string | null = null;
   private selectedEquipSlot: EquipSlot = 'weapon';
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
+  private selectedRiftTier = 1;
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
   private feedbackSeq = 0;
@@ -187,6 +191,8 @@ export class ModalView {
           this.selectedBlacksmithSlot = firstEquipped;
         }
       }
+    } else if (state.activeModal === 'rift') {
+      this.selectedRiftTier = Math.max(1, player.highestRiftTier + 1);
     }
   }
 
@@ -204,14 +210,16 @@ export class ModalView {
       case 'inventory': {
         const eqSig = EQUIP_SLOTS.map((s) => {
           const it = player.equipment[s];
-          return it ? `${it.id}:${it.enhanceLevel}` : '-';
+          return it ? `${it.id}:${it.enhanceLevel}:${it.setId ?? ''}` : '-';
         }).join(',');
-        const bagSig = player.inventory.map((i) => `${i.id}:${i.enhanceLevel}`).join(',');
-        return `inv|${player.gold}|${player.stats.powerScore}|${eqSig}|${bagSig}|${this.selectedInvSource}:${this.selectedInvId ?? ''}:${this.selectedEquipSlot}|${this.feedbackSeq}`;
+        const bagSig = player.inventory.map((i) => `${i.id}:${i.enhanceLevel}:${i.setId ?? ''}`).join(',');
+        const setSig = player.stats.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
+        return `inv|${player.gold}|${player.stats.powerScore}|${eqSig}|${bagSig}|${setSig}|${this.selectedInvSource}:${this.selectedInvId ?? ''}:${this.selectedEquipSlot}|${this.feedbackSeq}`;
       }
       case 'character': {
         const s = player.stats;
-        return `char|${player.level}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak}|${this.confirmReset ? 1 : 0}`;
+        const setSig = s.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
+        return `char|${player.level}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}`;
       }
       case 'blacksmith': {
         const eqSig = EQUIP_SLOTS.map((s) => {
@@ -254,6 +262,10 @@ export class ModalView {
           .join(',');
         return `map|${state.currentZone}|${wpSig}|${bossAlive}|${interSig}`;
       }
+      case 'rift': {
+        const setSig = player.stats.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
+        return `rift|${player.highestRiftTier}|${player.level}|${player.stats.powerScore}|${state.rift.active ? 1 : 0}:${state.rift.tier}|${this.selectedRiftTier}|${setSig}`;
+      }
     }
   }
 
@@ -286,6 +298,9 @@ export class ModalView {
         break;
       case 'worldmap':
         this.root.innerHTML = this.renderWorldMapModal(state);
+        break;
+      case 'rift':
+        this.root.innerHTML = this.renderRiftModal(state);
         break;
     }
   }
@@ -436,6 +451,7 @@ export class ModalView {
           <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
             ${meta.iconGlyph}
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+            ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
           </div>
           <div class="equip-slot-meta">
             <div class="equip-slot-label">${meta.label} · Lv.${item.level}</div>
@@ -446,6 +462,31 @@ export class ModalView {
         </div>
       `;
     }).join('');
+
+    // Active Sets summary under Equipped column
+    const activeSetsSummaryHtml =
+      player.stats.activeSets.length > 0
+        ? `
+          <div class="active-sets-panel">
+            <div class="section-heading" style="margin-bottom:2px"><span>当前套装羁绊</span></div>
+            ${player.stats.activeSets
+              .map((as) => {
+                const def = ITEM_SETS[as.setId];
+                return `
+                  <div class="active-set-mini">
+                    <div class="set-box-header" style="font-size:11px">
+                      <span>${escapeHtml(def.name)}</span>
+                      <span class="set-box-count tabular-nums">${as.count}/4</span>
+                    </div>
+                    <div class="set-bonus-line ${as.has2pc ? 'is-active' : ''}" style="font-size:10px">${escapeHtml(def.bonus2Label)}</div>
+                    <div class="set-bonus-line ${as.has4pc ? 'is-active' : ''}" style="font-size:10px">${escapeHtml(def.bonus4Label)}</div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
 
     // Center: 36-slot Bag Grid
     const bagCells: string[] = [];
@@ -465,10 +506,11 @@ export class ModalView {
           class="bag-cell is-filled rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}"
           data-action="select-bag"
           data-item-id="${escapeHtml(item.id)}"
-          title="${escapeHtml(item.name)} (双击直接穿戴)"
+          title="${escapeHtml(item.name)}${item.setId ? `【${ITEM_SETS[item.setId].name}】` : ''} (双击直接穿戴)"
         >
           ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
           ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+          ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
           <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
           <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
         </button>
@@ -477,7 +519,7 @@ export class ModalView {
 
     // Right: Inspector & Comparison
     const inspectorHtml = selectedItem
-      ? this.renderItemInspector(selectedItem, selectedIsEquipped, player.equipment[selectedItem.slot])
+      ? this.renderItemInspector(selectedItem, selectedIsEquipped, player.equipment[selectedItem.slot], player)
       : `<div class="inspector-card"><div class="inspector-empty">点击左侧已穿戴装备或背包格子查看属性与战力对比</div></div>`;
 
     const bestUpgrades = this.findBestUpgrades(player);
@@ -494,6 +536,7 @@ export class ModalView {
           <div>
             <div class="section-heading"><span>已穿戴装备 (7)</span></div>
             <div class="equipped-list">${equippedHtml}</div>
+            ${activeSetsSummaryHtml}
           </div>
 
           <div>
@@ -542,9 +585,29 @@ export class ModalView {
     item: EquipmentItem,
     isEquipped: boolean,
     equippedInSlot: EquipmentItem | undefined,
+    player: WorldState['player'],
   ): string {
     const slotMeta = SLOT_META[item.slot];
     const rarityMeta = RARITY_META[item.rarity];
+
+    let setBoxHtml = '';
+    if (item.setId) {
+      const setDef = ITEM_SETS[item.setId];
+      let wornCount = 0;
+      for (const s of EQUIP_SLOTS) {
+        if (player.equipment[s]?.setId === item.setId) wornCount += 1;
+      }
+      setBoxHtml = `
+        <div class="set-bonus-box">
+          <div class="set-box-header">
+            <span>${escapeHtml(setDef.name)}</span>
+            <span class="set-box-count tabular-nums">已穿戴 ${wornCount}/4</span>
+          </div>
+          <div class="set-bonus-line ${wornCount >= 2 ? 'is-active' : ''}">${escapeHtml(setDef.bonus2Label)}</div>
+          <div class="set-bonus-line ${wornCount >= 4 ? 'is-active' : ''}">${escapeHtml(setDef.bonus4Label)}</div>
+        </div>
+      `;
+    }
 
     let deltaHtml = '';
     if (!isEquipped) {
@@ -605,6 +668,7 @@ export class ModalView {
           <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
             ${slotMeta.iconGlyph}
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+            ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
           </div>
           <div style="min-width:0; flex:1">
             <div class="inspector-title rarity-text-${item.rarity}">
@@ -632,6 +696,7 @@ export class ModalView {
         </div>
 
         ${item.legendaryEffect ? `<div class="legendary-box">${escapeHtml(item.legendaryEffect)}</div>` : ''}
+        ${setBoxHtml}
         ${compareMiniHtml}
         ${actionsHtml}
       </div>
@@ -710,6 +775,27 @@ export class ModalView {
         <button type="button" class="gothic-btn gothic-btn-danger gothic-btn-sm" data-action="reset-ask">返回标题 / 重置存档</button>
       `;
 
+    const charSetsHtml =
+      stats.activeSets.length === 0
+        ? `<div class="active-set-mini" style="border-color:rgba(140,109,63,0.3); background:rgba(11,10,15,0.75); font-size:11px; color:var(--text-muted)">
+            尚未穿戴套装装备。挑战「深渊秘境」必爆绿装套装，凑齐 2 件 / 4 件激活强力羁绊！
+          </div>`
+        : stats.activeSets
+            .map((as) => {
+              const def = ITEM_SETS[as.setId];
+              return `
+                <div class="active-set-mini">
+                  <div class="set-box-header">
+                    <span>${escapeHtml(def.name)}</span>
+                    <span class="set-box-count tabular-nums">已穿戴 ${as.count}/4</span>
+                  </div>
+                  <div class="set-bonus-line ${as.has2pc ? 'is-active' : ''}">${escapeHtml(def.bonus2Label)}</div>
+                  <div class="set-bonus-line ${as.has4pc ? 'is-active' : ''}">${escapeHtml(def.bonus4Label)}</div>
+                </div>
+              `;
+            })
+            .join('');
+
     return this.wrapModal(
       '角色属性与冒险战绩',
       `<span class="metric-power tabular-nums">综合战力 ${stats.powerScore.toLocaleString()}</span>`,
@@ -746,6 +832,9 @@ export class ModalView {
           <div>
             <div class="section-heading"><span>四维基础属性</span></div>
             <div class="attr-list">${attrRows}</div>
+
+            <div class="section-heading" style="margin-top:12px"><span>已激活套装羁绊</span></div>
+            <div class="active-sets-panel" style="margin-top:0">${charSetsHtml}</div>
           </div>
 
           <div>
@@ -769,6 +858,10 @@ export class ModalView {
               <div class="record-card">
                 <div class="record-val" style="color:#ffdf73">${player.bestKillStreak.toLocaleString()}</div>
                 <div class="record-label">最高连斩</div>
+              </div>
+              <div class="record-card">
+                <div class="record-val" style="color:#d499ff">${player.highestRiftTier > 0 ? `第 ${player.highestRiftTier} 层` : '未通关'}</div>
+                <div class="record-label">最高秘境</div>
               </div>
             </div>
           </div>
@@ -1292,6 +1385,134 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 8. Endless Rift Obelisk Modal
+   * ------------------------------------------------------------------------ */
+  private renderRiftModal(state: WorldState): string {
+    const { player } = state;
+    const npc = INITIAL_NPCS.find((n) => n.role === 'rift');
+    const maxTier = Math.max(1, player.highestRiftTier + 1);
+    const tier = Math.max(1, Math.min(maxTier, this.selectedRiftTier));
+    this.selectedRiftTier = tier;
+
+    const recLv = Math.min(MAX_LEVEL, 5 + tier * 2);
+    const monsterMult = 1 + (tier - 1) * 0.35;
+    const dropBonusPct = tier * 25;
+    const lvColor =
+      player.level >= recLv ? '#66ffae' : player.level >= recLv - 2 ? '#f5d04c' : '#ff7a80';
+
+    const setsHtml = ITEM_SET_ORDER.map((setId) => {
+      const def = ITEM_SETS[setId];
+      const worn = player.stats.activeSets.find((s) => s.setId === setId)?.count ?? 0;
+      return `
+        <div class="rift-set-card">
+          <div class="set-box-header">
+            <span style="color:${def.color}">${escapeHtml(def.name)}</span>
+            <span class="set-box-count tabular-nums">已穿戴 ${worn}/4</span>
+          </div>
+          <div class="set-bonus-line ${worn >= 2 ? 'is-active' : ''}">${escapeHtml(def.bonus2Label)}</div>
+          <div class="set-bonus-line ${worn >= 4 ? 'is-active' : ''}">${escapeHtml(def.bonus4Label)}</div>
+        </div>
+      `;
+    }).join('');
+
+    return this.wrapModal(
+      '深渊秘境石碑 — 无限冲层挑战',
+      `<span class="rarity-badge tabular-nums" style="color:#e0b3ff">历史最高: 第 ${player.highestRiftTier} 层</span>`,
+      `
+        ${npc ? `<div class="npc-greeting-bar">“${escapeHtml(npc.greeting)}”</div>` : ''}
+
+        <div class="rift-modal-grid">
+          <div class="rift-selector-card">
+            <div class="section-heading" style="margin-bottom:0">
+              <span>选择挑战秘境层数</span>
+              <span class="tabular-nums" style="color:var(--text-muted)">已解锁至第 ${maxTier} 层</span>
+            </div>
+
+            <div class="rift-stepper">
+              <button
+                type="button"
+                class="gothic-btn rift-step-btn"
+                data-action="rift-tier-delta"
+                data-delta="-1"
+                ${tier <= 1 ? 'disabled' : ''}
+              >−</button>
+              <div class="rift-tier-display tabular-nums">
+                <div class="rift-tier-num">第 ${tier} 层</div>
+                <div class="rift-tier-sub">${tier > player.highestRiftTier ? '全新冲层挑战' : '已通关层数'}</div>
+              </div>
+              <button
+                type="button"
+                class="gothic-btn rift-step-btn"
+                data-action="rift-tier-delta"
+                data-delta="1"
+                ${tier >= maxTier ? 'disabled' : ''}
+              >+</button>
+            </div>
+
+            <div class="rift-presets">
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="rift-tier-set" data-tier="1" ${tier === 1 ? 'disabled' : ''}>第 1 层</button>
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="rift-tier-set" data-tier="${Math.max(1, player.highestRiftTier)}" ${player.highestRiftTier <= 1 || tier === player.highestRiftTier ? 'disabled' : ''}>
+                最高层 (第 ${Math.max(1, player.highestRiftTier)} 层)
+              </button>
+              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="rift-tier-set" data-tier="${maxTier}" ${tier === maxTier ? 'disabled' : ''}>
+                冲刺新层 (第 ${maxTier} 层)
+              </button>
+            </div>
+
+            <div class="rift-preview-grid tabular-nums">
+              <div class="rift-preview-stat">
+                <span style="color:var(--text-secondary)">推荐等级</span>
+                <span style="color:${lvColor}; font-weight:700">Lv.${recLv}</span>
+              </div>
+              <div class="rift-preview-stat">
+                <span style="color:var(--text-secondary)">怪物强度</span>
+                <span style="color:#ff9466; font-weight:700">×${monsterMult.toFixed(2)}</span>
+              </div>
+              <div class="rift-preview-stat">
+                <span style="color:var(--text-secondary)">掉宝品质加成</span>
+                <span style="color:#f5d04c; font-weight:700">+${dropBonusPct}%</span>
+              </div>
+              <div class="rift-preview-stat">
+                <span style="color:var(--text-secondary)">挑战时限</span>
+                <span style="color:#d499ff; font-weight:700">${Math.floor(RIFT_ARENA.timeLimitSec / 60)} 分钟</span>
+              </div>
+            </div>
+
+            <div class="rift-guarantees">
+              <div style="font-size:11px; font-weight:700; color:#8affc2">通关斩杀秘境守护者必得奖励</div>
+              <div class="bounty-rewards">
+                <span class="rarity-badge rarity-text-legendary">必爆传奇暗金</span>
+                <span class="rarity-badge" style="color:#66ffae">必爆套装装备</span>
+                <span class="reward-pill metric-gold">海量金币与经验</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="gothic-btn rift-cta-btn"
+              data-action="enter-rift"
+              data-tier="${tier}"
+            >
+              开启深渊秘境（第 ${tier} 层）
+            </button>
+
+            ${
+              state.rift.active
+                ? `<button type="button" class="gothic-btn gothic-btn-sm" data-action="exit-rift-modal">离开当前秘境返回庇护镇</button>`
+                : ''
+            }
+          </div>
+
+          <div>
+            <div class="section-heading"><span>深渊秘境专属传奇套装 (3)</span></div>
+            <div class="rift-sets-showcase">${setsHtml}</div>
+          </div>
+        </div>
+      `,
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -1538,6 +1759,39 @@ export class ModalView {
           this.actions.teleportToZone(zone);
           this.actions.closeModal();
         }
+        break;
+      }
+
+      case 'rift-tier-delta': {
+        if (this.lastState) {
+          const delta = Number(actionEl.dataset.delta ?? 0);
+          const maxTier = Math.max(1, this.lastState.player.highestRiftTier + 1);
+          this.selectedRiftTier = Math.max(1, Math.min(maxTier, this.selectedRiftTier + delta));
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'rift-tier-set': {
+        if (this.lastState) {
+          const next = Number(actionEl.dataset.tier ?? 1);
+          const maxTier = Math.max(1, this.lastState.player.highestRiftTier + 1);
+          this.selectedRiftTier = Math.max(1, Math.min(maxTier, next));
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'enter-rift': {
+        const tier = Number(actionEl.dataset.tier ?? this.selectedRiftTier);
+        this.actions.enterRift(Math.max(1, tier));
+        this.actions.closeModal();
+        break;
+      }
+
+      case 'exit-rift-modal': {
+        this.actions.exitRift();
+        this.actions.closeModal();
         break;
       }
     }

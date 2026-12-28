@@ -4,6 +4,7 @@ import {
   INVENTORY_CAPACITY,
   MAX_LEVEL,
   QUEST_DEFINITIONS,
+  RIFT_ARENA,
   SHRINE_META,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -101,6 +102,13 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatClock(seconds: number): string {
+  const clamped = Math.max(0, Math.ceil(seconds));
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export class HudView {
   private readonly container: HTMLElement;
   private readonly actions: GameActions;
@@ -117,7 +125,14 @@ export class HudView {
   private readonly zoneDotEl: HTMLElement;
   private readonly zoneNameEl: HTMLElement;
   private readonly zoneDangerEl: HTMLElement;
+  private readonly questTrackerEl: HTMLElement;
   private readonly questListEl: HTMLElement;
+  private readonly riftHudCardEl: HTMLElement;
+  private readonly riftHudTitleEl: HTMLElement;
+  private readonly riftHudTimerEl: HTMLElement;
+  private readonly riftProgressFillEl: HTMLElement;
+  private readonly riftProgressTextEl: HTMLElement;
+  private readonly riftHudHintEl: HTMLElement;
 
   // Top-Center refs
   private readonly bossPanelEl: HTMLElement;
@@ -132,6 +147,11 @@ export class HudView {
   private readonly targetModDescEl: HTMLElement;
   private readonly targetHpFillEl: HTMLElement;
   private readonly targetHpTextEl: HTMLElement;
+  private readonly riftResultEl: HTMLElement;
+  private readonly riftRankSealEl: HTMLElement;
+  private readonly riftResultTitleEl: HTMLElement;
+  private readonly riftResultSubEl: HTMLElement;
+  private readonly riftNextBtn: HTMLButtonElement;
   private readonly zoneBannerEl: HTMLElement;
   private readonly zoneBannerTitleEl: HTMLElement;
   private readonly zoneBannerSubEl: HTMLElement;
@@ -167,6 +187,7 @@ export class HudView {
   private readonly autoLabelEl: HTMLElement;
   private readonly bagBadgeEl: HTMLElement;
   private readonly attrBadgeEl: HTMLElement;
+  private readonly riftUtilBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly muteIconEl: HTMLElement;
   private readonly muteLabelEl: HTMLElement;
@@ -178,6 +199,8 @@ export class HudView {
   private lastBuffSig = '';
   private lastMuted: boolean | null = null;
   private maxStreakTimerSeen = 6;
+  private lastRiftTier = 1;
+  private lastRiftCleared = false;
   private buffRefs: Map<ShrineKind, { timeEl: HTMLElement; fillEl: HTMLElement }> = new Map();
 
   constructor(container: HTMLElement, actions: GameActions) {
@@ -216,12 +239,27 @@ export class HudView {
           </div>
         </div>
 
-        <div class="quest-tracker gothic-panel" data-role="quest-tracker" title="点击查看悬赏任务">
+        <div class="quest-tracker gothic-panel" data-role="quest-tracker" data-el="quest-tracker" title="点击查看悬赏任务">
           <div class="quest-tracker-header">
             <span>圣域悬赏追踪</span>
             <span class="quest-tracker-hint">点击查看</span>
           </div>
           <div class="quest-tracker-list" data-el="quest-list"></div>
+        </div>
+
+        <div class="rift-hud-card gothic-panel is-hidden" data-el="rift-hud-card">
+          <div class="rift-hud-header">
+            <span class="rift-hud-title" data-el="rift-hud-title">深渊秘境 · 第 1 层</span>
+            <span class="rift-hud-timer tabular-nums" data-el="rift-hud-timer">03:00</span>
+          </div>
+          <div class="rift-progress-track">
+            <div class="rift-progress-fill" data-el="rift-progress-fill"></div>
+            <div class="rift-progress-text tabular-nums" data-el="rift-progress-text">进度 0%</div>
+          </div>
+          <div class="rift-hud-footer">
+            <span class="rift-hud-hint" data-el="rift-hud-hint">击杀秘境魔潮召唤守护者</span>
+            <button type="button" class="gothic-btn gothic-btn-sm" data-action="exit-rift">离开秘境</button>
+          </div>
         </div>
       </div>
 
@@ -254,6 +292,18 @@ export class HudView {
           <div class="target-hp-track">
             <div class="target-hp-fill" data-el="target-hp-fill" style="width: 100%"></div>
             <div class="target-hp-text tabular-nums" data-el="target-hp-text">0 / 0</div>
+          </div>
+        </div>
+
+        <div class="rift-result-banner is-hidden" data-el="rift-result">
+          <div class="rift-rank-seal" data-el="rift-rank-seal">S</div>
+          <div class="rift-result-info">
+            <div class="rift-result-title" data-el="rift-result-title">深渊秘境通关！</div>
+            <div class="rift-result-sub tabular-nums" data-el="rift-result-sub"></div>
+          </div>
+          <div class="rift-result-actions">
+            <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-el="rift-next-btn">挑战下一层</button>
+            <button type="button" class="gothic-btn gothic-btn-sm" data-action="rift-result-exit">返回庇护镇</button>
           </div>
         </div>
 
@@ -347,6 +397,10 @@ export class HudView {
                 <span>地图</span>
                 <span class="util-key">M</span>
               </button>
+              <button type="button" class="util-btn util-btn-rift" data-action="rift" data-el="rift-util-btn" title="深渊秘境无限冲层 [R]">
+                <span>秘境</span>
+                <span class="util-key">R</span>
+              </button>
               <button type="button" class="util-btn" data-action="town" title="传送回庇护镇 [T]">
                 <span>回城</span>
                 <span class="util-key">T</span>
@@ -391,7 +445,14 @@ export class HudView {
     this.zoneDotEl = this.mustQuery('[data-el="zone-dot"]');
     this.zoneNameEl = this.mustQuery('[data-el="zone-name"]');
     this.zoneDangerEl = this.mustQuery('[data-el="zone-danger"]');
+    this.questTrackerEl = this.mustQuery('[data-el="quest-tracker"]');
     this.questListEl = this.mustQuery('[data-el="quest-list"]');
+    this.riftHudCardEl = this.mustQuery('[data-el="rift-hud-card"]');
+    this.riftHudTitleEl = this.mustQuery('[data-el="rift-hud-title"]');
+    this.riftHudTimerEl = this.mustQuery('[data-el="rift-hud-timer"]');
+    this.riftProgressFillEl = this.mustQuery('[data-el="rift-progress-fill"]');
+    this.riftProgressTextEl = this.mustQuery('[data-el="rift-progress-text"]');
+    this.riftHudHintEl = this.mustQuery('[data-el="rift-hud-hint"]');
 
     this.bossPanelEl = this.mustQuery('[data-el="boss-panel"]');
     this.bossNameEl = this.mustQuery('[data-el="boss-name"]');
@@ -405,6 +466,11 @@ export class HudView {
     this.targetModDescEl = this.mustQuery('[data-el="target-mod-desc"]');
     this.targetHpFillEl = this.mustQuery('[data-el="target-hp-fill"]');
     this.targetHpTextEl = this.mustQuery('[data-el="target-hp-text"]');
+    this.riftResultEl = this.mustQuery('[data-el="rift-result"]');
+    this.riftRankSealEl = this.mustQuery('[data-el="rift-rank-seal"]');
+    this.riftResultTitleEl = this.mustQuery('[data-el="rift-result-title"]');
+    this.riftResultSubEl = this.mustQuery('[data-el="rift-result-sub"]');
+    this.riftNextBtn = this.mustQuery('[data-el="rift-next-btn"]') as HTMLButtonElement;
     this.zoneBannerEl = this.mustQuery('[data-el="zone-banner"]');
     this.zoneBannerTitleEl = this.mustQuery('[data-el="zone-banner-title"]');
     this.zoneBannerSubEl = this.mustQuery('[data-el="zone-banner-sub"]');
@@ -437,6 +503,7 @@ export class HudView {
     this.autoLabelEl = this.mustQuery('[data-el="auto-label"]');
     this.bagBadgeEl = this.mustQuery('[data-el="bag-badge"]');
     this.attrBadgeEl = this.mustQuery('[data-el="attr-badge"]');
+    this.riftUtilBtn = this.mustQuery('[data-el="rift-util-btn"]') as HTMLButtonElement;
     this.muteBtn = this.mustQuery('[data-el="mute-btn"]') as HTMLButtonElement;
     this.muteIconEl = this.mustQuery('[data-el="mute-icon"]');
     this.muteLabelEl = this.mustQuery('[data-el="mute-label"]');
@@ -535,6 +602,23 @@ export class HudView {
       this.actions.openModal('worldmap');
     });
 
+    this.riftUtilBtn.addEventListener('click', () => {
+      this.actions.openModal('rift');
+    });
+
+    this.mustQuery('[data-action="exit-rift"]').addEventListener('click', () => {
+      this.actions.exitRift();
+    });
+
+    this.mustQuery('[data-action="rift-result-exit"]').addEventListener('click', () => {
+      this.actions.exitRift();
+    });
+
+    this.riftNextBtn.addEventListener('click', () => {
+      const targetTier = this.lastRiftCleared ? this.lastRiftTier + 1 : this.lastRiftTier;
+      this.actions.enterRift(Math.max(1, targetTier));
+    });
+
     this.mustQuery('[data-action="town"]').addEventListener('click', () => {
       this.actions.teleportToZone('sanctuary');
     });
@@ -582,15 +666,25 @@ export class HudView {
     this.heroPowerEl.textContent = `战力 ${player.stats.powerScore.toLocaleString()}`;
     this.heroGoldEl.textContent = `${player.gold.toLocaleString()} 金`;
 
-    this.zoneNameEl.textContent = zoneCfg.name;
-    this.zoneDotEl.className = `zone-status-dot ${zoneCfg.safeZone ? 'is-safe' : 'is-danger'}`;
-    this.zoneDangerEl.className = `hero-zone-danger ${zoneCfg.safeZone ? 'is-safe' : ''}`;
-    this.zoneDangerEl.textContent = zoneCfg.safeZone
-      ? '安全区'
-      : `推荐 Lv.${zoneCfg.minLevel}-${zoneCfg.maxLevel}`;
+    if (state.rift.active) {
+      this.zoneNameEl.textContent = `深渊秘境 · 第 ${state.rift.tier} 层`;
+      this.zoneDotEl.className = 'zone-status-dot is-rift';
+      this.zoneDangerEl.className = 'hero-zone-danger is-rift';
+      this.zoneDangerEl.textContent = '限时冲层';
+    } else {
+      this.zoneNameEl.textContent = zoneCfg.name;
+      this.zoneDotEl.className = `zone-status-dot ${zoneCfg.safeZone ? 'is-safe' : 'is-danger'}`;
+      this.zoneDangerEl.className = `hero-zone-danger ${zoneCfg.safeZone ? 'is-safe' : ''}`;
+      this.zoneDangerEl.textContent = zoneCfg.safeZone
+        ? '安全区'
+        : `推荐 Lv.${zoneCfg.minLevel}-${zoneCfg.maxLevel}`;
+    }
 
-    // 2. Quest tracker (diff-guarded)
-    this.renderQuestTracker(state);
+    // 2. Quest tracker or Greater Rift HUD
+    this.renderRiftHud(state);
+    if (!state.rift.active) {
+      this.renderQuestTracker(state);
+    }
 
     // 3. Boss health bar & non-boss target unit frame
     const bossVisible = this.renderBossBar(state);
@@ -611,7 +705,9 @@ export class HudView {
     this.renderNotices(state);
 
     // 6. Minimap + coords + Kill Streak Banner
-    this.minimapCoordsEl.textContent = `X:${Math.round(player.x)} Y:${Math.round(player.y)}`;
+    this.minimapCoordsEl.textContent = state.rift.active
+      ? `秘境 第${state.rift.tier}层`
+      : `X:${Math.round(player.x)} Y:${Math.round(player.y)}`;
     this.drawMinimap(state);
     this.renderKillStreak(state);
 
@@ -708,7 +804,73 @@ export class HudView {
       this.attrBadgeEl.classList.remove('is-visible');
     }
 
+    this.riftUtilBtn.classList.toggle('is-active', state.rift.active);
+
     this.syncMuteState();
+  }
+
+  private renderRiftHud(state: WorldState): void {
+    const { rift } = state;
+    if (!rift.active) {
+      this.questTrackerEl.classList.remove('is-hidden');
+      this.riftHudCardEl.classList.add('is-hidden');
+      this.riftResultEl.classList.add('is-hidden');
+      return;
+    }
+
+    this.lastRiftTier = rift.tier;
+    this.lastRiftCleared = rift.cleared;
+
+    this.questTrackerEl.classList.add('is-hidden');
+    this.riftHudCardEl.classList.remove('is-hidden');
+
+    this.riftHudTitleEl.textContent = `深渊秘境 · 第 ${rift.tier} 层`;
+    this.riftHudTimerEl.textContent = formatClock(rift.timeLeft);
+    this.riftHudTimerEl.classList.toggle(
+      'is-critical',
+      !rift.cleared && (rift.timeLeft < 30 || rift.failed),
+    );
+
+    const pct = rift.cleared || rift.guardianSpawned ? 100 : Math.max(0, Math.min(100, rift.progress));
+    this.riftProgressFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.riftProgressFillEl.classList.toggle('is-guardian', rift.guardianSpawned && !rift.cleared && !rift.failed);
+    this.riftProgressFillEl.classList.toggle('is-cleared', rift.cleared);
+
+    if (rift.cleared) {
+      this.riftProgressTextEl.textContent = '秘境已通关！';
+      this.riftHudHintEl.textContent = '拾取满地战利品后可继续冲层';
+    } else if (rift.failed) {
+      this.riftProgressTextEl.textContent = '秘境挑战超时';
+      this.riftHudHintEl.textContent = '提升战力或套装后再战';
+    } else if (rift.guardianSpawned) {
+      this.riftProgressTextEl.textContent = '秘境守护者已现身！';
+      this.riftHudHintEl.textContent = '斩杀秘境守护者即可通关';
+    } else {
+      this.riftProgressTextEl.textContent = `秘境进度 ${Math.floor(pct)}%`;
+      this.riftHudHintEl.textContent = '清剿魔潮召唤秘境守护者';
+    }
+
+    if (rift.cleared || rift.failed) {
+      this.riftResultEl.classList.remove('is-hidden');
+      this.riftResultEl.classList.toggle('is-failed', rift.failed && !rift.cleared);
+
+      if (rift.cleared) {
+        const rank = rift.rank ?? 'B';
+        this.riftRankSealEl.textContent = rank;
+        this.riftRankSealEl.className = `rift-rank-seal rank-${rank}`;
+        this.riftResultTitleEl.textContent = `深渊秘境第 ${rift.tier} 层 通关！`;
+        this.riftResultSubEl.textContent = `通关用时 ${formatClock(rift.clearTime)} · 评价 ${rank} 级 · 可自由拾取掉落后再继续`;
+        this.riftNextBtn.textContent = `挑战第 ${rift.tier + 1} 层`;
+      } else {
+        this.riftRankSealEl.textContent = '×';
+        this.riftRankSealEl.className = 'rift-rank-seal rank-F';
+        this.riftResultTitleEl.textContent = `第 ${rift.tier} 层 挑战超时`;
+        this.riftResultSubEl.textContent = '限时已到，可重试本层或返回庇护镇强化装备';
+        this.riftNextBtn.textContent = `重试第 ${rift.tier} 层`;
+      }
+    } else {
+      this.riftResultEl.classList.add('is-hidden');
+    }
   }
 
   private syncSkillDefinitions(skills: SkillDefinition[]): void {
@@ -1060,6 +1222,12 @@ export class HudView {
 
     const w = this.minimapCanvas.width;
     const h = this.minimapCanvas.height;
+
+    if (state.rift.active) {
+      this.drawRiftMinimap(ctx, w, h, state);
+      return;
+    }
+
     const sx = w / WORLD_WIDTH;
     const sy = h / WORLD_HEIGHT;
 
@@ -1230,6 +1398,118 @@ export class HudView {
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(player.facing);
+    ctx.fillStyle = '#66ffae';
+    ctx.strokeStyle = '#0a1f14';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(6.5, 0);
+    ctx.lineTo(-4.5, -4);
+    ctx.lineTo(-2.5, 0);
+    ctx.lineTo(-4.5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawRiftMinimap(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    state: WorldState,
+  ): void {
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w / 2;
+    const cy = h / 2;
+    const arenaPxR = Math.min(w, h) * 0.43;
+    const scale = arenaPxR / RIFT_ARENA.radius;
+
+    // Abyssal backdrop
+    ctx.fillStyle = '#0d0914';
+    ctx.fillRect(0, 0, w, h);
+
+    // Circular Rift arena
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, arenaPxR);
+    grad.addColorStop(0, '#2a1842');
+    grad.addColorStop(0.75, '#190f29');
+    grad.addColorStop(1, '#110a1c');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, arenaPxR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner rune rings & arena boundary
+    ctx.strokeStyle = 'rgba(180, 118, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, arenaPxR * 0.55, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(202, 138, 255, 0.72)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, arenaPxR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(224, 184, 255, 0.48)';
+    ctx.font = 'bold 10px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.fillText(`秘境 第${state.rift.tier}层`, 7, 14);
+
+    const pulse = 0.65 + 0.35 * Math.sin(state.time * 6);
+    const toMapX = (wx: number) => cx + (wx - RIFT_ARENA.centerX) * scale;
+    const toMapY = (wy: number) => cy + (wy - RIFT_ARENA.centerY) * scale;
+
+    // Loot beacons
+    for (const loot of state.loots) {
+      if (loot.kind !== 'equipment' || !loot.item) continue;
+      const lx = toMapX(loot.x);
+      const ly = toMapY(loot.y);
+      if (loot.item.setId) {
+        ctx.fillStyle = `rgba(78, 255, 162, ${pulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (loot.item.rarity === 'legendary') {
+        ctx.fillStyle = `rgba(255, 138, 36, ${pulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (loot.item.rarity === 'epic') {
+        ctx.fillStyle = '#c678ff';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Rift enemies & Guardian boss
+    for (const enemy of state.enemies) {
+      if (enemy.hp <= 0) continue;
+      const ex = toMapX(enemy.x);
+      const ey = toMapY(enemy.y);
+      if (enemy.tier === 'boss') {
+        ctx.fillStyle = '#ff3b30';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 4.8 + pulse * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffd88a';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = enemy.tier === 'elite' ? '#d47cff' : '#e05252';
+        ctx.beginPath();
+        ctx.arc(ex, ey, enemy.tier === 'elite' ? 2.8 : 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Player arrow
+    const px = toMapX(state.player.x);
+    const py = toMapY(state.player.y);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(state.player.facing);
     ctx.fillStyle = '#66ffae';
     ctx.strokeStyle = '#0a1f14';
     ctx.lineWidth = 1.2;

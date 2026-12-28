@@ -3,6 +3,8 @@ import {
   ENEMY_TEMPLATES,
   EQUIP_SLOTS,
   HERO_CLASSES,
+  ITEM_SETS,
+  ITEM_SET_ORDER,
   LEGENDARY_EFFECTS,
   MAX_ENHANCE_LEVEL,
   MAX_LEVEL,
@@ -14,6 +16,7 @@ import {
 } from '../shared/config.ts';
 import type {
   ActiveBuff,
+  ActiveSetBonus,
   ComputedStats,
   EnemyEntity,
   EquipSlot,
@@ -21,6 +24,7 @@ import type {
   GroundLoot,
   ItemAffix,
   ItemRarity,
+  ItemSetId,
   PlayerState,
   StatKey,
   ZoneId,
@@ -127,6 +131,7 @@ export function generateEquipment(
   forcedRarity?: ItemRarity,
   forcedSlot?: EquipSlot,
   rng: () => number = Math.random,
+  forcedSetId?: ItemSetId,
 ): EquipmentItem {
   const clampedLevel = Math.max(1, Math.min(MAX_LEVEL, Math.round(level)));
   const rarity = forcedRarity ?? rollDefaultRarity(rng);
@@ -160,6 +165,19 @@ export function generateEquipment(
   const legendaryEffect =
     rarity === 'legendary' ? pick(LEGENDARY_EFFECTS, rng) : undefined;
 
+  let setId: ItemSetId | undefined;
+  if (forcedSetId) {
+    setId = forcedSetId;
+  } else if (rarity === 'legendary') {
+    if (rng() < 0.75) {
+      setId = pick(ITEM_SET_ORDER, rng);
+    }
+  } else if (rarity === 'epic') {
+    if (rng() < 0.45) {
+      setId = pick(ITEM_SET_ORDER, rng);
+    }
+  }
+
   const sellPrice = Math.max(
     10,
     Math.round((18 + clampedLevel * 11) * meta.sellMult),
@@ -175,6 +193,7 @@ export function generateEquipment(
     baseStat,
     affixes,
     legendaryEffect,
+    setId,
     powerScore: 0,
     sellPrice,
     iconKey: `${slot}_${rarity}`,
@@ -208,6 +227,7 @@ export function computePlayerStats(
   let moveSpeed = cls.baseMoveSpeed + agi * 0.9;
   let atkSpeed = 100 + agi * 0.6;
   let cdr = 0;
+  let skillDmgBonus = 0;
   let legendaryBonus = 0;
 
   const applyAffix = (affix: ItemAffix): void => {
@@ -245,6 +265,12 @@ export function computePlayerStats(
     }
   };
 
+  const setCounts: Record<ItemSetId, number> = {
+    crimson_warlord: 0,
+    arcane_tempest: 0,
+    shadow_stalker: 0,
+  };
+
   for (const slot of EQUIP_SLOTS) {
     const item = player.equipment[slot];
     if (!item) continue;
@@ -254,6 +280,59 @@ export function computePlayerStats(
     }
     if (item.legendaryEffect) {
       legendaryBonus += 65;
+    }
+    if (item.setId) {
+      setCounts[item.setId] += 1;
+    }
+  }
+
+  const activeSets: ActiveSetBonus[] = ITEM_SET_ORDER.filter((id) => setCounts[id] >= 1)
+    .map((id) => ({
+      setId: id,
+      name: ITEM_SETS[id].name,
+      count: setCounts[id],
+      has2pc: setCounts[id] >= 2,
+      has4pc: setCounts[id] >= 4,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  let setPowerBonus = 0;
+  let hasArcane2pc = false;
+  let hasShadow2pc = false;
+
+  for (const active of activeSets) {
+    if (active.setId === 'crimson_warlord') {
+      if (active.has2pc) {
+        atk *= 1.18;
+        critRate += 8;
+        setPowerBonus += 95;
+      }
+      if (active.has4pc) {
+        critDmg += 65;
+        setPowerBonus += 180;
+      }
+    } else if (active.setId === 'arcane_tempest') {
+      if (active.has2pc) {
+        maxMp *= 1.35;
+        cdr += 14;
+        hasArcane2pc = true;
+        setPowerBonus += 95;
+      }
+      if (active.has4pc) {
+        skillDmgBonus += 28;
+        setPowerBonus += 180;
+      }
+    } else if (active.setId === 'shadow_stalker') {
+      if (active.has2pc) {
+        atkSpeed += 22;
+        moveSpeed *= 1.15;
+        hasShadow2pc = true;
+        setPowerBonus += 95;
+      }
+      if (active.has4pc) {
+        lifeSteal += 8;
+        setPowerBonus += 180;
+      }
     }
   }
 
@@ -275,7 +354,7 @@ export function computePlayerStats(
     moveSpeed *= 1.32;
     cdr = Math.min(60, cdr + 30);
   } else {
-    cdr = Math.min(50, cdr);
+    cdr = Math.min(hasArcane2pc ? 60 : 50, cdr);
   }
 
   const finalStats: ComputedStats = {
@@ -286,9 +365,11 @@ export function computePlayerStats(
     critRate: Math.min(85, Math.round(critRate * 10) / 10),
     critDmg: Math.round(critDmg * 10) / 10,
     lifeSteal: Math.min(35, Math.round(lifeSteal * 10) / 10),
-    moveSpeed: Math.min(hasHaste ? 560 : 440, Math.round(moveSpeed)),
-    atkSpeed: Math.min(hasFrenzy ? 270 : 240, Math.round(atkSpeed * 10) / 10),
+    moveSpeed: Math.min(hasHaste ? 560 : hasShadow2pc ? 485 : 440, Math.round(moveSpeed)),
+    atkSpeed: Math.min(hasFrenzy ? 270 : hasShadow2pc ? 260 : 240, Math.round(atkSpeed * 10) / 10),
     cdr: Math.round(cdr * 10) / 10,
+    skillDmgBonus: Math.round(skillDmgBonus * 10) / 10,
+    activeSets,
     powerScore: 0,
   };
 
@@ -303,7 +384,9 @@ export function computePlayerStats(
       (finalStats.moveSpeed - 180) * STAT_POWER_WEIGHT.moveSpeed +
       (finalStats.atkSpeed - 100) * STAT_POWER_WEIGHT.atkSpeed +
       finalStats.cdr * STAT_POWER_WEIGHT.cdr +
-      legendaryBonus,
+      finalStats.skillDmgBonus * 4 +
+      legendaryBonus +
+      setPowerBonus,
   );
 
   return finalStats;
@@ -595,6 +678,47 @@ export function rollChestDrops(
     drops.push(
       makeLootDrop(x, y, 'equipment', rng, {
         item: generateEquipment(zoneLevel + 1, rarity, undefined, rng),
+      }),
+    );
+  }
+
+  return drops;
+}
+
+export function rollRiftGuardianDrops(
+  tier: number,
+  x: number,
+  y: number,
+  rng: () => number = Math.random,
+): GroundLoot[] {
+  const drops: GroundLoot[] = [];
+  const safeTier = Math.max(1, Math.floor(tier));
+  const itemLevel = Math.min(MAX_LEVEL, 6 + safeTier * 2);
+
+  // 4 generous gold piles (Diablo-style loot fountain)
+  for (let i = 0; i < 4; i += 1) {
+    const amount = Math.round((110 + safeTier * 75) * (0.85 + rng() * 0.35));
+    drops.push(makeLootDrop(x, y, 'gold', rng, { amount }));
+  }
+
+  // Potions
+  drops.push(makeLootDrop(x, y, 'hp_potion', rng, { amount: 2 }));
+  drops.push(makeLootDrop(x, y, 'mp_potion', rng, { amount: 1 }));
+
+  // 3-4 equipment items with guaranteed Legendary Set piece + guaranteed Epic/Legendary
+  const equipCount = rng() < 0.55 ? 4 : 3;
+  const guaranteedSetId = pick(ITEM_SET_ORDER, rng);
+  drops.push(
+    makeLootDrop(x, y, 'equipment', rng, {
+      item: generateEquipment(itemLevel, 'legendary', undefined, rng, guaranteedSetId),
+    }),
+  );
+
+  for (let i = 1; i < equipCount; i += 1) {
+    const rarity: ItemRarity = rng() < 0.45 ? 'legendary' : 'epic';
+    drops.push(
+      makeLootDrop(x, y, 'equipment', rng, {
+        item: generateEquipment(itemLevel, rarity, undefined, rng),
       }),
     );
   }

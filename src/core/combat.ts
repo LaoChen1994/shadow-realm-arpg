@@ -3,19 +3,39 @@ import {
   HERO_CLASSES,
   MAX_LEVEL,
   QUEST_DEFINITIONS,
+  RIFT_ARENA,
   ZONES,
   expForLevel,
 } from '../shared/config.ts';
 import type {
   EnemyEntity,
+  ItemSetId,
   PlayerState,
   SkillDefinition,
   SoundEvent,
   ToastNotice,
   WorldState,
 } from '../shared/types.ts';
-import { computePlayerStats, rollMonsterDrops } from './loot.ts';
-import { resolveObstacleCollisions } from './world.ts';
+import {
+  computePlayerStats,
+  rollMonsterDrops,
+  rollRiftGuardianDrops,
+} from './loot.ts';
+import {
+  clampToRiftArena,
+  resolveObstacleCollisions,
+  spawnScaledRiftEnemy,
+} from './world.ts';
+
+function hasActiveSetPieces(
+  player: Pick<PlayerState, 'stats'>,
+  setId: ItemSetId,
+  pieces: 2 | 4,
+): boolean {
+  const found = player.stats.activeSets.find((s) => s.setId === setId);
+  if (!found) return false;
+  return pieces === 4 ? found.has4pc : found.has2pc;
+}
 
 let combatUidCounter = 1;
 
@@ -233,9 +253,11 @@ export function handleEnemyDeath(
     30: 5,
     50: 8,
   };
+  const hasShadow4pc = hasActiveSetPieces(player, 'shadow_stalker', 4);
   const milestoneFactor = streakMilestones[player.killStreak];
   if (milestoneFactor) {
-    const bonusExp = Math.round(player.level * 12 * milestoneFactor);
+    const streakMult = hasShadow4pc ? 2 : 1;
+    const bonusExp = Math.round(player.level * 12 * milestoneFactor * streakMult);
     grantExpAndCheckLevelUp(state, bonusExp);
     spawnFloatingText(
       state,
@@ -318,9 +340,82 @@ export function handleEnemyDeath(
     }
   }
 
-  const fortuneBonus = player.activeBuffs.some(
-    (b) => b.kind === 'fortune' && b.timer > 0,
-  );
+  // Endless Rift progression & Rift Guardian showdown
+  if (state.rift.active && !state.rift.cleared && !state.rift.failed) {
+    if (enemy.tier === 'boss') {
+      state.rift.cleared = true;
+      state.rift.clearTime = Math.max(
+        1,
+        Math.round((state.rift.maxTime - state.rift.timeLeft) * 10) / 10,
+      );
+      state.rift.rank =
+        state.rift.clearTime <= 65 ? 'S' : state.rift.clearTime <= 115 ? 'A' : 'B';
+      player.highestRiftTier = Math.max(player.highestRiftTier, state.rift.tier);
+
+      const guardianDrops = rollRiftGuardianDrops(
+        state.rift.tier,
+        enemy.x,
+        enemy.y,
+        rng,
+      );
+      for (const drop of guardianDrops) {
+        state.loots.push(drop);
+        if (drop.kind === 'equipment' && drop.item?.rarity === 'legendary') {
+          player.legendaryDrops += 1;
+        }
+      }
+
+      spawnParticles(state, enemy.x, enemy.y, '#ff9c38', 38, 185, 6);
+      spawnFloatingText(
+        state,
+        enemy.x,
+        enemy.y - 42,
+        `秘境通关！评级 ${state.rift.rank}`,
+        '#ffe066',
+        1.5,
+      );
+      pushSound(state, 'level_up');
+      pushSound(state, 'loot_legendary');
+      state.screenShake = Math.max(state.screenShake, 12);
+      pushNotice(
+        state,
+        `恭喜通关深渊秘境第 ${state.rift.tier} 层（评级 ${state.rift.rank}）！秘境守护者爆出传奇套装！`,
+        'legendary',
+      );
+      return;
+    }
+
+    const progressGain = enemy.tier === 'elite' ? 18 : 8;
+    state.rift.progress = Math.min(100, state.rift.progress + progressGain);
+    if (state.rift.progress >= 100 && !state.rift.guardianSpawned) {
+      state.rift.guardianSpawned = true;
+      state.enemies = state.enemies.filter((e) => e.tier === 'boss');
+      const bossPool = ['treant_boss', 'bone_lord', 'abyss_lord'];
+      const bossTpl = bossPool[(state.rift.tier - 1) % bossPool.length];
+      const guardian = spawnScaledRiftEnemy(
+        bossTpl,
+        state.rift.tier,
+        RIFT_ARENA.centerX,
+        RIFT_ARENA.centerY - 120,
+        true,
+        rng,
+      );
+      state.enemies.push(guardian);
+      state.selectedTargetId = guardian.id;
+      pushSound(state, 'boss_roar');
+      state.screenShake = Math.max(state.screenShake, 14);
+      spawnParticles(state, guardian.x, guardian.y, '#ff4d24', 32, 180, 6);
+      pushNotice(
+        state,
+        `秘境进度 100%！「${guardian.name}」已降临竞技场！`,
+        'danger',
+      );
+    }
+  }
+
+  const fortuneBonus =
+    hasShadow4pc ||
+    player.activeBuffs.some((b) => b.kind === 'fortune' && b.timer > 0);
   const drops = rollMonsterDrops(enemy, rng, fortuneBonus);
   let hasLegendary = false;
   let hasHighRarity = false;
@@ -362,6 +457,7 @@ export interface DamageEnemyOptions {
   poisonDps?: number;
   fromSummon?: boolean;
   sourceAtk?: number;
+  skipSetProc?: boolean;
   rng?: () => number;
 }
 
@@ -414,14 +510,18 @@ export function damageEnemy(
     const dx = enemy.x - player.x;
     const dy = enemy.y - player.y;
     const d = Math.max(0.001, Math.hypot(dx, dy));
-    const resolved = resolveObstacleCollisions(
-      enemy.x + (dx / d) * opts.knockback * kbScale,
-      enemy.y + (dy / d) * opts.knockback * kbScale,
-      enemy.radius,
-      state.obstacles,
-      state.worldWidth,
-      state.worldHeight,
-    );
+    const nx = enemy.x + (dx / d) * opts.knockback * kbScale;
+    const ny = enemy.y + (dy / d) * opts.knockback * kbScale;
+    const resolved = state.rift.active
+      ? clampToRiftArena(nx, ny, enemy.radius)
+      : resolveObstacleCollisions(
+          nx,
+          ny,
+          enemy.radius,
+          state.obstacles,
+          state.worldWidth,
+          state.worldHeight,
+        );
     enemy.x = resolved.x;
     enemy.y = resolved.y;
   }
@@ -451,6 +551,33 @@ export function damageEnemy(
       const critHeal = Math.max(4, Math.round(player.stats.maxHp * 0.04));
       player.hp = Math.min(player.stats.maxHp, player.hp + critHeal);
       spawnParticles(state, enemy.x, enemy.y, '#ff7326', 8, 120, 4);
+    }
+
+    // Crimson Warlord 4pc: fiery nova burst on crit
+    if (
+      isCrit &&
+      !opts.skipSetProc &&
+      hasActiveSetPieces(player, 'crimson_warlord', 4)
+    ) {
+      const novaRadius = 110;
+      state.effects.push({
+        id: nextId('efx'),
+        kind: 'nova',
+        x: enemy.x,
+        y: enemy.y,
+        radius: novaRadius,
+        color: '#ff6e42',
+        timer: 0.34,
+        maxTimer: 0.34,
+        fromPlayer: true,
+      });
+      spawnParticles(state, enemy.x, enemy.y, '#ff7b36', 14, 150, 4.5);
+      for (const other of [...state.enemies]) {
+        if (other.id === enemy.id || other.hp <= 0) continue;
+        if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= novaRadius + other.radius) {
+          damageEnemy(state, other, 0.45, { skipSetProc: true, rng });
+        }
+      }
     }
   }
 
@@ -492,7 +619,7 @@ export function damagePlayer(
   rawDmg: number,
 ): number {
   const player = state.player;
-  if (ZONES[state.currentZone].safeZone || player.invulnTimer > 0 || player.hp <= 0) {
+  if ((!state.rift.active && ZONES[state.currentZone].safeZone) || player.invulnTimer > 0 || player.hp <= 0) {
     return 0;
   }
 
@@ -623,6 +750,16 @@ export function executeSkill(
   player.facing = angle;
   player.attackAnim = 0.28;
 
+  const skillDmgScale = 1 + (player.stats.skillDmgBonus ?? 0) / 100;
+  const effectiveMult = skill.damageMultiplier * skillDmgScale;
+
+  // Arcane Tempest 4pc: restore 4% maxMp on skill cast
+  if (hasActiveSetPieces(player, 'arcane_tempest', 4)) {
+    const mpRestore = Math.max(4, Math.round(player.stats.maxMp * 0.04));
+    player.mp = Math.min(player.stats.maxMp, player.mp + mpRestore);
+    spawnParticles(state, player.x, player.y, '#5ec4ff', 6, 80, 3.5);
+  }
+
   switch (skill.kind) {
     case 'melee_arc': {
       const r = skill.radius ?? skill.range;
@@ -657,7 +794,7 @@ export function executeSkill(
         if (dist <= r + enemy.radius) {
           const diff = Math.abs(normalizeAngle(Math.atan2(dy, dx) - angle));
           if (diff <= 1.35 || dist <= enemy.radius + 35) {
-            damageEnemy(state, enemy, skill.damageMultiplier, { knockback: 32 });
+            damageEnemy(state, enemy, effectiveMult, { knockback: 32 });
           }
         }
       }
@@ -679,14 +816,16 @@ export function executeSkill(
       for (let step = 1; step <= steps; step += 1) {
         const nx = player.x + (Math.cos(angle) * dashDist) / steps;
         const ny = player.y + (Math.sin(angle) * dashDist) / steps;
-        const resolved = resolveObstacleCollisions(
-          nx,
-          ny,
-          player.radius,
-          state.obstacles,
-          state.worldWidth,
-          state.worldHeight,
-        );
+        const resolved = state.rift.active
+          ? clampToRiftArena(nx, ny, player.radius)
+          : resolveObstacleCollisions(
+              nx,
+              ny,
+              player.radius,
+              state.obstacles,
+              state.worldWidth,
+              state.worldHeight,
+            );
         player.x = resolved.x;
         player.y = resolved.y;
 
@@ -696,7 +835,7 @@ export function executeSkill(
           if (enemy.hp <= 0 || hitSet.has(enemy.id)) continue;
           if (Math.hypot(enemy.x - player.x, enemy.y - player.y) <= hitRadius + enemy.radius) {
             hitSet.add(enemy.id);
-            damageEnemy(state, enemy, skill.damageMultiplier, {
+            damageEnemy(state, enemy, effectiveMult, {
               knockback: isCharge ? 55 : 22,
               stunDuration: isCharge ? 1.25 : 0,
             });
@@ -732,7 +871,7 @@ export function executeSkill(
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
         radius: 13,
-        damage: skill.damageMultiplier,
+        damage: effectiveMult,
         color: skill.color,
         glowColor: skill.accentColor,
         life,
@@ -768,7 +907,7 @@ export function executeSkill(
       for (const enemy of [...state.enemies]) {
         if (enemy.hp <= 0) continue;
         if (Math.hypot(enemy.x - player.x, enemy.y - player.y) <= r + enemy.radius) {
-          damageEnemy(state, enemy, skill.damageMultiplier, {
+          damageEnemy(state, enemy, effectiveMult, {
             bonusCritRate: isFlame ? 35 : 0,
             knockback: isFlame ? 42 : 20,
             slowDuration: isFrost ? 4.2 : 0,
@@ -846,7 +985,7 @@ export function executeSkill(
           fromPlayer: true,
         });
         spawnParticles(state, target.x, target.y, skill.accentColor, 12, 150, 4);
-        const mult = i === 0 ? skill.damageMultiplier : skill.damageMultiplier * 0.72;
+        const mult = i === 0 ? effectiveMult : effectiveMult * 0.72;
         fromX = target.x;
         fromY = target.y;
         damageEnemy(state, target, mult, { stunDuration: 0.35 });
@@ -873,7 +1012,7 @@ export function executeSkill(
         timer: duration,
         maxTimer: duration,
         tickTimer: 0.45,
-        dps: skill.damageMultiplier,
+        dps: effectiveMult,
         fromPlayer: true,
       });
 
@@ -885,7 +1024,7 @@ export function executeSkill(
       for (const enemy of [...state.enemies]) {
         if (enemy.hp <= 0) continue;
         if (Math.hypot(enemy.x - zx, enemy.y - zy) <= radius + enemy.radius) {
-          damageEnemy(state, enemy, skill.damageMultiplier, {
+          damageEnemy(state, enemy, effectiveMult, {
             poisonDuration: isPoison ? 4.0 : 0,
             poisonDps: isPoison ? Math.max(6, Math.round(player.stats.atk * 0.35)) : 0,
           });
@@ -897,7 +1036,7 @@ export function executeSkill(
     case 'whirlwind': {
       const duration = skill.duration ?? 3.5;
       player.whirlwindTimer = duration;
-      triggerWhirlwindPulse(state, skill.radius ?? 135, skill.damageMultiplier);
+      triggerWhirlwindPulse(state, skill.radius ?? 135, effectiveMult);
       break;
     }
 
@@ -909,14 +1048,16 @@ export function executeSkill(
         const offsetAngle = angle + (i === 0 ? -0.9 : 0.9);
         const sx = player.x + Math.cos(offsetAngle) * 56;
         const sy = player.y + Math.sin(offsetAngle) * 56;
-        const resolved = resolveObstacleCollisions(
-          sx,
-          sy,
-          18,
-          state.obstacles,
-          state.worldWidth,
-          state.worldHeight,
-        );
+        const resolved = state.rift.active
+          ? clampToRiftArena(sx, sy, 18)
+          : resolveObstacleCollisions(
+              sx,
+              sy,
+              18,
+              state.obstacles,
+              state.worldWidth,
+              state.worldHeight,
+            );
         const wolfHp = Math.round(player.stats.maxHp * 0.85);
         state.summons.push({
           id: nextId('wolf'),
@@ -956,7 +1097,7 @@ export function executeSkill(
           vx: Math.cos(a) * speed,
           vy: Math.sin(a) * speed,
           radius: 7,
-          damage: skill.damageMultiplier,
+          damage: effectiveMult,
           color: skill.color,
           glowColor: skill.accentColor,
           life,
@@ -1006,7 +1147,8 @@ export function updateCombatSystems(state: WorldState, dt: number): void {
     whirlwindTickAccum += dt;
     if (whirlwindTickAccum >= 0.32) {
       whirlwindTickAccum -= 0.32;
-      triggerWhirlwindPulse(state, 135, 0.85);
+      const wwMult = 0.85 * (1 + (player.stats.skillDmgBonus ?? 0) / 100);
+      triggerWhirlwindPulse(state, 135, wwMult);
     }
   } else {
     whirlwindTickAccum = 0;
@@ -1105,14 +1247,21 @@ export function updateCombatSystems(state: WorldState, dt: number): void {
       continue;
     }
 
-    // Check obstacle collision
+    // Check obstacle collision (skipped inside open circular Rift arena)
     let blocked = false;
-    for (const obs of state.obstacles) {
-      if (!obs.blocksMovement) continue;
-      if (Math.hypot(proj.x - obs.x, proj.y - obs.y) <= proj.radius + obs.radius * 0.85) {
-        blocked = true;
-        break;
+    if (!state.rift.active) {
+      for (const obs of state.obstacles) {
+        if (!obs.blocksMovement) continue;
+        if (Math.hypot(proj.x - obs.x, proj.y - obs.y) <= proj.radius + obs.radius * 0.85) {
+          blocked = true;
+          break;
+        }
       }
+    } else if (
+      Math.hypot(proj.x - RIFT_ARENA.centerX, proj.y - RIFT_ARENA.centerY) >
+      RIFT_ARENA.radius
+    ) {
+      blocked = true;
     }
     if (blocked) {
       spawnParticles(state, proj.x, proj.y, proj.color, 6, 90, 3.5);
