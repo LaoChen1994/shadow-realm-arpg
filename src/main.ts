@@ -153,6 +153,26 @@ function bootstrap(): void {
     logoutAccount: () => engine.logoutAccount(),
     syncCloudSaveNow: () => engine.syncCloudSaveNow(true),
     refreshLeaderboard: () => engine.refreshLeaderboard(),
+    inspectLeaderboardHero: (username) => engine.inspectLeaderboardHero(username),
+    clearInspectedHero: () => engine.clearInspectedHero(),
+    selectCharacterSlot: (slotId) => {
+      sound.unlock();
+      return engine.selectCharacterSlot(slotId);
+    },
+    createCharacterInSlot: (slotId, classId, heroName) => {
+      sound.unlock();
+      engine.createCharacterInSlot(slotId, classId, heroName);
+    },
+    deleteCharacterSlot: (slotId) => engine.deleteCharacterSlot(slotId),
+    returnToCharacterSelect: () => engine.returnToCharacterSelect(),
+    depositToStash: (itemId) => {
+      sound.unlock();
+      return engine.depositToStash(itemId);
+    },
+    withdrawFromStash: (itemId) => {
+      sound.unlock();
+      return engine.withdrawFromStash(itemId);
+    },
     resetSaveAndReturnTitle: () => engine.resetSaveAndReturnTitle(),
     toggleMute: () => {
       sound.unlock();

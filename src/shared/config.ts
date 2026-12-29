@@ -23,6 +23,8 @@ import type {
 export const WORLD_WIDTH = 4400;
 export const WORLD_HEIGHT = 4400;
 export const INVENTORY_CAPACITY = 36;
+export const SHARED_STASH_CAPACITY = 24;
+export const MAX_CHARACTER_SLOTS = 4;
 export const MAX_LEVEL = 30;
 export const MAX_ENHANCE_LEVEL = 10;
 export const HP_POTION_COST = 35;

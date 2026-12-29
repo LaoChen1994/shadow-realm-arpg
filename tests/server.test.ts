@@ -234,5 +234,30 @@ describe('Shadow Realm Backend Account & Cloud Save Server', () => {
     expect(lbJson.entries.map((e) => e.username)).toEqual(['omega_war', 'beta_sum', 'alpha_mage']);
     expect(lbJson.entries.map((e) => e.rank)).toEqual([1, 2, 3]);
     expect(lbJson.entries[0].highestRiftTier).toBe(7);
+
+    // Inspect champion build endpoint returns equipment & skill tree
+    const inspectRes = await fetch(`${srv.baseUrl}/api/leaderboard/omega_war/inspect`);
+    expect(inspectRes.status).toBe(200);
+    const inspectJson = (await inspectRes.json()) as {
+      ok: boolean;
+      profile: {
+        username: string;
+        heroName: string;
+        classId: string;
+        level: number;
+        powerScore: number;
+        equipment: Record<string, unknown>;
+      };
+    };
+    expect(inspectJson.ok).toBe(true);
+    expect(inspectJson.profile.username).toBe('omega_war');
+    expect(inspectJson.profile.heroName).toBe('赤月狂神');
+    expect(inspectJson.profile.classId).toBe('warrior');
+    expect(inspectJson.profile.powerScore).toBe(2650);
+    expect(Object.keys(inspectJson.profile.equipment).length).toBeGreaterThan(0);
+
+    // Missing user returns 404
+    const missingRes = await fetch(`${srv.baseUrl}/api/leaderboard/no_such_hero/inspect`);
+    expect(missingRes.status).toBe(404);
   });
 });

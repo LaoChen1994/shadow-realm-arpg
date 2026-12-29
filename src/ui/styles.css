@@ -5233,3 +5233,386 @@ button:disabled {
     padding: 6px 9px;
   }
 }
+
+/* ============================================================================
+ * V3-M1: Multi-Character Hall, 24-Slot Account Shared Stash & Champion Inspect
+ * ============================================================================ */
+
+.char-hall-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(24, 20, 32, 0.92) 0%, rgba(13, 11, 18, 0.96) 100%);
+  border: 1px solid rgba(216, 178, 106, 0.45);
+}
+
+.char-hall-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.char-hall-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--gold-bright);
+  letter-spacing: 0.6px;
+}
+
+.char-hall-stash {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.char-hall-stash strong {
+  color: #8df5b5;
+}
+
+.char-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.char-slot-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(140, 109, 63, 0.48);
+  background: rgba(18, 15, 24, 0.92);
+  text-align: left;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.char-slot-card.is-occupied:hover {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 12px rgba(216, 178, 106, 0.2);
+}
+
+.char-slot-card.is-empty {
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  border-color: rgba(140, 109, 63, 0.35);
+  background: rgba(14, 12, 18, 0.55);
+  color: var(--text-muted);
+  cursor: pointer;
+  min-height: 76px;
+  gap: 2px;
+}
+
+.char-slot-card.is-empty:hover,
+.char-slot-card.is-empty.is-target {
+  border-color: var(--gold);
+  background: rgba(54, 40, 18, 0.35);
+  color: var(--gold-bright);
+}
+
+.char-slot-plus {
+  font-size: 18px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.char-slot-empty-text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.char-slot-empty-sub {
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.char-slot-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.char-slot-glyph {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid var(--gold);
+  background: rgba(14, 12, 18, 0.95);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.char-slot-glyph.is-lg {
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+}
+
+.char-slot-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.char-slot-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff3d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.char-slot-sub {
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.char-slot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.char-slot-power {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffd866;
+}
+
+.char-slot-btns {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.char-del-btn {
+  padding: 3px 6px !important;
+  color: #ff9a9e !important;
+  border-color: rgba(190, 72, 78, 0.55) !important;
+}
+
+/* Inventory vs Account Shared Stash Tabs */
+.inv-storage-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.inv-tab-btn {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: rgba(20, 17, 26, 0.88);
+  border: 1px solid rgba(140, 109, 63, 0.45);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.inv-tab-btn.is-active {
+  color: #fff5d8;
+  border-color: var(--gold-bright);
+  background: linear-gradient(180deg, #684b1e 0%, #3a270d 100%);
+  box-shadow: 0 0 10px rgba(216, 178, 106, 0.3);
+}
+
+.inv-tab-btn.is-stash.is-active {
+  border-color: #63e29a;
+  background: linear-gradient(180deg, #1d5a3b 0%, #103221 100%);
+  box-shadow: 0 0 10px rgba(88, 214, 141, 0.3);
+}
+
+.stash-info-banner {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #a9f5c8;
+  background: rgba(18, 52, 34, 0.55);
+  border: 1px solid rgba(88, 214, 141, 0.45);
+}
+
+.bag-cell.is-stash-slot {
+  border-color: rgba(88, 214, 141, 0.32);
+}
+
+/* Leaderboard Champion Inspection View */
+.inspect-header-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(44, 33, 18, 0.92), rgba(22, 18, 28, 0.94));
+  border: 1px solid rgba(216, 178, 106, 0.6);
+}
+
+.inspect-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.inspect-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff3d6;
+}
+
+.inspect-hero-class {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.inspect-hero-badge {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.inspect-hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.inspect-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.inspect-equip-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inspect-equip-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(140, 109, 63, 0.45);
+  background: rgba(16, 14, 22, 0.9);
+}
+
+.inspect-equip-card.is-empty {
+  opacity: 0.6;
+}
+
+.inspect-equip-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.inspect-equip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.inspect-equip-slot {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.inspect-equip-affixes {
+  font-size: 11px;
+  color: #9ecbff;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inspect-equip-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.inspect-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.inspect-skill-chip {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(216, 178, 106, 0.45);
+  background: rgba(24, 20, 32, 0.9);
+}
+
+.inspect-skill-glyph {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--gold-bright);
+  border: 1px solid var(--gold);
+  background: rgba(12, 10, 16, 0.9);
+  flex-shrink: 0;
+}
+
+.inspect-skill-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff2d1;
+}
+
+.inspect-skill-branch {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.inspect-skill-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-radius: 4px;
+  border: 1px dashed rgba(140, 109, 63, 0.4);
+}
+
+@media (max-width: 960px) {
+  .char-slots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .inspect-layout {
+    grid-template-columns: 1fr;
+  }
+}

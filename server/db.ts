@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CloudSaveSummary, HeroClassId, LeaderboardEntry, SavePayload } from '../src/shared/types.ts';
+import type {
+  CloudSaveSummary,
+  HeroClassId,
+  LeaderboardEntry,
+  LeaderboardInspectProfile,
+  SavePayload,
+} from '../src/shared/types.ts';
 
 export interface StoredUser {
   id: string;
@@ -208,20 +214,40 @@ export class GameDatabase {
     powerScore: number,
   ): StoredSaveRecord {
     const now = Date.now();
+    // Pick the strongest hero across the account's multi-character roster for leaderboard display
+    let bestPlayer = payload.player;
+    let bestPower = Math.max(0, Math.round(powerScore || 0));
+    if (payload.roster && typeof payload.roster === 'object') {
+      for (const slot of Object.values(payload.roster)) {
+        if (!slot?.payload?.player) continue;
+        const slotRift = slot.payload.player.highestRiftTier || 0;
+        const bestRift = bestPlayer.highestRiftTier || 0;
+        const slotPower = Math.max(0, Math.round(slot.powerScore || 0));
+        if (
+          slotRift > bestRift ||
+          (slotRift === bestRift && slotPower > bestPower) ||
+          (slotRift === bestRift && slotPower === bestPower && (slot.payload.player.level || 1) > (bestPlayer.level || 1))
+        ) {
+          bestPlayer = slot.payload.player;
+          bestPower = slotPower;
+        }
+      }
+    }
+
     const validClass: HeroClassId =
-      payload.player.classId === 'warrior' ||
-      payload.player.classId === 'mage' ||
-      payload.player.classId === 'summoner'
-        ? payload.player.classId
+      bestPlayer.classId === 'warrior' ||
+      bestPlayer.classId === 'mage' ||
+      bestPlayer.classId === 'summoner'
+        ? bestPlayer.classId
         : 'summoner';
 
     const summary: CloudSaveSummary = {
-      heroName: String(payload.player.name || username).slice(0, 16),
+      heroName: String(bestPlayer.name || username).slice(0, 16),
       classId: validClass,
-      level: Math.max(1, Math.min(30, Math.round(payload.player.level || 1))),
-      powerScore: Math.max(0, Math.round(powerScore || 0)),
-      highestRiftTier: Math.max(0, Math.round(payload.player.highestRiftTier || 0)),
-      kills: Math.max(0, Math.round(payload.player.kills || 0)),
+      level: Math.max(1, Math.min(30, Math.round(bestPlayer.level || 1))),
+      powerScore: bestPower,
+      highestRiftTier: Math.max(0, Math.round(bestPlayer.highestRiftTier || 0)),
+      kills: Math.max(0, Math.round(bestPlayer.kills || 0)),
       updatedAt: now,
     };
 
@@ -235,6 +261,57 @@ export class GameDatabase {
     this.data.saves[userId] = record;
     this.flushToDisk();
     return record;
+  }
+
+  public getInspectProfile(usernameRaw: string): LeaderboardInspectProfile | null {
+    const lower = usernameRaw.trim().toLowerCase();
+    const rec = Object.values(this.data.saves).find(
+      (s) => s.username.toLowerCase() === lower,
+    );
+    if (!rec) return null;
+
+    // Inspect the account's strongest hero matching the leaderboard entry
+    let bestPlayer = rec.payload.player;
+    let bestPower = rec.summary.powerScore;
+    if (rec.payload.roster && typeof rec.payload.roster === 'object') {
+      for (const slot of Object.values(rec.payload.roster)) {
+        if (!slot?.payload?.player) continue;
+        const sp = slot.payload.player;
+        const slotPower = Math.max(0, Math.round(slot.powerScore || 0));
+        if (
+          sp.name === rec.summary.heroName &&
+          sp.classId === rec.summary.classId &&
+          slotPower === rec.summary.powerScore
+        ) {
+          bestPlayer = sp;
+          bestPower = slotPower;
+          break;
+        }
+      }
+    }
+
+    const validClass: HeroClassId =
+      bestPlayer.classId === 'warrior' ||
+      bestPlayer.classId === 'mage' ||
+      bestPlayer.classId === 'summoner'
+        ? bestPlayer.classId
+        : 'summoner';
+
+    return {
+      username: rec.username,
+      heroName: String(bestPlayer.name || rec.username).slice(0, 16),
+      classId: validClass,
+      level: Math.max(1, Math.round(bestPlayer.level || 1)),
+      powerScore: bestPower,
+      highestRiftTier: Math.max(0, Math.round(bestPlayer.highestRiftTier || 0)),
+      kills: Math.max(0, Math.round(bestPlayer.kills || 0)),
+      bossKills: Math.max(0, Math.round(bestPlayer.bossKills || 0)),
+      activeTitle: bestPlayer.activeTitle ?? null,
+      equipment: bestPlayer.equipment ?? {},
+      skillTree: bestPlayer.skillTree ?? {},
+      talents: bestPlayer.talents ?? {},
+      updatedAt: rec.updatedAt,
+    };
   }
 
   public deleteSave(userId: string): void {
