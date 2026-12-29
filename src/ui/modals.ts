@@ -16,7 +16,10 @@ import {
   RARITY_META,
   RIFT_ARENA,
   SHRINE_META,
+  SKILL_TREE_NODES,
+  SKILL_TREE_RESET_COST,
   SLOT_META,
+  STORY_CHAPTERS,
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
   TITLE_DEFINITIONS,
@@ -34,24 +37,25 @@ import type {
   ItemAffix,
   PlayerSettings,
   PrimaryAttrKey,
+  SkillBranchId,
   TalentId,
   TitleId,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
 
-const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'ranger'];
+const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'summoner'];
 
 const CLASS_GLYPHS: Record<HeroClassId, string> = {
   warrior: '战',
   mage: '法',
-  ranger: '影',
+  summoner: '召',
 };
 
 const ATTR_META: Array<{ key: PrimaryAttrKey; label: string; code: string; desc: string }> = [
   { key: 'str', label: '力量', code: 'STR', desc: '提升物理攻击力与少量生命上限（狂战士主属性）' },
-  { key: 'agi', label: '敏捷', code: 'AGI', desc: '提升暴击率、攻击速度与移动速度（幽影游侠主属性）' },
-  { key: 'int', label: '智力', code: 'INT', desc: '提升法术攻击、法力上限与冷却缩减（烈焰法师主属性）' },
+  { key: 'agi', label: '敏捷', code: 'AGI', desc: '提升暴击率、攻击速度与移动速度' },
+  { key: 'int', label: '智力', code: 'INT', desc: '提升法术与召唤强度、法力上限与冷却缩减（法师 / 召唤师主属性）' },
   { key: 'vit', label: '体力', code: 'VIT', desc: '大幅提升生命上限与物理防御力，增强生存能力' },
 ];
 
@@ -292,6 +296,15 @@ export class ModalView {
         const st = player.settings;
         return `settings|${st.autoHpPotionThreshold}|${st.autoMpPotionThreshold}|${st.autoSalvageRarity}|${st.compactDamageText ? 1 : 0}`;
       }
+      case 'skilltree': {
+        const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === player.classId);
+        const nodeSig = classNodes.map((n) => player.skillTree[n.id] ?? 0).join(',');
+        return `st|${player.classId}|${player.gold}|${player.unspentSkillPoints}|${nodeSig}|${this.feedbackSeq}`;
+      }
+      case 'story': {
+        const s = state.story;
+        return `story|${s.chapterIndex}|${s.progress}|${s.completedAll ? 1 : 0}|${this.feedbackSeq}`;
+      }
     }
   }
 
@@ -330,6 +343,12 @@ export class ModalView {
         break;
       case 'settings':
         this.root.innerHTML = this.renderSettingsModal(state);
+        break;
+      case 'skilltree':
+        this.root.innerHTML = this.renderSkillTreeModal(state);
+        break;
+      case 'story':
+        this.root.innerHTML = this.renderStoryModal(state);
         break;
     }
   }
@@ -420,7 +439,7 @@ export class ModalView {
           </div>
 
           <div class="title-controls-bar">
-            WASD / 点击移动 · 1-4 释放技能 · Q/E 生命/法力药水 · Space 一键拾取 · F 交互 · I 背包 · C 角色 · M 大地图传送
+            WASD / 点击移动 · 1-4 技能 · Q/E 药水 · Space 拾取 · F 交互 · I 背包 · C 角色 · K 技能树 · J 剧情 · M 传送
           </div>
         </div>
       </div>
@@ -1833,6 +1852,259 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 10. Class Branching Skill Tree Modal
+   * ------------------------------------------------------------------------ */
+  private renderSkillTreeModal(state: WorldState): string {
+    const { player } = state;
+    const classCfg = HERO_CLASSES[player.classId];
+    const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === player.classId);
+
+    // Group into 3 branches in declaration order
+    const branchIds: SkillBranchId[] = [];
+    for (const node of classNodes) {
+      if (!branchIds.includes(node.branchId)) {
+        branchIds.push(node.branchId);
+      }
+    }
+
+    let totalSpent = 0;
+    for (const node of classNodes) {
+      totalSpent += player.skillTree[node.id] ?? 0;
+    }
+    const canReset = totalSpent > 0 && player.gold >= SKILL_TREE_RESET_COST;
+
+    const branchesHtml = branchIds
+      .map((branchId) => {
+        const nodes = classNodes
+          .filter((n) => n.branchId === branchId)
+          .sort((a, b) => a.tier - b.tier);
+        const branchName = nodes[0]?.branchName ?? '';
+        const branchColor = nodes[0]?.color ?? '#d8b26a';
+        const branchSpent = nodes.reduce((sum, n) => sum + (player.skillTree[n.id] ?? 0), 0);
+        const branchMax = nodes.reduce((sum, n) => sum + n.maxRank, 0);
+
+        const nodesFlow = nodes
+          .map((node, idx) => {
+            const rank = player.skillTree[node.id] ?? 0;
+            const reqRank = node.requires ? (player.skillTree[node.requires] ?? 0) : 1;
+            const isLocked = Boolean(node.requires && reqRank < 1);
+            const isMaxed = rank >= node.maxRank;
+            const canUpgrade = !isLocked && !isMaxed && player.unspentSkillPoints > 0;
+
+            let pipsHtml = '';
+            for (let i = 0; i < node.maxRank; i++) {
+              pipsHtml += `<span class="talent-pip ${i < rank ? 'is-filled' : ''}"></span>`;
+            }
+
+            const connectorHtml =
+              idx > 0
+                ? `<div class="skilltree-connector ${!isLocked ? 'is-unlocked' : ''}"></div>`
+                : '';
+
+            const actionArea = isLocked
+              ? `<div class="skilltree-req-note">需先解锁前置节点</div>`
+              : `
+                <button
+                  type="button"
+                  class="gothic-btn gothic-btn-sm ${canUpgrade ? 'gothic-btn-gold' : ''} talent-upgrade-btn"
+                  data-action="upgrade-skill-node"
+                  data-node-id="${node.id}"
+                  ${!canUpgrade ? 'disabled' : ''}
+                >
+                  ${isMaxed ? '已修至满级' : '+ 研习'}
+                </button>
+              `;
+
+            return `
+              ${connectorHtml}
+              <div
+                class="skilltree-node ${isLocked ? 'is-locked' : ''} ${rank > 0 ? 'is-invested' : ''} ${isMaxed ? 'is-maxed' : ''}"
+                style="--node-color:${node.color}; --talent-color:${node.color}"
+              >
+                <div class="skilltree-node-top">
+                  <div class="skilltree-glyph">${escapeHtml(node.glyph)}</div>
+                  <div class="skilltree-node-meta">
+                    <div class="skilltree-node-name">
+                      <span class="skilltree-tier-tag">T${node.tier}</span>
+                      <span>${escapeHtml(node.name)}</span>
+                    </div>
+                    <div class="talent-pips-row" style="margin-top:4px">
+                      <div class="talent-pips">${pipsHtml}</div>
+                      <span class="talent-rank-text tabular-nums">(${rank}/${node.maxRank})</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="skilltree-node-summary">${escapeHtml(node.summaryPerRank)}</div>
+                ${actionArea}
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <div class="skilltree-branch" style="--branch-color:${branchColor}">
+            <div class="skilltree-branch-head">
+              <span class="skilltree-branch-name">${escapeHtml(branchName)}</span>
+              <span class="skilltree-branch-pts tabular-nums">${branchSpent}/${branchMax}</span>
+            </div>
+            ${nodesFlow}
+          </div>
+        `;
+      })
+      .join('');
+
+    return this.wrapModal(
+      `职业技能树 — ${classCfg.name}`,
+      `
+        <span class="char-points-pill tabular-nums" style="padding:2px 9px">可用技能点: ${player.unspentSkillPoints}</span>
+        <span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>
+      `,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="talent-toolbar">
+          <div class="talent-toolbar-left">
+            <div class="char-points-pill tabular-nums">可用技能点：${player.unspentSkillPoints}</div>
+            <span style="font-size:12px; color:var(--text-secondary)" class="tabular-nums">
+              已投入 ${totalSpent} 点 · 每升级获得 1 点技能点，点亮前置即可研习下层绝技
+            </span>
+          </div>
+          <button
+            type="button"
+            class="gothic-btn gothic-btn-sm gothic-btn-danger"
+            data-action="reset-skilltree"
+            ${!canReset ? 'disabled' : ''}
+          >
+            洗点重置 (${SKILL_TREE_RESET_COST}金)
+          </button>
+        </div>
+
+        <div class="skilltree-grid">${branchesHtml}</div>
+      `,
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 11. Main Story Campaign Dialog Modal
+   * ------------------------------------------------------------------------ */
+  private renderStoryModal(state: WorldState): string {
+    const { story } = state;
+
+    const stepperHtml = STORY_CHAPTERS.map((ch, idx) => {
+      const done = story.completedAll || idx < story.chapterIndex;
+      const current = !story.completedAll && idx === story.chapterIndex;
+      return `
+        <div class="story-step-pill ${done ? 'is-done' : ''} ${current ? 'is-current' : ''}">
+          ${done ? '✓ ' : ''}第${ch.chapterNum}章
+        </div>
+      `;
+    }).join('');
+
+    if (story.completedAll) {
+      return this.wrapModal(
+        '主线战役 — 遗忘圣域编年史',
+        `<span class="rarity-badge" style="color:var(--jade)">全 6 章已通关</span>`,
+        `
+          <div class="story-stepper">${stepperHtml}</div>
+          <div class="story-speaker-card">
+            <div class="story-portrait">师</div>
+            <div>
+              <div class="story-chapter-title">圣域重光 · 传奇永存</div>
+              <div class="story-speaker-meta">圣域导师·凯恩 · 庇护城守望者</div>
+            </div>
+          </div>
+          <div class="story-dialog-box">
+            <p>勇者，你已踏破翡翠古林、幽冥矿洞与赤月熔岩魔窟，亲手终结了深渊领主·迪亚波罗的暗影阴谋！</p>
+            <p>然而无尽虚空的裂隙仍未闭合——前往庇护城的「深渊秘境石碑」，收集赤月、冰火与幽影传奇套装，向更高层数发起永恒冲锋吧！</p>
+          </div>
+          <div class="story-actions-row">
+            <button type="button" class="gothic-btn" data-action="close-modal">关闭</button>
+            <button type="button" class="gothic-btn rift-cta-btn" style="width:auto; padding:8px 20px" data-action="story-open-rift">
+              挑战无尽深渊秘境
+            </button>
+          </div>
+        `,
+        'modal-window-md',
+      );
+    }
+
+    const chapter = STORY_CHAPTERS[Math.min(story.chapterIndex, STORY_CHAPTERS.length - 1)];
+    const speakerGlyph = chapter.speakerName.includes('赫拉德')
+      ? '匠'
+      : chapter.speakerName.includes('阿卡拉')
+        ? '术'
+        : '师';
+    const clampedProg = Math.min(chapter.requiredCount, story.progress);
+    const ready = story.progress >= chapter.requiredCount;
+    const pct = Math.min(100, Math.round((clampedProg / Math.max(1, chapter.requiredCount)) * 100));
+
+    const dialogParagraphs = chapter.dialogLines
+      .map((line) => `<p>“${escapeHtml(line)}”</p>`)
+      .join('');
+
+    const rewardGearHtml = chapter.rewardRarity
+      ? `<span class="rarity-badge rarity-text-${chapter.rewardRarity}">必爆 ${RARITY_META[chapter.rewardRarity].label}装备</span>`
+      : '';
+
+    return this.wrapModal(
+      '主线战役 — 遗忘圣域编年史',
+      `<span class="rarity-badge tabular-nums" style="color:var(--gold-bright)">进度 ${chapter.chapterNum} / ${STORY_CHAPTERS.length}</span>`,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="story-stepper">${stepperHtml}</div>
+
+        <div class="story-speaker-card">
+          <div class="story-portrait">${speakerGlyph}</div>
+          <div>
+            <div class="story-chapter-title">${escapeHtml(chapter.title)}</div>
+            <div class="story-speaker-meta">${escapeHtml(chapter.speakerName)} · ${escapeHtml(chapter.speakerTitle)}</div>
+          </div>
+        </div>
+
+        <div class="story-dialog-box">${dialogParagraphs}</div>
+
+        <div class="story-objective-box">
+          <div class="section-heading" style="margin-bottom:0">
+            <span>当前章节目标</span>
+            <span class="tabular-nums" style="color:${ready ? '#66ffae' : 'var(--gold-bright)'}">
+              ${ready ? '目标已达成！' : `${clampedProg} / ${chapter.requiredCount}`}
+            </span>
+          </div>
+          <div style="font-size:13px; color:var(--text-primary); font-weight:600">
+            ${escapeHtml(chapter.objectiveText)}
+          </div>
+          <div class="bounty-progress-track" style="max-width:100%">
+            <div class="bounty-progress-fill ${ready ? 'is-done' : ''}" style="width:${pct}%"></div>
+          </div>
+          <div class="bounty-rewards">
+            <span style="font-size:11px; color:var(--text-muted)">章节奖励：</span>
+            <span class="reward-pill metric-gold tabular-nums">+${chapter.rewardGold.toLocaleString()} 金币</span>
+            <span class="reward-pill tabular-nums" style="color:#c9a6ff">+${chapter.rewardExp.toLocaleString()} 经验</span>
+            ${rewardGearHtml}
+          </div>
+        </div>
+
+        <div class="story-actions-row">
+          ${
+            ready
+              ? `
+                <button type="button" class="gothic-btn" data-action="close-modal">稍后再领</button>
+                <button type="button" class="gothic-btn gothic-btn-gold title-cta-btn" data-action="story-advance">
+                  领取章节奖励 · 推进剧情
+                </button>
+              `
+              : `
+                <button type="button" class="gothic-btn gothic-btn-primary" data-action="close-modal">
+                  前往完成目标（关闭）
+                </button>
+              `
+          }
+        </div>
+      `,
+      'modal-window-md',
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -2209,6 +2481,43 @@ export class ModalView {
           });
           this.forceRefresh();
         }
+        break;
+      }
+
+      case 'upgrade-skill-node': {
+        const nodeId = actionEl.dataset.nodeId;
+        if (nodeId) {
+          const ok = this.actions.upgradeSkillNode(nodeId);
+          const node = SKILL_TREE_NODES.find((n) => n.id === nodeId);
+          if (ok && node) {
+            this.setFeedback(true, `已研习「${node.name}」，流派技能强度显著提升！`);
+          } else {
+            this.setFeedback(false, '可用技能点不足、未解锁前置节点或已达满级。');
+          }
+        }
+        break;
+      }
+
+      case 'reset-skilltree': {
+        const ok = this.actions.resetSkillTree();
+        if (ok) {
+          this.setFeedback(true, `已消耗 ${SKILL_TREE_RESET_COST} 金币重置职业技能树，所有技能点已返还！`);
+        } else {
+          this.setFeedback(false, `洗点失败：需要 ${SKILL_TREE_RESET_COST} 金币且至少已投入 1 点技能。`);
+        }
+        break;
+      }
+
+      case 'story-advance': {
+        const ok = this.actions.advanceStory();
+        if (ok) {
+          this.setFeedback(true, '章节奖励已领取！主线剧情已推进至下一章。');
+        }
+        break;
+      }
+
+      case 'story-open-rift': {
+        this.actions.openModal('rift');
         break;
       }
     }

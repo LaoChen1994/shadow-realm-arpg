@@ -10,6 +10,8 @@ import {
   RARITY_ORDER,
   RIFT_ARENA,
   SHRINE_META,
+  SKILL_TREE_RESET_COST,
+  STORY_CHAPTERS,
   TALENT_RESET_COST,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -311,8 +313,8 @@ describe('World Layout, Collisions & Boss Telegraph AI', () => {
 });
 
 describe('Combat, Skills, Leveling, Quests & Waypoints', () => {
-  it('casts all 12 class skills across Warrior, Mage, and Ranger cleanly', () => {
-    const classIds: Array<'warrior' | 'mage' | 'ranger'> = ['warrior', 'mage', 'ranger'];
+  it('casts all 12 class skills across Warrior, Mage, and Summoner cleanly', () => {
+    const classIds: Array<'warrior' | 'mage' | 'summoner'> = ['warrior', 'mage', 'summoner'];
 
     for (const classId of classIds) {
       const engine = new GameEngine();
@@ -340,8 +342,11 @@ describe('Combat, Skills, Leveling, Quests & Waypoints', () => {
         expect(state.player.mp).toBeLessThan(state.player.stats.maxMp);
       }
 
-      if (classId === 'ranger') {
-        expect(state.summons.length).toBe(2);
+      if (classId === 'summoner') {
+        expect(state.summons.length).toBe(3);
+        expect(state.summons.some((s) => s.kind === 'wolf')).toBe(true);
+        expect(state.summons.some((s) => s.kind === 'skeleton_guard')).toBe(true);
+        expect(state.summons.some((s) => s.kind === 'infernal_golem')).toBe(true);
       }
       if (classId === 'warrior') {
         expect(state.player.whirlwindTimer).toBeGreaterThan(0);
@@ -398,7 +403,7 @@ describe('Combat, Skills, Leveling, Quests & Waypoints', () => {
 
   it('unlocks waypoints on proximity and teleports between unlocked zones', () => {
     const engine = new GameEngine();
-    engine.startNewGame('ranger');
+    engine.startNewGame('summoner');
     const state = engine.getState();
 
     expect(state.player.unlockedWaypoints).toEqual(['sanctuary']);
@@ -580,7 +585,10 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
 
       if (scene === 'loot') {
         expect(st.currentZone).toBe('bonegrave');
-        expect(st.player.classId).toBe('ranger');
+        expect(st.player.classId).toBe('summoner');
+        expect(st.summons.some((s) => s.kind === 'wolf')).toBe(true);
+        expect(st.summons.some((s) => s.kind === 'skeleton_guard')).toBe(true);
+        expect(st.summons.some((s) => s.kind === 'infernal_golem')).toBe(true);
         const eqRarities = new Set(
           st.loots
             .filter((l) => l.kind === 'equipment' && l.item)
@@ -1262,7 +1270,7 @@ describe('M7: Auto-Potions, Auto-Salvage, Item Lock, Inventory Sort & Achievemen
 
   it('locks items against sell/salvage, preserves lock on reforge, sorts inventory, and filters compact floating texts', () => {
     const engine = new GameEngine();
-    engine.startNewGame('ranger');
+    engine.startNewGame('summoner');
     const st = engine.getState();
 
     const commonLocked = generateEquipment(6, 'common', 'boots', makeSeededRng(21));
@@ -1365,5 +1373,187 @@ describe('M7: Auto-Potions, Auto-Salvage, Item Lock, Inventory Sort & Achievemen
     expect(st.player.activeTitle).toBeNull();
     expect(st.player.stats.atk).toBe(baseStats.atk);
     expect(st.player.stats.skillDmgBonus).toBe(baseStats.skillDmgBonus);
+  });
+});
+
+describe('V2 Loop 1: Summoner Legion, Class Skill Tree, 6-Chapter Story & Legacy Migration', () => {
+  it('supports multi-kind summons (wolf, skeleton_guard, infernal_golem), s_legion_2 cap, infernal splash & s_pact_2 heal', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('summoner', '冥界契约者');
+    const st = engine.getState();
+
+    grantExpAndCheckLevelUp(st, 6000);
+    st.player.x = 2200;
+    st.player.y = 760;
+    st.currentZone = 'darkwood';
+    st.enemies = [];
+
+    // Default cap = 3 (s_legion_2 = 0): casting s_skeletons twice caps at 3
+    engine.castSkill('2');
+    expect(st.summons.length).toBe(2);
+    st.player.skillCooldowns.s_skeletons = 0;
+    st.player.mp = st.player.stats.maxMp;
+    engine.castSkill('2');
+    expect(st.summons.length).toBe(3);
+
+    // Invest s_legion_1 -> s_legion_2 (rank 2 -> cap = 5) and cast again
+    expect(engine.upgradeSkillNode('s_legion_1')).toBe(true);
+    expect(engine.upgradeSkillNode('s_legion_2')).toBe(true);
+    expect(engine.upgradeSkillNode('s_legion_2')).toBe(true);
+    st.player.skillCooldowns.s_skeletons = 0;
+    st.player.mp = st.player.stats.maxMp;
+    engine.castSkill('2');
+    expect(st.summons.length).toBe(5);
+
+    // Cast s_infernal -> spawns infernal_golem
+    st.player.mp = st.player.stats.maxMp;
+    engine.castSkill('4');
+    const golem = st.summons.find((s) => s.kind === 'infernal_golem');
+    expect(golem).toBeDefined();
+    expect(golem!.radius).toBe(26);
+
+    // Invest s_pact_1 -> s_pact_2, test infernal AoE flame splash & summon hit healing
+    expect(engine.upgradeSkillNode('s_pact_1')).toBe(true);
+    expect(engine.upgradeSkillNode('s_pact_2')).toBe(true);
+    st.player.hp = Math.round(st.player.stats.maxHp * 0.5);
+    const hpBefore = st.player.hp;
+
+    const primary = spawnEnemyFromTemplate('lava_golem', golem!.x + 30, golem!.y, 'molten');
+    const splashPeer = spawnEnemyFromTemplate('lava_golem', golem!.x + 75, golem!.y, 'molten');
+    st.enemies = [primary, splashPeer];
+    const splashHpBefore = splashPeer.hp;
+    golem!.attackTimer = 0;
+
+    engine.update(0.05, IDLE_INPUT);
+    expect(splashPeer.hp).toBeLessThan(splashHpBefore);
+    expect(st.player.hp).toBeGreaterThan(hpBefore);
+  });
+
+  it('enforces Skill Tree prerequisites, applies stat scaling, grants level-up points, and resets for gold', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+
+    // Starts with 2 unspent skill points
+    expect(st.player.unspentSkillPoints).toBe(2);
+
+    // Cannot invest Tier 2 before Tier 1 >= 1, and cannot invest another class's node
+    expect(engine.upgradeSkillNode('w_blade_2')).toBe(false);
+    expect(engine.upgradeSkillNode('m_pyro_1')).toBe(false);
+
+    const baseAtk = st.player.stats.atk;
+    expect(engine.upgradeSkillNode('w_blade_1')).toBe(true);
+    expect(st.player.stats.atk).toBeGreaterThan(baseAtk);
+
+    // Now Tier 2 unlocks!
+    const critBefore = st.player.stats.critRate;
+    expect(engine.upgradeSkillNode('w_blade_2')).toBe(true);
+    expect(st.player.stats.critRate).toBeGreaterThanOrEqual(critBefore + 4);
+    expect(st.player.unspentSkillPoints).toBe(0);
+
+    // Leveling up grants +1 unspentSkillPoints
+    grantExpAndCheckLevelUp(st, st.player.expToNext + 5);
+    expect(st.player.unspentSkillPoints).toBe(1);
+
+    // Resetting skill tree requires SKILL_TREE_RESET_COST gold and refunds invested points
+    st.player.gold = SKILL_TREE_RESET_COST - 10;
+    expect(engine.resetSkillTree()).toBe(false);
+
+    st.player.gold = SKILL_TREE_RESET_COST + 50;
+    expect(engine.resetSkillTree()).toBe(true);
+    expect(st.player.gold).toBe(50);
+    expect(Object.keys(st.player.skillTree).length).toBe(0);
+    expect(st.player.unspentSkillPoints).toBe(3);
+  });
+
+  it('progresses through all 6 Main Story chapters with rewards and completion flag', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage');
+    const st = engine.getState();
+
+    // Chapter 1 (talk_npc) starts ready to claim
+    engine.openStoryDialog();
+    expect(st.activeModal).toBe('story');
+    expect(st.story.chapterIndex).toBe(0);
+    expect(st.story.progress).toBe(1);
+
+    const goldBeforeCh1 = st.player.gold;
+    expect(engine.advanceStory()).toBe(true);
+    expect(st.player.gold).toBe(goldBeforeCh1 + STORY_CHAPTERS[0].rewardGold);
+    expect(st.story.chapterIndex).toBe(1);
+    expect(st.story.progress).toBe(0);
+
+    // Cannot advance Chapter 2 before killing 6 darkwood monsters
+    expect(engine.advanceStory()).toBe(false);
+
+    // Complete Chapters 2..6 via kills & advanceStory
+    for (let ch = 1; ch < STORY_CHAPTERS.length; ch += 1) {
+      const def = STORY_CHAPTERS[ch];
+      st.enemies = [];
+      for (let k = 0; k < def.requiredCount; k += 1) {
+        const tpl =
+          def.kind === 'kill_boss'
+            ? def.targetTemplateId!
+            : def.targetZone === 'bonegrave'
+              ? 'skeleton'
+              : 'goblin';
+        const foe = spawnEnemyFromTemplate(tpl, 2200 + k * 10, 760);
+        foe.hp = 1;
+        st.enemies.push(foe);
+        damageEnemy(st, foe, 10, { rng: makeSeededRng(800 + ch * 20 + k) });
+      }
+      expect(st.story.progress).toBe(def.requiredCount);
+      expect(engine.advanceStory()).toBe(true);
+    }
+
+    expect(st.story.completedAll).toBe(true);
+    expect(engine.advanceStory()).toBe(false);
+  });
+
+  it('migrates legacy ranger saves cleanly into summoner with skillTree & story defaults', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '旧版游侠');
+    engine.saveGame();
+
+    // Inject a legacy 'ranger' save payload via globalThis.localStorage if present, or test via engine's storage
+    const mockStore = new Map<string, string>();
+    const prevLs = (globalThis as { localStorage?: Storage }).localStorage;
+    const legacyPayload = {
+      version: 1,
+      savedAt: Date.now(),
+      player: {
+        ...engine.getState().player,
+        classId: 'ranger',
+        level: 7,
+        skillTree: undefined,
+        unspentSkillPoints: undefined,
+      },
+      quests: [],
+    };
+    mockStore.set('shadow_realm_arpg_save_v1', JSON.stringify(legacyPayload));
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => mockStore.get(k) ?? null,
+        setItem: (k: string, v: string) => mockStore.set(k, v),
+        removeItem: (k: string) => mockStore.delete(k),
+      },
+    });
+
+    try {
+      const migrated = new GameEngine();
+      expect(migrated.continueSavedGame()).toBe(true);
+      const st = migrated.getState();
+      expect(st.player.classId).toBe('summoner');
+      expect(st.player.name).toBe('旧版游侠');
+      expect(st.player.unspentSkillPoints).toBeGreaterThanOrEqual(2);
+      expect(st.story.chapterIndex).toBe(0);
+      expect(st.story.progress).toBe(1);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevLs,
+      });
+    }
   });
 });

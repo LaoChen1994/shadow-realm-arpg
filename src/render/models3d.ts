@@ -6,6 +6,7 @@ import type {
   NpcEntity,
   PlayerState,
   SummonEntity,
+  SummonKind,
   WorldInteractable,
 } from '../shared/types.ts';
 import {
@@ -628,7 +629,9 @@ interface HeroExtras {
   whirlwindDisc?: THREE.Group;
   mageOrb?: THREE.Group;
   mageSigil?: THREE.Group;
-  rangerArrow?: THREE.Group;
+  summonerGrimoire?: THREE.Group;
+  summonerOrb?: THREE.Group;
+  summonerPageMat?: THREE.MeshStandardMaterial;
   capeTail?: THREE.Object3D;
 }
 
@@ -1173,91 +1176,97 @@ function buildMageHero(): { rig: AnimatedRig; extras: HeroExtras } {
   };
 }
 
-function buildRangerHero(): { rig: AnimatedRig; extras: HeroExtras } {
+function buildSummonerHero(): { rig: AnimatedRig; extras: HeroExtras } {
   const rb = new RigBuilder();
 
-  const emeraldLeather = rb.mat(0x1f4d36, { metalness: 0.14, roughness: 0.76, side: THREE.DoubleSide });
-  const obsidianLeather = rb.mat(0x1b2028, { metalness: 0.22, roughness: 0.72 });
-  const darkIron = rb.mat(0x3a4452, { metalness: 0.82, roughness: 0.34 });
-  const bronzeAccent = rb.mat(0xb89048, { metalness: 0.85, roughness: 0.30 });
-  const emeraldGlow = rb.mat(0x4effa0, {
-    emissive: 0x22e87d,
-    emissiveIntensity: 2.5,
-    roughness: 0.15,
-    metalness: 0.1,
+  // MU Online / Diablo Necromancer / Legend Taoist Fusion Palette
+  const obsidianViolet = rb.mat(0x211438, { metalness: 0.16, roughness: 0.76, side: THREE.DoubleSide });
+  const shadowVelvet = rb.mat(0x130c22, { metalness: 0.12, roughness: 0.84, side: THREE.DoubleSide });
+  const boneGold = rb.mat(0xdcb868, { metalness: 0.88, roughness: 0.25 });
+  const carvedBone = rb.mat(0xded6c0, { metalness: 0.10, roughness: 0.56 });
+  const darkLeather = rb.mat(0x2a1c28, { metalness: 0.14, roughness: 0.78 });
+  const parchmentMat = rb.mat(0xe6dcc2, { roughness: 0.82, metalness: 0.04 });
+  const emeraldSpirit = rb.mat(0x42ffc8, {
+    emissive: 0x1ee8a6,
+    emissiveIntensity: 2.35,
+    roughness: 0.14,
+    metalness: 0.12,
   });
-  const quiverBrown = rb.mat(0x4c3120, { metalness: 0.08, roughness: 0.86 });
+  const runeViolet = rb.mat(0xb86bff, {
+    emissive: 0x8f33ff,
+    emissiveIntensity: 1.85,
+    roughness: 0.18,
+    metalness: 0.15,
+  });
+  const grimoirePageMat = rb.mat(0x66ffd8, {
+    emissive: 0x26f0b0,
+    emissiveIntensity: 2.0,
+    roughness: 0.2,
+    metalness: 0.08,
+  });
 
-  // Agile Ranger Legs
-  const leftLeg = buildArmoredLeg(rb, obsidianLeather, emeraldLeather, darkIron, obsidianLeather, 0.94);
+  // Articulated Legs striding cleanly beneath layered priest robe
+  const leftLeg = buildArmoredLeg(rb, shadowVelvet, obsidianViolet, boneGold, shadowVelvet, 0.94);
   leftLeg.position.set(0.17, 0.94, 0);
   rb.body.add(leftLeg);
 
-  const rightLeg = buildArmoredLeg(rb, obsidianLeather, emeraldLeather, darkIron, obsidianLeather, 0.94);
+  const rightLeg = buildArmoredLeg(rb, shadowVelvet, obsidianViolet, boneGold, shadowVelvet, 0.94);
   rightLeg.position.set(-0.17, 0.94, 0);
   rb.body.add(rightLeg);
 
-  // Sleek Studded Leather Jerkin
-  const torsoGeo = cachedGeo('r_torso', () => new THREE.CylinderGeometry(0.34, 0.24, 0.70, 8));
-  rb.body.add(rb.mesh(torsoGeo, emeraldLeather, [0, 1.40, 0], undefined, [1.05, 1, 0.76]));
+  // Layered Obsidian-Violet & Emerald-Trimmed Priest Robe Skirt
+  const skirtGeo = cachedGeo('s_skirt', () => new THREE.CylinderGeometry(0.26, 0.54, 0.96, 10, 1, true));
+  rb.body.add(rb.mesh(skirtGeo, obsidianViolet, [0, 0.56, 0]));
+  rb.body.add(rb.mesh(cachedGeo('s_hem_gold', () => new THREE.TorusGeometry(0.53, 0.036, 6, 18)), boneGold, [0, 0.10, 0], [Math.PI * 0.5, 0, 0]));
+  rb.body.add(rb.mesh(cachedGeo('s_hem_em', () => new THREE.TorusGeometry(0.50, 0.020, 6, 18)), emeraldSpirit, [0, 0.17, 0], [Math.PI * 0.5, 0, 0], undefined, false));
 
-  // Diagonal Crossed Bandolier & Belt
-  rb.body.add(rb.mesh(cachedGeo('r_band', () => new THREE.BoxGeometry(0.10, 0.76, 0.44)), obsidianLeather, [0, 1.40, 0.01], [0, 0, 0.56]));
-  rb.body.add(rb.mesh(cachedGeo('r_belt', () => new THREE.BoxGeometry(0.56, 0.12, 0.42)), obsidianLeather, [0, 1.04, 0]));
-  rb.body.add(rb.mesh(cachedGeo('r_clasp', () => new THREE.OctahedronGeometry(0.075, 0)), emeraldGlow, [0, 1.04, 0.22], undefined, [1, 1, 0.5]));
-  // Split ranger waist flaps
-  const flapGeo = cachedGeo('r_flap', () => createCapeGeo(0.24, 0.30, 0.52));
-  rb.body.add(rb.mesh(flapGeo, emeraldLeather, [0.22, 1.02, 0], [0, Math.PI * 0.5, 0.18]));
-  rb.body.add(rb.mesh(flapGeo, emeraldLeather, [-0.22, 1.02, 0], [0, -Math.PI * 0.5, -0.18]));
+  // Ornate Ritual Belt + Gilded Hanging Talismans & Spirit Seal
+  rb.body.add(rb.mesh(cachedGeo('s_sash', () => new THREE.TorusGeometry(0.28, 0.068, 7, 14)), boneGold, [0, 1.04, 0], [Math.PI * 0.5, 0, 0]));
+  rb.body.add(rb.mesh(cachedGeo('s_seal', () => new THREE.OctahedronGeometry(0.095, 0)), emeraldSpirit, [0, 1.04, 0.28], undefined, [1.0, 1.25, 0.45], false));
+  // Front & side gilded Taoist/necromantic talisman plaques
+  const talismanGeo = cachedGeo('s_talisman', () => new THREE.BoxGeometry(0.11, 0.44, 0.035));
+  rb.body.add(rb.mesh(talismanGeo, boneGold, [0, 0.78, 0.30], [-0.12, 0, 0]));
+  rb.body.add(rb.mesh(talismanGeo, boneGold, [0.24, 0.80, 0.16], [-0.08, 0.55, 0.12], [0.85, 0.9, 1]));
+  rb.body.add(rb.mesh(talismanGeo, boneGold, [-0.24, 0.80, 0.16], [-0.08, -0.55, -0.12], [0.85, 0.9, 1]));
+  // Glowing emerald rune inlays on front talisman
+  rb.body.add(rb.mesh(cachedGeo('s_tal_rune', () => new THREE.BoxGeometry(0.042, 0.30, 0.045)), emeraldSpirit, [0, 0.78, 0.31], [-0.12, 0, 0], undefined, false));
 
-  // Quiver of Feathered Arrows Strapped Diagonally Across Back
-  const quiver = new THREE.Group();
-  quiver.position.set(-0.12, 1.48, -0.26);
-  quiver.rotation.set(0.14, 0, -0.44);
-  quiver.add(rb.mesh(cachedGeo('r_quiver', () => new THREE.CylinderGeometry(0.10, 0.075, 0.66, 8)), quiverBrown));
-  quiver.add(rb.mesh(cachedGeo('r_qrim', () => new THREE.TorusGeometry(0.102, 0.018, 6, 12)), bronzeAccent, [0, 0.32, 0], [Math.PI * 0.5, 0, 0]));
-  const arrowShaftGeo = cachedGeo('r_qshaft', () => new THREE.CylinderGeometry(0.012, 0.012, 0.34, 5));
-  const fletchGeo = cachedGeo('r_fletch', () => new THREE.ConeGeometry(0.036, 0.11, 3));
-  for (let i = 0; i < 5; i++) {
-    const ox = Math.cos(i * 1.25) * 0.045;
-    const oz = Math.sin(i * 1.25) * 0.045;
-    quiver.add(rb.mesh(arrowShaftGeo, bronzeAccent, [ox, 0.42, oz]));
-    quiver.add(rb.mesh(fletchGeo, emeraldGlow, [ox, 0.56, oz], [Math.PI, 0, 0], undefined, false));
-  }
-  rb.body.add(quiver);
+  // Layered Priest Robe Torso + Bone-Gold Rib Collar Crest
+  rb.body.add(rb.mesh(cachedGeo('s_torso', () => new THREE.CylinderGeometry(0.36, 0.25, 0.72, 9)), obsidianViolet, [0, 1.42, 0], undefined, [1.08, 1, 0.80]));
+  // Ornate V-stole & glowing soul-pact chest medallion
+  rb.body.add(rb.mesh(cachedGeo('s_vtrim', () => new THREE.ConeGeometry(0.30, 0.54, 4)), boneGold, [0, 1.48, 0.22], [Math.PI, Math.PI * 0.25, 0], [1, 1, 0.26]));
+  rb.body.add(rb.mesh(cachedGeo('s_chest_orb', () => new THREE.OctahedronGeometry(0.10, 0)), emeraldSpirit, [0, 1.56, 0.30], undefined, [0.92, 1.32, 0.52], false));
 
-  // Flowing Forest-Shadow Hunter Cloak & Layered Leather Shoulder Mantle
-  rb.body.add(rb.mesh(cachedGeo('r_mantle_col', () => new THREE.CylinderGeometry(0.26, 0.48, 0.26, 8, 1, true)), obsidianLeather, [0, 1.72, -0.02], [0.06, Math.PI / 8, 0]));
-  rb.body.add(rb.mesh(cachedGeo('r_mantle_trim', () => new THREE.TorusGeometry(0.46, 0.026, 6, 14)), bronzeAccent, [0, 1.60, -0.02], [Math.PI * 0.5 + 0.06, 0, 0]));
+  // High Ritual Shoulder Mantle & Carved Bone Collar
+  rb.body.add(rb.mesh(cachedGeo('s_collar', () => new THREE.CylinderGeometry(0.40, 0.26, 0.34, 9, 1, true, Math.PI * 0.25, Math.PI * 1.5)), shadowVelvet, [0, 1.88, -0.02], [-0.14, Math.PI, 0]));
+  rb.body.add(rb.mesh(cachedGeo('s_collar_trim', () => new THREE.TorusGeometry(0.39, 0.028, 6, 14, Math.PI * 1.45)), boneGold, [0, 2.02, -0.05], [Math.PI * 0.5 - 0.14, 0, Math.PI * 0.28]));
 
+  // Articulated 2-Segment Flowing Dark-Violet Cape with Emerald Rune Hem
   const capePivot = new THREE.Group();
-  capePivot.position.set(0, 1.72, -0.24);
-  capePivot.add(rb.mesh(cachedGeo('r_cloak_l', () => createCapeGeo(0.46, 0.58, 1.24)), emeraldLeather, [0.18, 0, 0], [0.16, 0, -0.08]));
-  capePivot.add(rb.mesh(cachedGeo('r_cloak_r', () => createCapeGeo(0.42, 0.54, 1.14)), obsidianLeather, [-0.16, 0, -0.02], [0.20, 0, 0.09]));
+  capePivot.position.set(0, 1.76, -0.26);
+  capePivot.add(rb.mesh(cachedGeo('s_cape_u', () => createCapeGeo(0.76, 0.90, 0.74)), shadowVelvet, [0, 0, 0], [0.16, 0, 0]));
+  const capeTail = new THREE.Group();
+  capeTail.position.set(0, -0.70, -0.11);
+  capeTail.add(rb.mesh(cachedGeo('s_cape_l', () => createCapeGeo(0.86, 1.12, 0.74)), obsidianViolet, [0, 0, 0], [0.08, 0, 0]));
+  capeTail.add(rb.mesh(cachedGeo('s_cape_trim', () => new THREE.BoxGeometry(0.96, 0.048, 0.055)), emeraldSpirit, [0, -0.68, 0.03], undefined, undefined, false));
+  capePivot.add(capeTail);
   rb.body.add(capePivot);
 
-  // Dramatic Pointed Dark-Forest Cowl/Hood Overhanging Shadowed Face + Glowing Emerald Eyes
+  // Sculpted Pointed Ritual Cowl/Hood + Horned Bone-Gold Brow Diadem + Emerald-Cyan Eyes!
   const head = new THREE.Group();
-  head.position.set(0, 1.82, 0.02);
-  const faceVoid = rb.mat(0x070b0d, { roughness: 0.96, metalness: 0.0 });
-  head.add(rb.mesh(cachedGeo('r_face', () => new THREE.SphereGeometry(0.15, 9, 7)), faceVoid, [0, 0.16, 0.03]));
-  // Layered dark leather neck cowl & face mask
-  head.add(rb.mesh(cachedGeo('r_scarf', () => new THREE.TorusGeometry(0.20, 0.072, 7, 14)), obsidianLeather, [0, 0.05, 0.02], [Math.PI * 0.5, 0, 0]));
-
-  // Sculpted angular pointed cowl (NOT a round ball!)
-  const cowlShellGeo = cachedGeo('r_cowl_shell', () => new THREE.ConeGeometry(0.26, 0.46, 6));
-  head.add(rb.mesh(cowlShellGeo, emeraldLeather, [0, 0.30, -0.02], [-0.42, Math.PI / 6, 0], [1.05, 1.0, 1.18]));
-  // Sharp overhanging triangular brow peak + gilded hood rim
-  const browPeakGeo = cachedGeo('r_hood_peak', () => new THREE.ConeGeometry(0.19, 0.34, 4));
-  head.add(rb.mesh(browPeakGeo, obsidianLeather, [0, 0.28, 0.15], [1.18, Math.PI * 0.25, 0], [1.22, 1.0, 0.55]));
-  head.add(rb.mesh(cachedGeo('r_hood_rim', () => new THREE.TorusGeometry(0.21, 0.022, 6, 12, Math.PI * 1.1)), bronzeAccent, [0, 0.24, 0.10], [0.35, 0, -0.15]));
-  // Swept pointed dark-forest hood tail trailing back
-  const hoodTailGeo = cachedGeo('r_hood_tail', () =>
+  head.position.set(0, 1.86, 0.02);
+  const faceVoid = rb.mat(0x07060e, { roughness: 0.96, metalness: 0.0 });
+  head.add(rb.mesh(cachedGeo('s_face', () => new THREE.SphereGeometry(0.155, 9, 8)), faceVoid, [0, 0.16, 0.03]));
+  // Angular pointed ritual hood shell + overhanging gothic brow peak
+  head.add(rb.mesh(cachedGeo('s_cowl', () => new THREE.ConeGeometry(0.27, 0.48, 6)), obsidianViolet, [0, 0.30, -0.02], [-0.38, Math.PI / 6, 0], [1.06, 1.02, 1.20]));
+  head.add(rb.mesh(cachedGeo('s_peak', () => new THREE.ConeGeometry(0.19, 0.34, 4)), shadowVelvet, [0, 0.28, 0.16], [1.18, Math.PI * 0.25, 0], [1.22, 1.0, 0.56]));
+  // Swept pointed hood tail
+  const sHoodTail = cachedGeo('s_hood_tail', () =>
     createTaperedCurveGeometry(
       [
-        new THREE.Vector3(0, 0.36, -0.04),
-        new THREE.Vector3(0, 0.38, -0.24),
-        new THREE.Vector3(0, 0.22, -0.46),
+        new THREE.Vector3(0, 0.38, -0.04),
+        new THREE.Vector3(0, 0.42, -0.24),
+        new THREE.Vector3(0, 0.26, -0.48),
       ],
       0.16,
       0.018,
@@ -1265,84 +1274,157 @@ function buildRangerHero(): { rig: AnimatedRig; extras: HeroExtras } {
       6,
     ),
   );
-  head.add(rb.mesh(hoodTailGeo, emeraldLeather));
+  head.add(rb.mesh(sHoodTail, obsidianViolet));
 
-  // Glowing piercing emerald ranger eyes beneath the overhanging hood brim
-  const eyeGeo = cachedGeo('r_eye', () => new THREE.BoxGeometry(0.062, 0.028, 0.035));
-  head.add(rb.mesh(eyeGeo, emeraldGlow, [0.064, 0.175, 0.175], [0, 0, -0.16], undefined, false));
-  head.add(rb.mesh(eyeGeo, emeraldGlow, [-0.064, 0.175, 0.175], [0, 0, 0.16], undefined, false));
+  // Horned Bone-Gold Brow Diadem!
+  head.add(rb.mesh(cachedGeo('s_diadem', () => new THREE.TorusGeometry(0.20, 0.028, 6, 14, Math.PI * 1.1)), boneGold, [0, 0.27, 0.07], [0.28, 0, -0.15]));
+  head.add(rb.mesh(cachedGeo('s_diadem_gem', () => new THREE.OctahedronGeometry(0.056, 0)), emeraldSpirit, [0, 0.32, 0.24], undefined, undefined, false));
+  const diademHornL = cachedGeo('s_dhorn_L', () =>
+    createTaperedCurveGeometry(
+      [
+        new THREE.Vector3(0.14, 0.32, 0.12),
+        new THREE.Vector3(0.29, 0.48, 0.08),
+        new THREE.Vector3(0.26, 0.68, -0.04),
+      ],
+      0.046,
+      0.010,
+      10,
+      6,
+    ),
+  );
+  const diademHornR = cachedGeo('s_dhorn_R', () =>
+    createTaperedCurveGeometry(
+      [
+        new THREE.Vector3(-0.14, 0.32, 0.12),
+        new THREE.Vector3(-0.29, 0.48, 0.08),
+        new THREE.Vector3(-0.26, 0.68, -0.04),
+      ],
+      0.046,
+      0.010,
+      10,
+      6,
+    ),
+  );
+  head.add(rb.mesh(diademHornL, carvedBone));
+  head.add(rb.mesh(diademHornR, carvedBone));
+
+  // Piercing Glowing Emerald-Cyan Eyes
+  const eyeGeo = cachedGeo('s_eye', () => new THREE.BoxGeometry(0.062, 0.028, 0.036));
+  head.add(rb.mesh(eyeGeo, emeraldSpirit, [0.064, 0.18, 0.18], [0, 0, -0.14], undefined, false));
+  head.add(rb.mesh(eyeGeo, emeraldSpirit, [-0.064, 0.18, 0.18], [0, 0, 0.14], undefined, false));
   rb.body.add(head);
 
-  // Arms (Asymmetrical Shadow-Steel Pauldron on Left Bow-Arm!)
-  const armGeo = cachedGeo('r_arm', () => new THREE.CylinderGeometry(0.095, 0.082, 0.58, 8));
-  const gloveGeo = cachedGeo('r_glove', () => new THREE.BoxGeometry(0.12, 0.14, 0.14));
+  // Floating Grimoire (悬浮冥界魔典) orbiting & bobbing beside Summoner's left shoulder!
+  const summonerGrimoire = new THREE.Group();
+  summonerGrimoire.position.set(0.66, 1.88, 0.20);
+  summonerGrimoire.rotation.set(0.32, -0.45, -0.12);
+  // Spine + Open Dark-Leather Book Covers + Cream Pages + Glowing Emerald Rune Pages!
+  summonerGrimoire.add(rb.mesh(cachedGeo('s_bk_spine', () => new THREE.CylinderGeometry(0.035, 0.035, 0.38, 6)), boneGold, [0, 0, 0]));
+  // Left open half
+  const coverHalfGeo = cachedGeo('s_bk_cov', () => new THREE.BoxGeometry(0.26, 0.38, 0.032));
+  const pageHalfGeo = cachedGeo('s_bk_pg', () => new THREE.BoxGeometry(0.23, 0.34, 0.038));
+  const runePageGeo = cachedGeo('s_bk_rpg', () => new THREE.BoxGeometry(0.18, 0.26, 0.012));
+  summonerGrimoire.add(rb.mesh(coverHalfGeo, darkLeather, [0.13, 0, 0.04], [0, -0.38, 0]));
+  summonerGrimoire.add(rb.mesh(pageHalfGeo, parchmentMat, [0.12, 0, 0.065], [0, -0.38, 0]));
+  summonerGrimoire.add(rb.mesh(runePageGeo, grimoirePageMat, [0.12, 0, 0.088], [0, -0.38, 0], undefined, false));
+  // Right open half
+  summonerGrimoire.add(rb.mesh(coverHalfGeo, darkLeather, [-0.13, 0, 0.04], [0, 0.38, 0]));
+  summonerGrimoire.add(rb.mesh(pageHalfGeo, parchmentMat, [-0.12, 0, 0.065], [0, 0.38, 0]));
+  summonerGrimoire.add(rb.mesh(runePageGeo, grimoirePageMat, [-0.12, 0, 0.088], [0, 0.38, 0], undefined, false));
+  // Floating arcane spirit sigil hovering just above the open pages
+  summonerGrimoire.add(rb.mesh(cachedGeo('s_bk_sigil', () => new THREE.OctahedronGeometry(0.072, 0)), runeViolet, [0, 0.04, 0.22], undefined, [1, 1.3, 0.6], false));
+  rb.body.add(summonerGrimoire);
+
+  // Arms with Ritual Bone-Trimmed Pauldrons & Bell Sleeves
+  const sleeveGeo = cachedGeo('s_sleeve', () => new THREE.CylinderGeometry(0.098, 0.155, 0.56, 8));
+  const handGeo = cachedGeo('s_hand', () => new THREE.SphereGeometry(0.075, 7, 6));
 
   const leftArm = new THREE.Group();
-  leftArm.position.set(0.39, 1.66, 0);
-  leftArm.add(buildSpikedPauldron(rb, darkIron, bronzeAccent, darkIron, 1, 1.12, true));
-  leftArm.add(rb.mesh(armGeo, obsidianLeather, [0.04, -0.32, 0.06], [-0.35, 0, 0.08]));
-  leftArm.add(rb.mesh(gloveGeo, darkIron, [0.06, -0.60, 0.18]));
+  leftArm.position.set(0.42, 1.66, 0);
+  leftArm.add(buildSpikedPauldron(rb, obsidianViolet, boneGold, carvedBone, 1, 1.02, true));
+  leftArm.add(rb.mesh(sleeveGeo, obsidianViolet, [0.05, -0.34, 0.04], [-0.24, 0, 0.12]));
+  leftArm.add(rb.mesh(handGeo, boneGold, [0.09, -0.64, 0.12]));
+  // Spirit flame hovering over left summoning palm
+  leftArm.add(rb.mesh(cachedGeo('s_palm_orb', () => new THREE.OctahedronGeometry(0.082, 0)), emeraldSpirit, [0.10, -0.58, 0.26], undefined, undefined, false));
   rb.body.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(-0.39, 1.66, 0);
-  // Leather shoulder guard + emerald brooch on draw arm
-  rightArm.add(rb.mesh(cachedGeo('r_strap_pad', () => new THREE.BoxGeometry(0.26, 0.12, 0.28)), obsidianLeather, [-0.03, 0.04, 0], [0, 0, 0.32]));
-  rightArm.add(rb.mesh(cachedGeo('r_sbrooch', () => new THREE.OctahedronGeometry(0.055, 0)), emeraldGlow, [-0.04, 0.08, 0.14], undefined, undefined, false));
-  rightArm.add(rb.mesh(armGeo, obsidianLeather, [-0.04, -0.32, 0.06], [-0.35, 0, -0.08]));
-  rightArm.add(rb.mesh(gloveGeo, darkIron, [-0.06, -0.60, 0.18]));
+  rightArm.position.set(-0.42, 1.66, 0);
+  rightArm.add(buildSpikedPauldron(rb, obsidianViolet, boneGold, carvedBone, -1, 1.02, true));
+  rightArm.add(rb.mesh(sleeveGeo, obsidianViolet, [-0.05, -0.34, 0.04], [-0.22, 0, -0.12]));
+  rightArm.add(rb.mesh(handGeo, boneGold, [-0.09, -0.64, 0.12]));
   rb.body.add(rightArm);
 
-  // Larger Gleaming Curved Elven/Shadow Recurve Longbow (~1.92m tip-to-tip)
+  // Tall Bone & Emerald Soul Scepter / Staff in weaponPivot (right hand)
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(0.06, -0.58, 0.26);
-  weaponPivot.rotation.set(0.15, 0, 0.18);
+  weaponPivot.position.set(-0.09, -0.62, 0.15);
+  weaponPivot.rotation.set(0.24, 0, 0.06);
 
-  const bowLimbsGeo = cachedGeo('r_recurve_bow_v2', () =>
+  const scepterShaftGeo = cachedGeo('s_staff_shaft', () =>
     createTaperedCurveGeometry(
       [
-        new THREE.Vector3(0, -0.96, -0.34),
-        new THREE.Vector3(0, -0.68, 0.04),
-        new THREE.Vector3(0, -0.28, 0.20),
-        new THREE.Vector3(0, 0.0, 0.10),
-        new THREE.Vector3(0, 0.28, 0.20),
-        new THREE.Vector3(0, 0.68, 0.04),
-        new THREE.Vector3(0, 0.96, -0.34),
+        new THREE.Vector3(0, -0.92, 0),
+        new THREE.Vector3(-0.02, -0.20, 0.02),
+        new THREE.Vector3(0.03, 0.50, -0.02),
+        new THREE.Vector3(-0.03, 1.06, 0.04),
+        new THREE.Vector3(0, 1.36, 0.06),
       ],
-      0.044,
-      0.044,
-      24,
-      8,
+      0.040,
+      0.056,
+      16,
+      7,
     ),
   );
-  weaponPivot.add(rb.mesh(bowLimbsGeo, darkIron));
-  // Gleaming gilded limb accents & glowing elven recurve tips
-  const tipGeo = cachedGeo('r_bowtip_v2', () => new THREE.OctahedronGeometry(0.072, 0));
-  weaponPivot.add(rb.mesh(tipGeo, emeraldGlow, [0, 0.96, -0.34], undefined, [0.85, 1.4, 0.85], false));
-  weaponPivot.add(rb.mesh(tipGeo, emeraldGlow, [0, -0.96, -0.34], undefined, [0.85, 1.4, 0.85], false));
-  weaponPivot.add(rb.mesh(cachedGeo('r_bowgrip', () => new THREE.CylinderGeometry(0.056, 0.056, 0.26, 7)), bronzeAccent, [0, 0, 0.10]));
-  weaponPivot.add(rb.mesh(cachedGeo('r_bowguard', () => new THREE.BoxGeometry(0.07, 0.34, 0.10)), bronzeAccent, [0, 0, 0.17]));
+  weaponPivot.add(rb.mesh(scepterShaftGeo, darkLeather));
+  // Bone-gold ritual shaft rings
+  const ringGeo = cachedGeo('s_sring', () => new THREE.TorusGeometry(0.066, 0.018, 6, 12));
+  weaponPivot.add(rb.mesh(ringGeo, boneGold, [0, 0.55, -0.01], [Math.PI * 0.5, 0, 0]));
+  weaponPivot.add(rb.mesh(ringGeo, boneGold, [0, 1.18, 0.04], [Math.PI * 0.5, 0, 0]));
 
-  // Bright Glowing Energy Bowstring
-  const stringGeo = cachedGeo('r_string_v2', () => new THREE.CylinderGeometry(0.014, 0.014, 1.90, 6));
-  weaponPivot.add(rb.mesh(stringGeo, emeraldGlow, [0, 0, -0.33], undefined, undefined, false));
+  // Carved Miniature Ivory Skull at Scepter Crown cradling Pulsing Emerald Spirit Orb!
+  weaponPivot.add(rb.mesh(cachedGeo('s_sk_head', () => new THREE.SphereGeometry(0.145, 9, 8)), carvedBone, [0, 1.44, 0.06], undefined, [0.95, 1.08, 1.04]));
+  weaponPivot.add(rb.mesh(cachedGeo('s_sk_jaw', () => new THREE.BoxGeometry(0.14, 0.08, 0.13)), carvedBone, [0, 1.32, 0.10]));
+  const skEyeGeo = cachedGeo('s_sk_eye', () => new THREE.SphereGeometry(0.028, 6, 6));
+  weaponPivot.add(rb.mesh(skEyeGeo, emeraldSpirit, [0.05, 1.45, 0.19], undefined, undefined, false));
+  weaponPivot.add(rb.mesh(skEyeGeo, emeraldSpirit, [-0.05, 1.45, 0.19], undefined, undefined, false));
 
-  // Drawn Luminous Energy Arrow with Glowing Broadhead & Fletching
-  const rangerArrow = new THREE.Group();
-  rangerArrow.position.set(0, 0, 0.02);
-  const energyShaft = cachedGeo('r_earrow_shaft_v2', () => new THREE.CylinderGeometry(0.022, 0.022, 1.08, 6));
-  const energyHead = cachedGeo('r_earrow_head_v2', () => new THREE.ConeGeometry(0.072, 0.26, 4));
-  const energyFletch = cachedGeo('r_earrow_fletch', () => new THREE.ConeGeometry(0.058, 0.18, 3));
-  rangerArrow.add(rb.mesh(energyShaft, emeraldGlow, [0, 0, 0.22], [Math.PI * 0.5, 0, 0], undefined, false));
-  rangerArrow.add(rb.mesh(energyHead, emeraldGlow, [0, 0, 0.78], [Math.PI * 0.5, 0, 0], undefined, false));
-  rangerArrow.add(rb.mesh(energyFletch, emeraldGlow, [0, 0, -0.28], [Math.PI * 0.5, 0, 0], undefined, false));
-  weaponPivot.add(rangerArrow);
+  // Curved bone antlers rising from skull to cradle the emerald spirit orb
+  const cradleHornL = cachedGeo('s_chorn_L', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(0.10, 1.52, 0.06), new THREE.Vector3(0.28, 1.72, 0.06), new THREE.Vector3(0.16, 1.98, 0.06)],
+      0.042,
+      0.012,
+      10,
+      6,
+    ),
+  );
+  const cradleHornR = cachedGeo('s_chorn_R', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(-0.10, 1.52, 0.06), new THREE.Vector3(-0.28, 1.72, 0.06), new THREE.Vector3(-0.16, 1.98, 0.06)],
+      0.042,
+      0.012,
+      10,
+      6,
+    ),
+  );
+  weaponPivot.add(rb.mesh(cradleHornL, carvedBone));
+  weaponPivot.add(rb.mesh(cradleHornR, carvedBone));
 
-  // Weapon Enhancement Glow Aura along bow limbs
+  // Pulsing Emerald Spirit Orb + Orbiting Soul Shards
+  const summonerOrb = new THREE.Group();
+  summonerOrb.position.set(0, 1.78, 0.06);
+  summonerOrb.add(rb.mesh(cachedGeo('s_orb_core', () => new THREE.OctahedronGeometry(0.175, 0)), emeraldSpirit, undefined, undefined, [0.95, 1.25, 0.95], false));
+  summonerOrb.add(rb.mesh(cachedGeo('s_orb_ring', () => new THREE.TorusGeometry(0.25, 0.018, 6, 18)), runeViolet, undefined, [Math.PI * 0.38, 0, 0], undefined, false));
+  const orbShardGeo = cachedGeo('s_orb_shard', () => new THREE.OctahedronGeometry(0.055, 0));
+  summonerOrb.add(rb.mesh(orbShardGeo, emeraldSpirit, [0.27, 0.05, 0], undefined, undefined, false));
+  summonerOrb.add(rb.mesh(orbShardGeo, runeViolet, [-0.27, -0.05, 0], undefined, undefined, false));
+  weaponPivot.add(summonerOrb);
+
+  // Weapon Enhancement Glow Aura (+1/+4/+7/+10 compatible!)
   const weaponGlowMesh = new THREE.Group();
   const weaponGlowMat = new THREE.MeshStandardMaterial({
-    color: 0x52ff9b,
-    emissive: 0x22e87d,
+    color: 0x42ffc8,
+    emissive: 0x1ee8a6,
     emissiveIntensity: 1.9,
     transparent: true,
     opacity: 0.45,
@@ -1351,24 +1433,24 @@ function buildRangerHero(): { rig: AnimatedRig; extras: HeroExtras } {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const bowGlow = new THREE.Mesh(bowLimbsGeo, weaponGlowMat);
-  bowGlow.scale.set(1.85, 1.04, 1.55);
-  bowGlow.castShadow = false;
-  weaponGlowMesh.add(bowGlow);
+  const scepterHalo = new THREE.Mesh(cachedGeo('s_staff_glow', () => new THREE.IcosahedronGeometry(0.32, 1)), weaponGlowMat);
+  scepterHalo.position.set(0, 1.78, 0.06);
+  scepterHalo.castShadow = false;
+  weaponGlowMesh.add(scepterHalo);
   weaponGlowMesh.visible = false;
   weaponPivot.add(weaponGlowMesh);
 
-  leftArm.add(weaponPivot);
+  rightArm.add(weaponPivot);
 
   const { group: divineHalo } = buildDivineHalo();
-  divineHalo.position.set(0, 1.84, -0.34);
+  divineHalo.position.set(0, 1.88, -0.34);
   rb.body.add(divineHalo);
 
-  const { group: auraRing, materials: auraMats } = createRuneAuraRing(1.05, 0x3dd68c, false);
+  const { group: auraRing, materials: auraMats } = createRuneAuraRing(1.08, 0x38ffc4, false);
   auraRing.visible = false;
   rb.root.add(auraRing);
 
-  const rig = rb.finalize(2.28, {
+  const rig = rb.finalize(2.36, {
     head,
     leftArm,
     rightArm,
@@ -1389,7 +1471,10 @@ function buildRangerHero(): { rig: AnimatedRig; extras: HeroExtras } {
       divineHalo,
       auraRing,
       auraMats,
-      rangerArrow,
+      summonerGrimoire,
+      summonerOrb,
+      summonerPageMat: grimoirePageMat,
+      capeTail,
     },
   };
 }
@@ -1451,7 +1536,7 @@ export function createHeroRig(classId: HeroClassId): HeroRigController {
       ? buildWarriorHero()
       : classId === 'mage'
         ? buildMageHero()
-        : buildRangerHero();
+        : buildSummonerHero();
 
   const { rig, extras } = built;
   const statusTracker: StatusTracker = { dirty: false };
@@ -1525,29 +1610,32 @@ export function createHeroRig(classId: HeroClassId): HeroRigController {
             extras.mageOrb.scale.setScalar(sc);
           }
         } else {
-          // Ranger bow draw & release! Counter-rotate bow pivot so arrow aims dead-level along +Z
-          const draw = p < 0.55 ? p / 0.55 : Math.max(0, 1 - (p - 0.55) / 0.45);
-          bodyYaw = 0.52 * draw;
-          lArmX = -1.35 * draw;
-          lArmZ = 0.16 * draw;
-          rArmX = -1.24 * draw;
-          rArmZ = -0.42 * draw;
-          if (rig.weaponPivot) {
-            rig.weaponPivot.rotation.x = 0.15 + 1.35 * draw;
+          // Summoner ritual cast & summoning gesture: raises Soul Scepter aloft while floating Grimoire flares!
+          const cast = Math.sin(p * Math.PI);
+          rArmX = -2.18 * cast;
+          rArmZ = -0.32 * cast;
+          lArmX = -1.35 * cast;
+          lArmZ = 0.28 * cast;
+          bodyYaw = -0.26 * cast;
+          if (extras.summonerOrb) {
+            extras.summonerOrb.scale.setScalar(1 + cast * 0.62);
           }
-          if (extras.rangerArrow) {
-            extras.rangerArrow.position.z = 0.02 - draw * 0.28;
-            extras.rangerArrow.visible = p < 0.72;
+          if (extras.summonerGrimoire) {
+            extras.summonerGrimoire.scale.setScalar(1 + cast * 0.34);
+            extras.summonerGrimoire.position.set(0.68 + cast * 0.14, 1.92 + cast * 0.28, 0.24 + cast * 0.22);
+          }
+          if (extras.summonerPageMat) {
+            extras.summonerPageMat.emissiveIntensity = 2.0 + cast * 1.6;
           }
         }
       } else {
         if (extras.mageOrb) extras.mageOrb.scale.setScalar(1);
-        if (classId === 'ranger' && rig.weaponPivot) {
-          rig.weaponPivot.rotation.x = 0.15;
+        if (extras.summonerOrb) extras.summonerOrb.scale.setScalar(1);
+        if (extras.summonerGrimoire) {
+          extras.summonerGrimoire.scale.setScalar(1);
         }
-        if (extras.rangerArrow) {
-          extras.rangerArrow.position.z = 0.02;
-          extras.rangerArrow.visible = true;
+        if (extras.summonerPageMat) {
+          extras.summonerPageMat.emissiveIntensity = 1.9 + 0.35 * Math.sin(time * 4.2);
         }
       }
 
@@ -1593,6 +1681,22 @@ export function createHeroRig(classId: HeroClassId): HeroRigController {
       if (extras.mageSigil) {
         extras.mageSigil.rotation.z = time * 1.4;
         extras.mageSigil.position.y = 1.86 + Math.sin(time * 2.5) * 0.05;
+      }
+
+      // Summoner ambient orbiting Soul Orb & bobbing Floating Grimoire
+      if (extras.summonerOrb) {
+        extras.summonerOrb.rotation.y = time * 2.6;
+        extras.summonerOrb.rotation.z = Math.sin(time * 1.9) * 0.28;
+      }
+      if (extras.summonerGrimoire && player.attackAnim <= 0) {
+        const orbitAng = time * 1.15;
+        extras.summonerGrimoire.position.set(
+          0.66 + Math.cos(orbitAng) * 0.08,
+          1.88 + Math.sin(time * 2.8) * 0.10,
+          0.20 + Math.sin(orbitAng) * 0.08,
+        );
+        extras.summonerGrimoire.rotation.y = -0.45 + Math.sin(time * 1.6) * 0.24;
+        extras.summonerGrimoire.rotation.x = 0.32 + Math.cos(time * 2.2) * 0.08;
       }
 
       // Weapon Enhancement Glow Tiers
@@ -3289,22 +3393,339 @@ export function createNpcRig(npc: NpcEntity): NpcRigController {
 }
 
 // ---------------------------------------------------------------------------
-// 4. SPECTRAL SPIRIT WOLF SUMMON (createSummonRig)
+// 4. 3 DISTINCT 3D SUMMONS (createSummonRig: wolf / skeleton_guard / infernal_golem)
 // ---------------------------------------------------------------------------
-export function createSummonRig(): {
+function buildSkeletonGuardSummon(): {
+  rig: AnimatedRig;
+  coreMat: THREE.MeshStandardMaterial;
+  auraRing: THREE.Group;
+} {
+  const rb = new RigBuilder();
+  const bone = rb.mat(0xe2dac6, { roughness: 0.58, metalness: 0.10 });
+  const verdigrisSteel = rb.mat(0x284d46, { metalness: 0.80, roughness: 0.34 });
+  const tarnishedTrim = rb.mat(0x52b898, { metalness: 0.85, roughness: 0.28 });
+  const cloth = rb.mat(0x193832, { roughness: 0.84, metalness: 0.08, side: THREE.DoubleSide });
+  const spiritEmerald = rb.mat(0x4affc4, {
+    emissive: 0x20e6a4,
+    emissiveIntensity: 2.35,
+    roughness: 0.15,
+    metalness: 0.12,
+  });
+
+  // Articulated Skeletal Legs (hips at y = 0.88)
+  const makeLeg = (x: number): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(x, 0.88, 0);
+    leg.add(rb.mesh(cachedGeo('sg_femur', () => new THREE.CylinderGeometry(0.054, 0.048, 0.40, 6)), bone, [0, -0.20, 0]));
+    leg.add(rb.mesh(cachedGeo('sg_knee', () => new THREE.OctahedronGeometry(0.075, 0)), tarnishedTrim, [0, -0.42, 0.04]));
+    leg.add(rb.mesh(cachedGeo('sg_tibia', () => new THREE.CylinderGeometry(0.050, 0.044, 0.38, 6)), bone, [0, -0.64, 0]));
+    leg.add(rb.mesh(cachedGeo('sg_boot', () => new THREE.BoxGeometry(0.14, 0.10, 0.26)), verdigrisSteel, [0, -0.83, 0.05]));
+    rb.body.add(leg);
+    return leg;
+  };
+  const leftLeg = makeLeg(0.16);
+  const rightLeg = makeLeg(-0.16);
+
+  // Pelvis + Emerald-Trimmed Loincloth
+  rb.body.add(rb.mesh(cachedGeo('sg_pelvis', () => new THREE.BoxGeometry(0.42, 0.17, 0.24)), bone, [0, 0.94, 0]));
+  rb.body.add(rb.mesh(cachedGeo('sg_loin', () => createCapeGeo(0.26, 0.32, 0.50)), cloth, [0, 0.90, 0.14], [0.06, 0, 0]));
+
+  // Exposed Spine, 4 Curved Ivory Ribs & Glowing Spectral Emerald Ribcage Flame
+  rb.body.add(rb.mesh(cachedGeo('sg_spine', () => new THREE.CylinderGeometry(0.056, 0.056, 0.70, 6)), bone, [0, 1.32, -0.05]));
+  rb.body.add(rb.mesh(cachedGeo('sg_core', () => new THREE.OctahedronGeometry(0.14, 0)), spiritEmerald, [0, 1.36, 0.03], undefined, [0.9, 1.35, 0.8], false));
+  const ribGeo = cachedGeo('sg_rib', () => new THREE.TorusGeometry(0.22, 0.032, 6, 12, Math.PI * 1.44));
+  for (let i = 0; i < 4; i++) {
+    const s = 0.84 + (i === 1 || i === 2 ? 0.24 : 0.04);
+    rb.body.add(rb.mesh(ribGeo, bone, [0, 1.18 + i * 0.12, 0.02], [Math.PI * 0.5, 0, Math.PI * 0.78], [s, 0.80, 1]));
+  }
+  rb.body.add(rb.mesh(cachedGeo('sg_clav', () => new THREE.BoxGeometry(0.62, 0.065, 0.085)), bone, [0, 1.62, 0.02]));
+
+  // Sculpted Skull + Tarnished Spectral-Emerald Helm Crest + Glowing Eyes
+  const head = new THREE.Group();
+  head.position.set(0, 1.66, 0.02);
+  head.add(rb.mesh(cachedGeo('sg_skull', () => new THREE.SphereGeometry(0.18, 10, 8)), bone, [0, 0.20, 0], undefined, [0.94, 1.06, 1.04]));
+  head.add(rb.mesh(cachedGeo('sg_jaw', () => new THREE.BoxGeometry(0.18, 0.10, 0.17)), bone, [0, 0.06, 0.06]));
+  // Tarnished spectral-emerald helm cap & central crest
+  head.add(rb.mesh(cachedGeo('sg_helm_cap', () => new THREE.SphereGeometry(0.20, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.52)), verdigrisSteel, [0, 0.24, -0.01]));
+  head.add(rb.mesh(cachedGeo('sg_helm_crest', () => new THREE.BoxGeometry(0.055, 0.18, 0.40)), tarnishedTrim, [0, 0.42, -0.02], [-0.15, 0, 0]));
+  const eyeGeo = cachedGeo('sg_eye', () => new THREE.SphereGeometry(0.032, 6, 6));
+  head.add(rb.mesh(eyeGeo, spiritEmerald, [0.068, 0.19, 0.17], undefined, undefined, false));
+  head.add(rb.mesh(eyeGeo, spiritEmerald, [-0.068, 0.19, 0.17], undefined, undefined, false));
+  rb.body.add(head);
+
+  // Arms + Tarnished Spectral-Emerald Pauldrons + Glowing Emerald-Rimmed Kite Shield + Bone Broadsword
+  const boneArmGeo = cachedGeo('sg_arm', () => new THREE.CylinderGeometry(0.048, 0.042, 0.56, 6));
+
+  const leftArm = new THREE.Group();
+  leftArm.position.set(0.36, 1.58, 0);
+  leftArm.add(buildSpikedPauldron(rb, verdigrisSteel, tarnishedTrim, spiritEmerald, 1, 0.96, true));
+  leftArm.add(rb.mesh(boneArmGeo, bone, [0.04, -0.28, 0.05], [-0.28, 0, 0.08]));
+  // Glowing Emerald-Rimmed Kite Shield
+  const shieldGroup = new THREE.Group();
+  shieldGroup.position.set(0.16, -0.44, 0.20);
+  shieldGroup.rotation.set(-0.10, 0.46, 0);
+  shieldGroup.add(rb.mesh(createShieldGeo(0.56, 0.80, false), verdigrisSteel));
+  shieldGroup.add(rb.mesh(cachedGeo('sg_sh_rune', () => new THREE.OctahedronGeometry(0.11, 0)), spiritEmerald, [0, 0.06, 0.05], undefined, [0.85, 1.5, 0.35], false));
+  shieldGroup.add(rb.mesh(cachedGeo('sg_sh_bar', () => new THREE.BoxGeometry(0.38, 0.045, 0.07)), spiritEmerald, [0, 0.20, 0.04], undefined, undefined, false));
+  leftArm.add(shieldGroup);
+  rb.body.add(leftArm);
+
+  const rightArm = new THREE.Group();
+  rightArm.position.set(-0.36, 1.58, 0);
+  rightArm.add(buildSpikedPauldron(rb, verdigrisSteel, tarnishedTrim, spiritEmerald, -1, 0.96, true));
+  rightArm.add(rb.mesh(boneArmGeo, bone, [-0.04, -0.28, 0.05], [-0.28, 0, -0.08]));
+  // Bone Broadsword with Glowing Emerald Rune Edge
+  const weaponPivot = new THREE.Group();
+  weaponPivot.position.set(-0.05, -0.56, 0.14);
+  weaponPivot.rotation.set(Math.PI * 0.42, 0, 0);
+  weaponPivot.add(rb.mesh(cachedGeo('sg_guard', () => new THREE.BoxGeometry(0.34, 0.068, 0.078)), tarnishedTrim, [0, 0.03, 0]));
+  weaponPivot.add(rb.mesh(createSwordBladeGeo(1.04, 0.17, 0.032), bone, [0, 0.07, 0]));
+  weaponPivot.add(rb.mesh(cachedGeo('sg_sw_glow', () => new THREE.BoxGeometry(0.045, 0.78, 0.048)), spiritEmerald, [0, 0.48, 0], undefined, undefined, false));
+  rightArm.add(weaponPivot);
+  rb.body.add(rightArm);
+
+  const { group: auraRing } = createRuneAuraRing(0.92, 0x3effc0, false);
+  rb.root.add(auraRing);
+
+  return {
+    rig: rb.finalize(1.95, { head, leftArm, rightArm, leftLeg, rightLeg, weaponPivot, auraRing }),
+    coreMat: spiritEmerald,
+    auraRing,
+  };
+}
+
+function buildInfernalGolemSummon(): {
+  rig: AnimatedRig;
+  coreMat: THREE.MeshStandardMaterial;
+  orbitGroup: THREE.Group;
+  auraRing: THREE.Group;
+} {
+  const rb = new RigBuilder();
+  const obsidian = rb.mat(0x241b20, { roughness: 0.84, metalness: 0.26, flatShading: true });
+  const darkBasalt = rb.mat(0x161014, { roughness: 0.88, metalness: 0.30, flatShading: true });
+  const hornObsidian = rb.mat(0x120d12, { roughness: 0.32, metalness: 0.65 });
+  // Blazing cracked orange-gold molten chest core (emissiveIntensity: 2.0)
+  const moltenCore = rb.mat(0xff8424, {
+    emissive: 0xff5a12,
+    emissiveIntensity: 2.0,
+    roughness: 0.16,
+    metalness: 0.08,
+  });
+  const fieryEye = rb.mat(0xffdc4d, {
+    emissive: 0xffa014,
+    emissiveIntensity: 2.4,
+    roughness: 0.12,
+  });
+
+  // Heavy Stomping Obsidian Pillar Legs (hips at y = 0.94)
+  const makeLeg = (x: number): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(x, 0.94, 0);
+    leg.add(rb.mesh(cachedGeo('ig_leg', () => new THREE.DodecahedronGeometry(0.34, 0)), obsidian, [0, -0.40, 0], [0.1, 0.3, 0], [0.95, 1.32, 1.02]));
+    leg.add(rb.mesh(cachedGeo('ig_foot', () => new THREE.BoxGeometry(0.54, 0.26, 0.64)), darkBasalt, [0, -0.80, 0.08]));
+    rb.body.add(leg);
+    return leg;
+  };
+  const leftLeg = makeLeg(0.48);
+  const rightLeg = makeLeg(-0.48);
+
+  // Towering Hulking Obsidian Torso + Blazing Cracked Orange-Gold Molten Chest Core!
+  rb.body.add(rb.mesh(cachedGeo('ig_waist', () => new THREE.CylinderGeometry(0.48, 0.42, 0.42, 6)), darkBasalt, [0, 1.08, 0]));
+  rb.body.add(rb.mesh(cachedGeo('ig_core', () => new THREE.OctahedronGeometry(0.54, 1)), moltenCore, [0, 1.62, 0.06], undefined, [1.08, 1.22, 0.95], false));
+  // Dark obsidian cracked rib-slabs framing the blazing magma heart
+  rb.body.add(rb.mesh(cachedGeo('ig_slab_f', () => new THREE.DodecahedronGeometry(0.40, 0)), obsidian, [0.44, 1.82, 0.36], [0.15, 0.4, -0.2], [1.1, 0.88, 0.68]));
+  rb.body.add(rb.mesh(cachedGeo('ig_slab_f', () => new THREE.DodecahedronGeometry(0.40, 0)), obsidian, [-0.44, 1.82, 0.36], [0.15, -0.4, 0.2], [1.1, 0.88, 0.68]));
+  const crackBar = cachedGeo('ig_crack', () => new THREE.BoxGeometry(0.76, 0.075, 0.12));
+  rb.body.add(rb.mesh(crackBar, darkBasalt, [0, 1.68, 0.56], [0, 0, 0.30]));
+  rb.body.add(rb.mesh(crackBar, darkBasalt, [0, 1.50, 0.56], [0, 0, -0.28]));
+  rb.body.add(rb.mesh(cachedGeo('ig_back', () => new THREE.DodecahedronGeometry(0.64, 0)), darkBasalt, [0, 1.80, -0.42], [0.1, 0.2, 0], [1.22, 1.15, 0.72]));
+
+  // Monstrous Horned Obsidian Head with Glowing Fiery Eyes
+  const head = new THREE.Group();
+  head.position.set(0, 2.18, 0.14);
+  head.add(rb.mesh(cachedGeo('ig_head', () => new THREE.DodecahedronGeometry(0.36, 0)), obsidian, [0, 0.24, 0], [0.1, 0.2, 0], [1.06, 1.08, 1.0]));
+  const eyeGeo = cachedGeo('ig_eye', () => new THREE.BoxGeometry(0.14, 0.065, 0.08));
+  head.add(rb.mesh(eyeGeo, fieryEye, [0.13, 0.26, 0.32], [0, 0.16, -0.18], undefined, false));
+  head.add(rb.mesh(eyeGeo, fieryEye, [-0.13, 0.26, 0.32], [0, -0.16, 0.18], undefined, false));
+  const headHornL = cachedGeo('ig_hhorn_L', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(0.20, 0.40, 0.02), new THREE.Vector3(0.46, 0.62, -0.06), new THREE.Vector3(0.38, 0.86, -0.18)],
+      0.085,
+      0.018,
+      10,
+      6,
+    ),
+  );
+  const headHornR = cachedGeo('ig_hhorn_R', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(-0.20, 0.40, 0.02), new THREE.Vector3(-0.46, 0.62, -0.06), new THREE.Vector3(-0.38, 0.86, -0.18)],
+      0.085,
+      0.018,
+      10,
+      6,
+    ),
+  );
+  head.add(rb.mesh(headHornL, hornObsidian));
+  head.add(rb.mesh(headHornR, hornObsidian));
+  rb.body.add(head);
+
+  // Orbiting Floating Volcanic Ember Shards
+  const orbitGroup = new THREE.Group();
+  orbitGroup.position.set(0, 2.02, 0);
+  const shardGeo = cachedGeo('ig_shard', () => new THREE.OctahedronGeometry(0.14, 0));
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    orbitGroup.add(rb.mesh(shardGeo, i % 2 === 0 ? obsidian : moltenCore, [Math.cos(a) * 1.32, Math.sin(a * 2) * 0.16, Math.sin(a) * 1.32], undefined, undefined, i % 2 === 0));
+  }
+  rb.body.add(orbitGroup);
+
+  // Jagged Horned Magma Shoulders & Massive Rocky Slamming Fists!
+  const makeArm = (side: 1 | -1): THREE.Group => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 1.02, 2.02, 0);
+    // Floating basalt shoulder boulder + jagged magma horn spikes!
+    arm.add(rb.mesh(cachedGeo('ig_sh', () => new THREE.DodecahedronGeometry(0.50, 0)), obsidian, [side * 0.14, 0.14, 0], [0.25, side * 0.35, 0]));
+    arm.add(rb.mesh(cachedGeo('ig_sh_horn', () => new THREE.ConeGeometry(0.11, 0.54, 5)), hornObsidian, [side * 0.34, 0.56, -0.04], [-0.15, 0, -side * 0.45]));
+    arm.add(rb.mesh(cachedGeo('ig_mjoint', () => new THREE.OctahedronGeometry(0.20, 0)), moltenCore, [side * 0.14, -0.34, 0.06], undefined, undefined, false));
+    // Massive rocky fist boulder with glowing molten knuckles
+    arm.add(rb.mesh(cachedGeo('ig_fist', () => new THREE.DodecahedronGeometry(0.46, 0)), darkBasalt, [side * 0.18, -0.94, 0.16], [0.2, 0.4, 0.1], [1.05, 1.32, 1.08]));
+    arm.add(rb.mesh(cachedGeo('ig_knuck', () => new THREE.BoxGeometry(0.32, 0.16, 0.16)), moltenCore, [side * 0.18, -1.10, 0.50], undefined, undefined, false));
+    rb.body.add(arm);
+    return arm;
+  };
+  const leftArm = makeArm(1);
+  const rightArm = makeArm(-1);
+
+  // Pulsing Double-Layered Volcanic Underfoot Aura!
+  const { group: auraRing } = createRuneAuraRing(1.48, 0xff5e1a, true);
+  rb.root.add(auraRing);
+
+  return {
+    rig: rb.finalize(2.75, { head, leftArm, rightArm, leftLeg, rightLeg, auraRing }),
+    coreMat: moltenCore,
+    orbitGroup,
+    auraRing,
+  };
+}
+
+export function createSummonRig(kind: SummonKind = 'wolf'): {
   root: THREE.Group;
   update(summon: SummonEntity, time: number): void;
 } {
+  let prevX = NaN;
+  let prevY = NaN;
+  let prevTime = NaN;
+  let prevAttackTimer = 0;
+  let swingTimer = 0;
+  let walkPhase = Math.random() * Math.PI * 2;
+
+  const stepMotion = (summon: SummonEntity, time: number): { dt: number; speed: number; swing: number } => {
+    let dt = 0.016;
+    let speed = 0;
+    if (!Number.isNaN(prevX) && !Number.isNaN(prevTime)) {
+      dt = Math.max(0.001, Math.min(0.1, time - prevTime));
+      speed = Math.hypot(summon.x - prevX, summon.y - prevY) / dt;
+    }
+    prevX = summon.x;
+    prevY = summon.y;
+    prevTime = time;
+
+    // Detect attack trigger whenever attackTimer jumps upward on cooldown reset
+    if (summon.attackTimer > prevAttackTimer + 0.12) {
+      swingTimer = 0.36;
+    }
+    prevAttackTimer = summon.attackTimer;
+    if (swingTimer > 0) {
+      swingTimer = Math.max(0, swingTimer - dt);
+    }
+    const swing = swingTimer > 0 ? Math.sin((1 - swingTimer / 0.36) * Math.PI) : 0;
+    return { dt, speed, swing };
+  };
+
+  if (kind === 'skeleton_guard') {
+    const { rig, coreMat, auraRing } = buildSkeletonGuardSummon();
+    return {
+      root: rig.root,
+      update(summon: SummonEntity, time: number): void {
+        rig.root.position.set(summon.x * WORLD_SCALE, 0, summon.y * WORLD_SCALE);
+        rig.root.rotation.y = facingToYaw(summon.facing);
+
+        const { dt, speed, swing } = stepMotion(summon, time);
+        const moveFactor = Math.min(1, speed / 140);
+        if (moveFactor > 0.04) {
+          walkPhase += dt * (5.2 + moveFactor * 7.8);
+        }
+        const stride = Math.sin(walkPhase) * moveFactor;
+
+        rig.body.position.y = Math.abs(Math.cos(walkPhase)) * 0.08 * moveFactor + Math.sin(time * 2.8) * 0.02;
+        rig.body.rotation.x = 0.09 * moveFactor + swing * 0.15;
+        rig.body.rotation.y = -swing * 0.55;
+
+        if (rig.leftLeg && rig.rightLeg) {
+          rig.leftLeg.rotation.x = -stride * 0.66;
+          rig.rightLeg.rotation.x = stride * 0.66;
+        }
+        if (rig.leftArm && rig.rightArm) {
+          // Shield arm braces forward; sword arm slashes diagonally
+          rig.leftArm.rotation.x = -0.35 + stride * 0.35 - swing * 0.45;
+          rig.rightArm.rotation.x = -stride * 0.55 - swing * 2.15;
+          rig.rightArm.rotation.z = -0.08 + swing * 0.55;
+        }
+
+        coreMat.emissiveIntensity = 2.1 + 0.4 * Math.sin(time * 5.2);
+        auraRing.rotation.y = time * 1.4;
+        const fade = summon.lifeTimer < 1.5 ? Math.max(0.2, summon.lifeTimer / 1.5) : 1;
+        rig.body.scale.setScalar(0.95 + 0.05 * fade);
+      },
+    };
+  }
+
+  if (kind === 'infernal_golem') {
+    const { rig, coreMat, orbitGroup, auraRing } = buildInfernalGolemSummon();
+    return {
+      root: rig.root,
+      update(summon: SummonEntity, time: number): void {
+        rig.root.position.set(summon.x * WORLD_SCALE, 0, summon.y * WORLD_SCALE);
+        rig.root.rotation.y = facingToYaw(summon.facing);
+
+        const { dt, speed, swing } = stepMotion(summon, time);
+        const moveFactor = Math.min(1, speed / 120);
+        if (moveFactor > 0.04) {
+          walkPhase += dt * (3.8 + moveFactor * 5.8);
+        }
+        const stride = Math.sin(walkPhase) * moveFactor;
+
+        // Heavy stomping hulk locomotion + overhead slam swing
+        rig.body.position.y = Math.abs(Math.cos(walkPhase)) * 0.12 * moveFactor + Math.sin(time * 2.1) * 0.03;
+        rig.body.rotation.x = 0.08 * moveFactor + swing * 0.24;
+        rig.body.rotation.z = Math.sin(walkPhase) * 0.05 * moveFactor;
+
+        if (rig.leftLeg && rig.rightLeg) {
+          rig.leftLeg.rotation.x = -stride * 0.46;
+          rig.rightLeg.rotation.x = stride * 0.46;
+        }
+        if (rig.leftArm && rig.rightArm) {
+          // Massive two-fisted overhead slam when attacking!
+          const slamAngle = swing > 0 ? -2.35 * Math.sin(swing * Math.PI * 0.72) : 0;
+          rig.leftArm.rotation.x = stride * 0.42 + slamAngle;
+          rig.rightArm.rotation.x = -stride * 0.42 + slamAngle;
+        }
+
+        orbitGroup.rotation.y = time * 2.0;
+        coreMat.emissiveIntensity = (2.0 + swing * 0.9) * (0.88 + 0.12 * Math.sin(time * 5.6));
+        auraRing.rotation.y = time * 1.1;
+        const p = 1 + 0.08 * Math.sin(time * 4.8);
+        auraRing.scale.set(p, 1, p);
+      },
+    };
+  }
+
+  // Default: 'wolf' (幽冥灵狼) — Translucent glowing emerald-cyan quadruped spirit wolf
   const { rig, extras } = buildWolfRig(0x2ef0b4, 0xd8fff6, true);
   rig.body.scale.setScalar(0.95);
 
   const { group: spiritRing } = createRuneAuraRing(0.88, 0x4effc8, false);
   rig.root.add(spiritRing);
-
-  let prevX = NaN;
-  let prevY = NaN;
-  let prevTime = NaN;
-  let walkPhase = Math.random() * Math.PI * 2;
 
   return {
     root: rig.root,
@@ -3312,29 +3733,19 @@ export function createSummonRig(): {
       rig.root.position.set(summon.x * WORLD_SCALE, 0, summon.y * WORLD_SCALE);
       rig.root.rotation.y = facingToYaw(summon.facing);
 
-      // Estimate velocity from position delta for authentic bounding wolf gallop
-      let speed = 0;
-      let dt = 0.016;
-      if (!Number.isNaN(prevX) && !Number.isNaN(prevTime)) {
-        dt = Math.max(0.001, Math.min(0.1, time - prevTime));
-        speed = Math.hypot(summon.x - prevX, summon.y - prevY) / dt;
-      }
-      prevX = summon.x;
-      prevY = summon.y;
-      prevTime = time;
-
+      const { dt, speed, swing } = stepMotion(summon, time);
       const moveFactor = Math.min(1, speed / 150);
       walkPhase += dt * (4.2 + moveFactor * 10.5);
 
       const gallop = Math.sin(walkPhase) * 0.78 * Math.max(0.18, moveFactor);
-      const lunge = summon.attackTimer > 0.65 ? Math.sin(((summon.attackTimer - 0.65) / 0.35) * Math.PI) : 0;
+      const lunge = Math.max(swing, summon.attackTimer > 0.65 ? Math.sin(((summon.attackTimer - 0.65) / 0.35) * Math.PI) : 0);
 
       rig.body.position.y = Math.abs(Math.sin(walkPhase)) * 0.14 * moveFactor + Math.sin(time * 4.5) * 0.04;
       rig.body.rotation.x = Math.cos(walkPhase) * 0.11 * moveFactor - lunge * 0.25;
 
       if (rig.leftArm && rig.rightArm && extras.backLeftLeg && extras.backRightLeg) {
-        rig.leftArm.rotation.x = gallop - lunge * 0.7;
-        rig.rightArm.rotation.x = gallop * 0.9 - lunge * 0.7;
+        rig.leftArm.rotation.x = gallop - lunge * 0.72;
+        rig.rightArm.rotation.x = gallop * 0.9 - lunge * 0.72;
         extras.backLeftLeg.rotation.x = -gallop;
         extras.backRightLeg.rotation.x = -gallop * 0.9;
       }

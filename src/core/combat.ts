@@ -4,6 +4,7 @@ import {
   MAX_LEVEL,
   QUEST_DEFINITIONS,
   RIFT_ARENA,
+  STORY_CHAPTERS,
   ZONES,
   expForLevel,
 } from '../shared/config.ts';
@@ -14,6 +15,7 @@ import type {
   PlayerState,
   SkillDefinition,
   SoundEvent,
+  SummonKind,
   ToastNotice,
   WorldState,
 } from '../shared/types.ts';
@@ -27,6 +29,10 @@ import {
   resolveObstacleCollisions,
   spawnScaledRiftEnemy,
 } from './world.ts';
+
+function getSkillRank(player: Pick<PlayerState, 'skillTree'>, nodeId: string): number {
+  return Math.max(0, player.skillTree?.[nodeId] ?? 0);
+}
 
 function hasActiveSetPieces(
   player: Pick<PlayerState, 'stats'>,
@@ -197,6 +203,7 @@ export function grantExpAndCheckLevelUp(state: WorldState, expAmount: number): n
     player.expToNext = expForLevel(player.level);
     player.unspentAttrPoints += 5;
     player.unspentTalentPoints += 1;
+    player.unspentSkillPoints += 1;
     levelsGained += 1;
 
     player.stats = computePlayerStats(player);
@@ -311,10 +318,36 @@ export function handleEnemyDeath(
     );
   }
 
-  // Legendary effect: reduce all skill cooldowns by 0.6s on kill
-  if (hasLegendaryEffect(player, '冷却缩短')) {
+  // Legendary effect & w_storm_3: reduce all skill cooldowns on kill
+  const storm3Rank = getSkillRank(player, 'w_storm_3');
+  const killCdr = (hasLegendaryEffect(player, '冷却缩短') ? 0.6 : 0) + storm3Rank * 0.3;
+  if (killCdr > 0) {
     for (const key of Object.keys(player.skillCooldowns)) {
-      player.skillCooldowns[key] = Math.max(0, player.skillCooldowns[key] - 0.6);
+      player.skillCooldowns[key] = Math.max(0, player.skillCooldowns[key] - killCdr);
+    }
+  }
+
+  // Skill Tree s_curse_3: trigger shadow nova explosion on kill
+  const curse3Rank = getSkillRank(player, 's_curse_3');
+  if (curse3Rank > 0) {
+    const novaRadius = 120;
+    state.effects.push({
+      id: nextId('efx'),
+      kind: 'nova',
+      x: enemy.x,
+      y: enemy.y,
+      radius: novaRadius,
+      color: '#b86bff',
+      timer: 0.35,
+      maxTimer: 0.35,
+      fromPlayer: true,
+    });
+    spawnParticles(state, enemy.x, enemy.y, '#c678ff', 14, 150, 4.5);
+    for (const other of [...state.enemies]) {
+      if (other.hp <= 0) continue;
+      if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= novaRadius + other.radius) {
+        damageEnemy(state, other, 0.55 * curse3Rank, { skipSetProc: true, rng });
+      }
     }
   }
 
@@ -351,6 +384,30 @@ export function handleEnemyDeath(
 
   grantExpAndCheckLevelUp(state, tplExp);
   advanceQuestProgressOnKill(state, enemy);
+
+  // Main Story progress tracking
+  if (!state.story.completedAll) {
+    const chapter = STORY_CHAPTERS[state.story.chapterIndex];
+    if (chapter && state.story.progress < chapter.requiredCount) {
+      let matched = false;
+      if (chapter.kind === 'kill_zone' && enemy.zone === chapter.targetZone) {
+        matched = true;
+      } else if (chapter.kind === 'kill_boss' && enemy.templateId === chapter.targetTemplateId) {
+        matched = true;
+      }
+      if (matched) {
+        state.story.progress = Math.min(chapter.requiredCount, state.story.progress + 1);
+        if (state.story.progress >= chapter.requiredCount) {
+          pushSound(state, 'quest_complete');
+          pushNotice(
+            state,
+            `主线「${chapter.title}」目标已达成！打开主线剧情领取奖励！`,
+            'gold',
+          );
+        }
+      }
+    }
+  }
 
   // Blood decal on monster death + tactile hitstop on elite/boss kills
   spawnCombatDecal(
@@ -556,6 +613,18 @@ export function damageEnemy(
     hasLegendaryEffect(player, '精英与首领')
   ) {
     raw *= 1.18;
+  }
+
+  // Skill Tree w_blade_3: +10% * rank bonus damage vs elites & bosses
+  const blade3Rank = getSkillRank(player, 'w_blade_3');
+  if (!opts.fromSummon && blade3Rank > 0 && (enemy.tier === 'elite' || enemy.tier === 'boss')) {
+    raw *= 1 + 0.1 * blade3Rank;
+  }
+
+  // Skill Tree m_frost_2: +12% * rank bonus damage vs slowed targets
+  const frost2Rank = getSkillRank(player, 'm_frost_2');
+  if (!opts.fromSummon && frost2Rank > 0 && enemy.slowTimer > 0) {
+    raw *= 1 + 0.12 * frost2Rank;
   }
 
   // Talent: executioner deals +8% * rank damage to targets below 40% HP
@@ -863,16 +932,23 @@ export function executeSkill(
   const skillDmgScale = 1 + (player.stats.skillDmgBonus ?? 0) / 100;
   const effectiveMult = skill.damageMultiplier * skillDmgScale;
 
-  // Arcane Tempest 4pc: restore 4% maxMp on skill cast
+  // Arcane Tempest 4pc & m_thunder_3: restore maxMp on skill cast
   if (hasActiveSetPieces(player, 'arcane_tempest', 4)) {
     const mpRestore = Math.max(4, Math.round(player.stats.maxMp * 0.04));
     player.mp = Math.min(player.stats.maxMp, player.mp + mpRestore);
     spawnParticles(state, player.x, player.y, '#5ec4ff', 6, 80, 3.5);
   }
+  const thunder3Rank = getSkillRank(player, 'm_thunder_3');
+  if (thunder3Rank > 0) {
+    const mpRestore = Math.max(3, Math.round(player.stats.maxMp * 0.03 * thunder3Rank));
+    player.mp = Math.min(player.stats.maxMp, player.mp + mpRestore);
+    spawnParticles(state, player.x, player.y, '#b099ff', 6, 85, 3.5);
+  }
 
   switch (skill.kind) {
     case 'melee_arc': {
-      const r = skill.radius ?? skill.range;
+      const blade1Rank = getSkillRank(player, 'w_blade_1');
+      const r = (skill.radius ?? skill.range) * (1 + 0.12 * blade1Rank);
       state.effects.push({
         id: nextId('efx'),
         kind: 'slash_arc',
@@ -919,10 +995,6 @@ export function executeSkill(
       const hitSet = new Set<string>();
       const isCharge = skill.id === 'w_charge';
 
-      if (skill.id === 'r_shadowstep') {
-        player.invulnTimer = Math.max(player.invulnTimer, 0.7);
-      }
-
       for (let step = 1; step <= steps; step += 1) {
         const nx = player.x + (Math.cos(angle) * dashDist) / steps;
         const ny = player.y + (Math.sin(angle) * dashDist) / steps;
@@ -953,6 +1025,14 @@ export function executeSkill(
         }
       }
 
+      // Skill Tree w_bastion_2: w_charge heals 5% * rank maxHp on hit
+      const bastion2Rank = getSkillRank(player, 'w_bastion_2');
+      if (isCharge && bastion2Rank > 0 && hitSet.size > 0 && player.hp > 0) {
+        const heal = Math.max(5, Math.round(player.stats.maxHp * 0.05 * bastion2Rank));
+        player.hp = Math.min(player.stats.maxHp, player.hp + heal);
+        spawnFloatingText(state, player.x, player.y - 34, `+${heal}`, '#5cff88', 1.05);
+      }
+
       state.effects.push({
         id: nextId('efx'),
         kind: 'slash_arc',
@@ -973,23 +1053,34 @@ export function executeSkill(
     case 'projectile': {
       const speed = 560;
       const life = skill.range / speed + 0.2;
-      state.projectiles.push({
-        id: nextId('proj'),
-        fromPlayer: true,
-        x: player.x + Math.cos(angle) * (player.radius + 10),
-        y: player.y + Math.sin(angle) * (player.radius + 10),
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        radius: 13,
-        damage: effectiveMult,
-        color: skill.color,
-        glowColor: skill.accentColor,
-        life,
-        maxLife: life,
-        pierce: 0,
-        hitIds: [],
-        splashRadius: skill.radius ?? 90,
-      });
+      const pyro1Rank = getSkillRank(player, 'm_pyro_1');
+      const pyro2Rank = getSkillRank(player, 'm_pyro_2');
+      const splashRadius = (skill.radius ?? 90) * (1 + 0.15 * pyro1Rank);
+
+      const fireAngles =
+        pyro2Rank > 0 ? [angle, angle - 0.24, angle + 0.24] : [angle];
+
+      for (let i = 0; i < fireAngles.length; i += 1) {
+        const a = fireAngles[i];
+        const isMain = i === 0;
+        state.projectiles.push({
+          id: nextId('proj'),
+          fromPlayer: true,
+          x: player.x + Math.cos(a) * (player.radius + 10),
+          y: player.y + Math.sin(a) * (player.radius + 10),
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed,
+          radius: isMain ? 13 : 10,
+          damage: isMain ? effectiveMult : effectiveMult * (0.55 + 0.12 * pyro2Rank),
+          color: skill.color,
+          glowColor: skill.accentColor,
+          life,
+          maxLife: life,
+          pierce: 0,
+          hitIds: [],
+          splashRadius: isMain ? splashRadius : splashRadius * 0.72,
+        });
+      }
       pushSound(state, 'fireball');
       break;
     }
@@ -1074,8 +1165,9 @@ export function executeSkill(
 
       const chainTargets: EnemyEntity[] = [primary];
       const chainRadius = skill.radius ?? 160;
+      const maxChainTargets = 4 + getSkillRank(player, 'm_thunder_2');
       for (const enemy of state.enemies) {
-        if (chainTargets.length >= 4) break;
+        if (chainTargets.length >= maxChainTargets) break;
         if (enemy.id === primary.id || enemy.hp <= 0) continue;
         if (Math.hypot(enemy.x - primary.x, enemy.y - primary.y) <= chainRadius) {
           chainTargets.push(enemy);
@@ -1113,9 +1205,15 @@ export function executeSkill(
       const clampedDist = Math.min(skill.range, dist);
       const zx = player.x + Math.cos(angle) * clampedDist;
       const zy = player.y + Math.sin(angle) * clampedDist;
-      const radius = skill.radius ?? 160;
+      const isPoison = skill.id === 's_blight';
+      const curse2Rank = getSkillRank(player, 's_curse_2');
+      const pyro3Rank = getSkillRank(player, 'm_pyro_3');
+      const radius =
+        (skill.radius ?? 160) * (isPoison ? 1 + 0.15 * curse2Rank : 1);
+      const zoneMult =
+        effectiveMult *
+        (isPoison ? 1 + 0.15 * curse2Rank : 1 + 0.2 * pyro3Rank);
       const duration = skill.duration ?? 4.0;
-      const isPoison = skill.id === 'r_poison';
 
       state.effects.push({
         id: nextId('efx'),
@@ -1127,7 +1225,7 @@ export function executeSkill(
         timer: duration,
         maxTimer: duration,
         tickTimer: 0.45,
-        dps: effectiveMult,
+        dps: zoneMult,
         fromPlayer: true,
       });
       if (!isPoison) {
@@ -1142,7 +1240,7 @@ export function executeSkill(
       for (const enemy of [...state.enemies]) {
         if (enemy.hp <= 0) continue;
         if (Math.hypot(enemy.x - zx, enemy.y - zy) <= radius + enemy.radius) {
-          damageEnemy(state, enemy, effectiveMult, {
+          damageEnemy(state, enemy, zoneMult, {
             poisonDuration: isPoison ? 4.0 : 0,
             poisonDps: isPoison ? Math.max(6, Math.round(player.stats.atk * 0.35)) : 0,
           });
@@ -1153,59 +1251,109 @@ export function executeSkill(
 
     case 'whirlwind': {
       const duration = skill.duration ?? 3.5;
+      const storm2Rank = getSkillRank(player, 'w_storm_2');
       player.whirlwindTimer = duration;
-      triggerWhirlwindPulse(state, skill.radius ?? 135, effectiveMult);
+      triggerWhirlwindPulse(
+        state,
+        skill.radius ?? 135,
+        effectiveMult * (1 + 0.14 * storm2Rank),
+      );
       break;
     }
 
     case 'summon': {
-      const maxLife = skill.duration ?? 28;
-      // Keep at most 2 spirit wolves; refresh existing ones
-      state.summons = [];
-      for (let i = 0; i < 2; i += 1) {
-        const offsetAngle = angle + (i === 0 ? -0.9 : 0.9);
-        const sx = player.x + Math.cos(offsetAngle) * 56;
-        const sy = player.y + Math.sin(offsetAngle) * 56;
+      const legion1 = getSkillRank(player, 's_legion_1');
+      const legion2 = getSkillRank(player, 's_legion_2');
+      const legion3 = getSkillRank(player, 's_legion_3');
+      const statScale = 1 + 0.22 * legion1;
+      const maxLife = (skill.duration ?? 32) + legion2 * 8;
+      const summonCap = 3 + legion2;
+
+      const spawnOne = (
+        kind: SummonKind,
+        name: string,
+        radius: number,
+        hpRatio: number,
+        atkRatio: number,
+        offsetAngle: number,
+        distFromPlayer: number,
+      ): void => {
+        const sx = player.x + Math.cos(offsetAngle) * distFromPlayer;
+        const sy = player.y + Math.sin(offsetAngle) * distFromPlayer;
         const resolved = state.rift.active
-          ? clampToRiftArena(sx, sy, 18)
+          ? clampToRiftArena(sx, sy, radius)
           : resolveObstacleCollisions(
               sx,
               sy,
-              18,
+              radius,
               state.obstacles,
               state.worldWidth,
               state.worldHeight,
             );
-        const wolfHp = Math.round(player.stats.maxHp * 0.85);
+        const sHp = Math.round(player.stats.maxHp * hpRatio * statScale);
         state.summons.push({
-          id: nextId('wolf'),
-          name: '幽冥灵狼',
+          id: nextId(kind),
+          kind,
+          name,
           x: resolved.x,
           y: resolved.y,
           facing: angle,
-          radius: 18,
-          hp: wolfHp,
-          maxHp: wolfHp,
-          atk: Math.max(12, Math.round(player.stats.atk * 0.72)),
+          radius,
+          hp: sHp,
+          maxHp: sHp,
+          atk: Math.max(14, Math.round(player.stats.atk * atkRatio * statScale)),
           attackTimer: 0.2,
           lifeTimer: maxLife,
           maxLife,
         });
-        spawnParticles(state, resolved.x, resolved.y, skill.color, 14, 120, 4.5);
+        spawnParticles(state, resolved.x, resolved.y, skill.color, 16, 130, 5);
+      };
+
+      if (skill.id === 's_infernal') {
+        // Replace existing infernal golem while keeping wolf/skeleton legion
+        state.summons = state.summons.filter((s) => s.kind !== 'infernal_golem');
+        while (state.summons.length >= summonCap) {
+          state.summons.shift();
+        }
+        spawnOne(
+          'infernal_golem',
+          '深渊炎魔',
+          26,
+          1.45,
+          1.15 * (1 + 0.22 * legion3),
+          angle,
+          72,
+        );
+        pushSound(state, 'boss_roar');
+        state.screenShake = Math.max(state.screenShake, 4);
+        pushNotice(state, '深渊裂开！召唤出「深渊炎魔」横扫群魔！', 'gold');
+      } else {
+        // s_skeletons: summon 1 wolf + 1 skeleton_guard, respecting summonCap = 3 + s_legion_2
+        spawnOne('wolf', '幽冥灵狼', 18, 0.85, 0.72, angle - 0.85, 58);
+        spawnOne('skeleton_guard', '白骨卫士', 20, 1.1, 0.8, angle + 0.85, 58);
+        while (state.summons.length > summonCap) {
+          const evictIdx = state.summons.findIndex((s) => s.kind !== 'infernal_golem');
+          state.summons.splice(evictIdx >= 0 ? evictIdx : 0, 1);
+        }
+        pushSound(state, 'teleport');
+        pushNotice(
+          state,
+          `亡灵契约生效！灵狼与白骨卫士降临（当前军团 ${state.summons.length}/${summonCap}）！`,
+          'info',
+        );
       }
-      pushSound(state, 'teleport');
-      pushNotice(state, '召唤了两头幽冥灵狼协同作战！', 'info');
       break;
     }
 
     case 'multishot': {
-      const count = 5;
-      const spread = 0.48;
+      const curse1Rank = getSkillRank(player, 's_curse_1');
+      const count = 3 + curse1Rank;
+      const spread = 0.22 + (count - 1) * 0.08;
       const speed = 720;
       const life = skill.range / speed + 0.16;
 
       for (let i = 0; i < count; i += 1) {
-        const offset = ((i / (count - 1)) - 0.5) * spread;
+        const offset = count === 1 ? 0 : ((i / (count - 1)) - 0.5) * spread;
         const a = angle + offset;
         state.projectiles.push({
           id: nextId('proj'),
@@ -1265,7 +1413,9 @@ export function updateCombatSystems(state: WorldState, dt: number): void {
     whirlwindTickAccum += dt;
     if (whirlwindTickAccum >= 0.32) {
       whirlwindTickAccum -= 0.32;
-      const wwMult = 0.85 * (1 + (player.stats.skillDmgBonus ?? 0) / 100);
+      const storm2Rank = getSkillRank(player, 'w_storm_2');
+      const wwMult =
+        0.85 * (1 + (player.stats.skillDmgBonus ?? 0) / 100) * (1 + 0.14 * storm2Rank);
       triggerWhirlwindPulse(state, 135, wwMult);
     }
   } else {
@@ -1315,12 +1465,47 @@ export function updateCombatSystems(state: WorldState, dt: number): void {
         summon.x = resolved.x;
         summon.y = resolved.y;
       } else if (summon.attackTimer <= 0) {
-        summon.attackTimer = 0.72;
+        summon.attackTimer = summon.kind === 'infernal_golem' ? 0.92 : 0.72;
         damageEnemy(state, target, 1.0, {
           fromSummon: true,
           sourceAtk: summon.atk,
-          knockback: 10,
+          knockback: summon.kind === 'infernal_golem' ? 24 : 10,
         });
+
+        // Infernal Golem melee hits unleash AoE flame splash damage + fiery particles
+        if (summon.kind === 'infernal_golem') {
+          const legion3Rank = getSkillRank(player, 's_legion_3');
+          const splashRadius = 92 + legion3Rank * 18;
+          state.effects.push({
+            id: nextId('efx'),
+            kind: 'nova',
+            x: target.x,
+            y: target.y,
+            radius: splashRadius,
+            color: '#ff7b2e',
+            timer: 0.3,
+            maxTimer: 0.3,
+            fromPlayer: true,
+          });
+          spawnParticles(state, target.x, target.y, '#ff8b38', 12, 145, 5);
+          for (const other of [...state.enemies]) {
+            if (other.id === target.id || other.hp <= 0) continue;
+            if (Math.hypot(other.x - target.x, other.y - target.y) <= splashRadius + other.radius) {
+              damageEnemy(state, other, 0.72, {
+                fromSummon: true,
+                sourceAtk: summon.atk,
+                knockback: 14,
+              });
+            }
+          }
+        }
+
+        // Skill Tree s_pact_2: summon hits heal the Summoner for 1.5% * rank maxHp
+        const pact2Rank = getSkillRank(player, 's_pact_2');
+        if (pact2Rank > 0 && player.hp > 0 && player.hp < player.stats.maxHp) {
+          const heal = Math.max(2, Math.round(player.stats.maxHp * 0.015 * pact2Rank));
+          player.hp = Math.min(player.stats.maxHp, player.hp + heal);
+        }
       }
     } else {
       // Orbit/follow player smoothly
