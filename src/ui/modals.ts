@@ -27,6 +27,7 @@ import {
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
   TITLE_DEFINITIONS,
+  WING_TIERS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONE_ORDER,
@@ -152,7 +153,7 @@ export class ModalView {
   private selectedEquipSlot: EquipSlot = 'weapon';
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
   private selectedRiftTier = 1;
-  private characterTab: 'stats' | 'talents' | 'titles' = 'stats';
+  private characterTab: 'stats' | 'talents' | 'titles' | 'wings' = 'stats';
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
   private feedbackSeq = 0;
@@ -286,7 +287,8 @@ export class ModalView {
         const setSig = s.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
         const talSig = TALENT_DEFINITIONS.map((t) => player.talents[t.id] ?? 0).join(',');
         const titleSig = `${player.activeTitle ?? ''}|${player.unlockedTitles.join(',')}`;
-        return `char|${this.characterTab}|${player.level}|${player.gold}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${player.unspentTalentPoints}|${talSig}|${titleSig}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}|${this.feedbackSeq}`;
+        const wingSig = `${player.wingTier}:${player.wingMaterials?.feathers ?? 0}:${player.wingMaterials?.mayaGems ?? 0}`;
+        return `char|${this.characterTab}|${player.level}|${player.gold}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${player.unspentTalentPoints}|${talSig}|${titleSig}|${wingSig}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}|${this.feedbackSeq}`;
       }
       case 'blacksmith': {
         const eqSig = EQUIP_SLOTS.map((s) => {
@@ -1199,6 +1201,15 @@ export class ModalView {
             <span>荣誉称号</span>
             <span class="tabular-nums" style="font-size:11px; opacity:0.8">(${player.unlockedTitles.length}/${TITLE_DEFINITIONS.length})</span>
           </button>
+          <button
+            type="button"
+            class="char-tab-btn ${this.characterTab === 'wings' ? 'is-active' : ''}"
+            data-action="char-tab"
+            data-tab="wings"
+          >
+            <span>奇迹圣翼</span>
+            <span class="tabular-nums" style="font-size:11px; color:#ffd45e">${player.wingTier}阶</span>
+          </button>
         </div>
 
         ${this.renderFeedbackBanner()}
@@ -1208,7 +1219,9 @@ export class ModalView {
             ? this.renderTalentTab(state)
             : this.characterTab === 'titles'
               ? this.renderTitlesTab(state)
-              : `
+              : this.characterTab === 'wings'
+                ? this.renderWingsTab(state)
+                : `
               <div class="char-banner">
                 <div class="char-banner-id">
                   <div class="class-seal" style="color:${classCfg.accentColor}">${CLASS_GLYPHS[player.classId]}</div>
@@ -1392,6 +1405,71 @@ export class ModalView {
         达成圣域冒险成就即可永久解锁荣誉称号！佩戴称号将在左上角名牌展示，并立即激活对应永久属性加成。
       </div>
       <div class="titles-grid">${cardsHtml}</div>
+    `;
+  }
+
+  private renderWingsTab(state: WorldState): string {
+    const { player } = state;
+    const mat = player.wingMaterials ?? { feathers: 0, mayaGems: 0 };
+    const nextDef = WING_TIERS.find((w) => w.tier === player.wingTier + 1);
+    const canForge = Boolean(
+      nextDef &&
+        mat.feathers >= nextDef.feathersCost &&
+        mat.mayaGems >= nextDef.mayaCost &&
+        player.gold >= nextDef.goldCost,
+    );
+
+    const tierCards = WING_TIERS.map((w) => {
+      const unlocked = player.wingTier >= w.tier;
+      const isNext = player.wingTier + 1 === w.tier;
+      return `
+        <div class="wing-tier-card ${unlocked ? 'is-unlocked' : ''} ${isNext ? 'is-next' : ''}">
+          <div class="wing-tier-head">
+            <span class="wing-tier-badge" style="color:${w.color}; border-color:${w.color}">${w.tier}阶</span>
+            <div>
+              <div class="wing-tier-name" style="color:${w.color}">${escapeHtml(w.name)}</div>
+              <div class="wing-tier-sub">${escapeHtml(w.subtitle)}</div>
+            </div>
+            <span class="rarity-badge" style="color:${unlocked ? '#66ffae' : isNext ? '#ffd45e' : 'var(--text-muted)'}">
+              ${unlocked ? '已觉醒' : isNext ? '可锻造' : '未解锁'}
+            </span>
+          </div>
+          <div class="wing-tier-bonus">${escapeHtml(w.bonusText)}</div>
+          <div class="wing-tier-cost tabular-nums">
+            <span>洛克之羽 ${w.feathersCost}</span>
+            <span>玛雅宝石 ${w.mayaCost}</span>
+            <span>${w.goldCost.toLocaleString()} 金币</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="wings-toolbar">
+        <div class="wings-materials tabular-nums">
+          <span class="wing-mat-pill is-feather">洛克之羽：<strong>${mat.feathers}</strong></span>
+          <span class="wing-mat-pill is-maya">玛雅宝石：<strong>${mat.mayaGems}</strong></span>
+          <span class="wing-mat-pill is-gold">金币：<strong>${player.gold.toLocaleString()}</strong></span>
+        </div>
+        ${
+          nextDef
+            ? `
+              <button
+                type="button"
+                class="gothic-btn gothic-btn-primary"
+                data-action="forge-wing"
+                ${!canForge ? 'disabled' : ''}
+              >
+                锻造进阶：${escapeHtml(nextDef.name)}
+              </button>
+            `
+            : `<span class="rarity-badge" style="color:#ff8459">已觉醒三阶绝世赤月炽天使六翼</span>`
+        }
+      </div>
+      <div class="wings-hint">
+        击败野外精英、世界首领或在深渊石碑开启「恶魔广场（5波血潮）」可大量获取洛克之羽与玛雅宝石！锻造三阶圣翼立即在 3D 角色背部觉醒六翼赤金光轮！
+      </div>
+      <div class="wings-grid">${tierCards}</div>
     `;
   }
 
@@ -2113,6 +2191,19 @@ export class ModalView {
             >
               开启深渊秘境（第 ${tier} 层）
             </button>
+
+            <div class="demon-square-box">
+              <div class="demon-square-head">
+                <span class="demon-square-title">恶魔广场 · 5波赤月血潮</span>
+                <span class="rarity-badge" style="color:#ffd45e">圣翼材料圣地</span>
+              </div>
+              <div class="demon-square-desc">
+                抵御 5 波魔潮（含第 3 波黄金宝藏哥布林群 + 第 5 波赤月领主），每波必掉洛克之羽，通关必爆玛雅宝石、冥界暗影符文与传奇装备！
+              </div>
+              <button type="button" class="gothic-btn gothic-btn-gold" data-action="enter-demon-square">
+                进入恶魔广场（5波血潮挑战）
+              </button>
+            </div>
 
             ${
               state.rift.active
@@ -3119,12 +3210,18 @@ export class ModalView {
       }
 
       case 'char-tab': {
-        const tab = actionEl.dataset.tab as 'stats' | 'talents' | 'titles' | undefined;
+        const tab = actionEl.dataset.tab as 'stats' | 'talents' | 'titles' | 'wings' | undefined;
         if (tab && tab !== this.characterTab) {
           this.characterTab = tab;
           this.feedback = null;
           this.forceRefresh();
         }
+        break;
+      }
+
+      case 'forge-wing': {
+        const res = this.actions.forgeNextWingTier();
+        this.setFeedback(res.ok, res.message);
         break;
       }
 
@@ -3282,6 +3379,12 @@ export class ModalView {
       case 'enter-rift': {
         const tier = Number(actionEl.dataset.tier ?? this.selectedRiftTier);
         this.actions.enterRift(Math.max(1, tier));
+        this.actions.closeModal();
+        break;
+      }
+
+      case 'enter-demon-square': {
+        this.actions.enterDemonSquare();
         this.actions.closeModal();
         break;
       }

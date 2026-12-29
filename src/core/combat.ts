@@ -466,8 +466,26 @@ export function handleEnemyDeath(
     }
   }
 
-  // Endless Rift progression & Rift Guardian showdown
-  if (state.rift.active && !state.rift.cleared && !state.rift.failed) {
+  // Drop MU Wing Forging Materials (洛克之羽 / 玛雅宝石) from Elites & Bosses
+  if (player.wingMaterials) {
+    if (enemy.tier === 'boss') {
+      player.wingMaterials.feathers += 2;
+      player.wingMaterials.mayaGems += 1;
+      spawnFloatingText(state, enemy.x, enemy.y - 54, '+2 洛克之羽 · +1 玛雅宝石', '#ffd96b', 1.2);
+    } else if (enemy.tier === 'elite') {
+      if (rng() < 0.38) {
+        player.wingMaterials.feathers += 1;
+        spawnFloatingText(state, enemy.x, enemy.y - 46, '+1 洛克之羽', '#7be8ff', 1.05);
+      }
+      if (rng() < 0.16) {
+        player.wingMaterials.mayaGems += 1;
+        spawnFloatingText(state, enemy.x, enemy.y - 62, '+1 玛雅宝石', '#ffad5c', 1.05);
+      }
+    }
+  }
+
+  // Endless Rift progression & Rift Guardian showdown (Demon Square waves handled in engine.ts)
+  if (state.rift.active && state.rift.mode !== 'demon_square' && !state.rift.cleared && !state.rift.failed) {
     if (enemy.tier === 'boss') {
       state.rift.cleared = true;
       state.rift.clearTime = Math.max(

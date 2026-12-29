@@ -18,6 +18,8 @@ import type {
   TalentId,
   TitleId,
   WorldInteractable,
+  WingMaterialBag,
+  WingTierDefinition,
   ZoneConfig,
   ZoneId,
 } from './types.ts';
@@ -42,6 +44,59 @@ export const DEFAULT_PLAYER_GEMS: Record<GemKind, number> = {
   emerald: 1,
   shadow_rune: 0,
 };
+
+export const DEFAULT_WING_MATERIALS: WingMaterialBag = {
+  feathers: 3,
+  mayaGems: 1,
+};
+
+export const WING_TIERS: WingTierDefinition[] = [
+  {
+    tier: 1,
+    name: '精灵圣光翼',
+    subtitle: '一阶奇迹羽翼',
+    color: '#6ce2ff',
+    feathersCost: 3,
+    mayaCost: 1,
+    goldCost: 300,
+    atkPct: 6,
+    maxHp: 120,
+    moveSpeed: 16,
+    critRate: 0,
+    cdr: 0,
+    bonusText: '全攻击 +6% · 生命 +120 · 移速 +16',
+  },
+  {
+    tier: 2,
+    name: '炽天使双翼',
+    subtitle: '二阶传说巨翼',
+    color: '#ffd45e',
+    feathersCost: 6,
+    mayaCost: 3,
+    goldCost: 1200,
+    atkPct: 14,
+    maxHp: 320,
+    moveSpeed: 32,
+    critRate: 4,
+    cdr: 0,
+    bonusText: '全攻击 +14% · 生命 +320 · 移速 +32 · 暴击 +4%',
+  },
+  {
+    tier: 3,
+    name: '赤月炽天使六翼',
+    subtitle: '三阶绝世神翼（6翼赤金光轮）',
+    color: '#ff6e4a',
+    feathersCost: 12,
+    mayaCost: 6,
+    goldCost: 3600,
+    atkPct: 24,
+    maxHp: 680,
+    moveSpeed: 48,
+    critRate: 8,
+    cdr: 6,
+    bonusText: '全攻击 +24% · 生命 +680 · 移速 +48 · 暴击 +8% · 冷却缩减 +6%',
+  },
+];
 
 export const GEM_DEFINITIONS: Record<GemKind, GemDefinition> = {
   ruby: {

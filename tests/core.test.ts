@@ -1651,3 +1651,63 @@ describe('V3-M2: Rune Gem Drops & Equipment Socketing', () => {
     expect(st.player.equipment.weapon!.sockets).toEqual([null, 'shadow_rune']);
   });
 });
+
+describe('V3-M3: MU 3-Tier Wing Forging & Demon Square 5-Wave Survival', () => {
+  it('forges wings from Tier 0 -> 1 -> 2 -> 3 with scaling combat bonuses and material costs', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage', '圣翼大法');
+    const st = engine.getState();
+    const baseAtk = st.player.stats.atk;
+    const baseSpeed = st.player.stats.moveSpeed;
+
+    st.player.gold = 10000;
+    st.player.wingMaterials = { feathers: 25, mayaGems: 12 };
+
+    const t1 = engine.forgeNextWingTier();
+    expect(t1.ok).toBe(true);
+    expect(st.player.wingTier).toBe(1);
+    expect(st.player.stats.atk).toBeGreaterThan(baseAtk);
+
+    const t2 = engine.forgeNextWingTier();
+    expect(t2.ok).toBe(true);
+    expect(st.player.wingTier).toBe(2);
+
+    const t3 = engine.forgeNextWingTier();
+    expect(t3.ok).toBe(true);
+    expect(st.player.wingTier).toBe(3);
+    expect(st.player.stats.moveSpeed).toBeGreaterThan(baseSpeed);
+    expect(st.player.stats.cdr).toBeGreaterThanOrEqual(6);
+
+    // Already maxed at Tier 3
+    const t4 = engine.forgeNextWingTier();
+    expect(t4.ok).toBe(false);
+  });
+
+  it('progresses through all 5 Demon Square waves and awards wing materials, rune gem and legendary loot', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '广场战神');
+    const st = engine.getState();
+    const feathersBefore = st.player.wingMaterials.feathers;
+    const mayaBefore = st.player.wingMaterials.mayaGems;
+
+    engine.enterDemonSquare();
+    expect(st.rift.active).toBe(true);
+    expect(st.rift.mode).toBe('demon_square');
+    expect(st.rift.wave).toBe(1);
+    expect(st.enemies.length).toBeGreaterThan(0);
+
+    // Clear Waves 1 -> 5
+    for (let w = 1; w <= 5; w++) {
+      expect(st.rift.wave).toBe(w);
+      st.enemies = [];
+      engine.update(0.05, IDLE_INPUT);
+    }
+
+    expect(st.rift.cleared).toBe(true);
+    expect(st.rift.rank).toBe('S');
+    expect(st.player.wingMaterials.feathers).toBe(feathersBefore + 8); // 5 per wave + 3 clear bonus
+    expect(st.player.wingMaterials.mayaGems).toBe(mayaBefore + 2);
+    expect(st.loots.some((l) => l.kind === 'equipment' && l.item?.rarity === 'legendary')).toBe(true);
+    expect(st.loots.some((l) => l.kind === 'gem' && l.gemKind === 'shadow_rune')).toBe(true);
+  });
+});
