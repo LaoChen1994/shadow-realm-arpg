@@ -82,6 +82,17 @@ export function spawnFloatingText(
   color: string,
   scale = 1,
 ): void {
+  // Compact damage text filter: suppress minor non-crit white/pink numbers & tiny gold pickups (<25g)
+  if (state.player.settings?.compactDamageText) {
+    if (scale <= 1.02 && (color === '#ffffff' || color === '#ffd6d6')) {
+      return;
+    }
+    const goldMatch = /^\+(\d+)\s*金币$/.exec(text);
+    if (goldMatch && Number(goldMatch[1]) < 25) {
+      return;
+    }
+  }
+
   // Nudge vertically & slightly horizontally to avoid stacking overlapping numbers
   let nx = x + ((state.floatingTexts.length % 5) - 2) * 8;
   let ny = y;
@@ -475,6 +486,7 @@ export function handleEnemyDeath(
   const fortuneBonus =
     hasShadow4pc ||
     treasureRank >= 2 ||
+    player.activeTitle === 'legend_collector' ||
     player.activeBuffs.some((b) => b.kind === 'fortune' && b.timer > 0);
   const drops = rollMonsterDrops(enemy, rng, fortuneBonus, treasureRank * 0.12);
   let hasLegendary = false;

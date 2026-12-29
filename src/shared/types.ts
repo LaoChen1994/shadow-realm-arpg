@@ -68,6 +68,21 @@ export type TalentId =
   | 'iron_bastion'
   | 'treasure_hunter';
 
+export type TitleId =
+  | 'novice_hunter'
+  | 'slaughter_king'
+  | 'boss_slayer'
+  | 'legend_collector'
+  | 'rift_conqueror'
+  | 'rich_tycoon';
+
+export interface PlayerSettings {
+  autoHpPotionThreshold: number; // 0 = off, or 35 / 50 / 65 (%)
+  autoMpPotionThreshold: number; // 0 = off, or 30 / 50 (%)
+  autoSalvageRarity: 'none' | 'common' | 'magic';
+  compactDamageText: boolean;
+}
+
 export interface CombatDecal {
   id: string;
   kind: 'scorch' | 'blood' | 'frost';
@@ -142,6 +157,7 @@ export interface EquipmentItem {
   affixes: ItemAffix[];
   legendaryEffect?: string;
   setId?: ItemSetId;
+  locked?: boolean;
   powerScore: number;
   sellPrice: number;
   iconKey: string;
@@ -251,6 +267,9 @@ export interface PlayerState {
   killStreakTimer: number;
   bestKillStreak: number;
   highestRiftTier: number;
+  unlockedTitles: TitleId[];
+  activeTitle: TitleId | null;
+  settings: PlayerSettings;
 }
 
 export interface EnemyTemplate {
@@ -482,7 +501,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings';
 
 export interface WorldState {
   started: boolean;
@@ -550,6 +569,8 @@ export interface GameActions {
   equipItem: (itemId: string) => void;
   unequipSlot: (slot: EquipSlot) => void;
   sellItem: (itemId: string) => void;
+  toggleLockItem: (itemId: string) => boolean;
+  sortInventory: () => void;
   salvageLowRarity: (maxRarity: 'common' | 'magic' | 'rare') => { count: number; gold: number };
   enhanceEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
   reforgeEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
@@ -557,6 +578,8 @@ export interface GameActions {
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
   upgradeTalent: (talentId: TalentId) => boolean;
   resetTalents: () => boolean;
+  equipTitle: (titleId: TitleId | null) => boolean;
+  updateSettings: (patch: Partial<PlayerSettings>) => void;
   claimQuest: (questId: string) => boolean;
   interactNearestNpc: () => boolean;
   enterRift: (tier: number) => void;
