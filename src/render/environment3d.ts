@@ -137,6 +137,7 @@ interface AnimatedTorchRef {
   innerFlame: THREE.Mesh;
   phase: number;
   isNecro: boolean;
+  baseScale?: number;
 }
 
 interface AnimatedLavaVentRef {
@@ -175,6 +176,23 @@ interface LightCandidate {
   intensity: number;
   distance: number;
   distSq: number;
+}
+
+interface DistanceCulledLandmark {
+  obj: THREE.Object3D;
+  x: number;
+  z: number;
+  cullRadiusSq: number;
+}
+
+interface LandmarkGlowLight {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  intensity: number;
+  distance: number;
+  phase: number;
 }
 
 function hashString(str: string): number {
@@ -406,11 +424,15 @@ export class Environment3D {
 
   // Animated environment elements
   private lavaFloorMat: THREE.MeshStandardMaterial | null = null;
+  private magmaCascadeMat: THREE.MeshStandardMaterial | null = null;
   private sanctuarySigilMesh: THREE.Mesh | null = null;
   private bossSigils: Array<{ mesh: THREE.Mesh; speed: number; baseOpacity: number }> = [];
   private animatedTorches: AnimatedTorchRef[] = [];
+  private readonly landmarkTorches: AnimatedTorchRef[] = [];
   private animatedLavaVents: AnimatedLavaVentRef[] = [];
   private waypointRigs: WaypointRig[] = [];
+  private readonly distanceCulledLandmarks: DistanceCulledLandmark[] = [];
+  private readonly landmarkGlowLights: LandmarkGlowLight[] = [];
 
   // Rift dynamic parts
   private riftFloorMat: THREE.MeshStandardMaterial | null = null;
@@ -511,6 +533,10 @@ export class Environment3D {
     this.buildSanctuaryPlaza();
     this.buildRoads();
     this.buildBossArenas();
+    this.buildSanctuaryTownArchitecture();
+    this.buildDarkwoodGoblinCamps();
+    this.buildBonegraveMineCave();
+    this.buildLavaCavernCanyon();
     this.buildRiftArena();
   }
 
@@ -727,6 +753,121 @@ export class Environment3D {
       emissive: new THREE.Color('#ff540c'),
       emissiveIntensity: 2.35,
     });
+
+    // --- MU / Legend Architectural Landmark Shared Materials ---
+    this.sharedMats.townPlaster = new THREE.MeshStandardMaterial({
+      color: '#9c8f7a',
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+
+    this.sharedMats.timberDark = new THREE.MeshStandardMaterial({
+      color: '#422d1e',
+      bumpMap: this.textures.darkwood.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+
+    this.sharedMats.roofSlate = new THREE.MeshStandardMaterial({
+      color: '#2c3242',
+      roughness: 0.72,
+      metalness: 0.16,
+      flatShading: true,
+    });
+
+    this.sharedMats.roofSapphire = new THREE.MeshStandardMaterial({
+      color: '#1f3e6e',
+      roughness: 0.58,
+      metalness: 0.24,
+      flatShading: true,
+    });
+
+    this.sharedMats.bannerCrimson = new THREE.MeshStandardMaterial({
+      color: '#8e1f24',
+      roughness: 0.85,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    });
+
+    this.sharedMats.windowWarmGlow = new THREE.MeshStandardMaterial({
+      color: '#ffd98a',
+      roughness: 0.25,
+      metalness: 0.1,
+      emissive: new THREE.Color('#ff9628'),
+      emissiveIntensity: 2.1,
+    });
+
+    this.sharedMats.windowCyanGlow = new THREE.MeshStandardMaterial({
+      color: '#aef4ff',
+      roughness: 0.2,
+      metalness: 0.15,
+      emissive: new THREE.Color('#38d9ff'),
+      emissiveIntensity: 2.0,
+    });
+
+    this.sharedMats.goblinLeather = new THREE.MeshStandardMaterial({
+      color: '#6b472b',
+      roughness: 0.92,
+      metalness: 0.04,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+
+    this.sharedMats.caveCliff = new THREE.MeshStandardMaterial({
+      color: '#34394a',
+      map: this.textures.bonegrave.map,
+      bumpMap: this.textures.bonegrave.bumpMap,
+      bumpScale: 0.24,
+      roughness: 0.86,
+      metalness: 0.14,
+      flatShading: true,
+    });
+
+    this.sharedMats.crystalAmethyst = new THREE.MeshStandardMaterial({
+      color: '#b494ff',
+      roughness: 0.16,
+      metalness: 0.18,
+      emissive: new THREE.Color('#7a5cff'),
+      emissiveIntensity: 1.75,
+      transparent: true,
+      opacity: 0.92,
+      flatShading: true,
+    });
+
+    this.sharedMats.crystalCyan = new THREE.MeshStandardMaterial({
+      color: '#9cf4ff',
+      roughness: 0.15,
+      metalness: 0.2,
+      emissive: new THREE.Color('#38d9ff'),
+      emissiveIntensity: 1.75,
+      transparent: true,
+      opacity: 0.92,
+      flatShading: true,
+    });
+
+    this.sharedMats.mineLanternGlow = new THREE.MeshStandardMaterial({
+      color: '#ffe2a6',
+      roughness: 0.22,
+      metalness: 0.1,
+      emissive: new THREE.Color('#5ec4ff'),
+      emissiveIntensity: 1.85,
+    });
+
+    this.magmaCascadeMat = new THREE.MeshStandardMaterial({
+      color: '#ff9a2e',
+      roughness: 0.24,
+      metalness: 0.08,
+      emissive: new THREE.Color('#ff4e12'),
+      emissiveIntensity: 2.3,
+    });
+
+    // Shared landmark geometries
+    this.sharedGeos.crystalSpire = new THREE.CylinderGeometry(0.05, 0.36, 2.2, 6);
+    this.sharedGeos.palisadeStake = new THREE.CylinderGeometry(0.08, 0.18, 2.35, 6);
+    this.sharedGeos.merlon = new THREE.BoxGeometry(0.92, 0.72, 1.38);
+    this.sharedGeos.cliffCrag = new THREE.DodecahedronGeometry(2.4, 0);
+    this.sharedGeos.volcanicSpire = new THREE.ConeGeometry(1.65, 6.2, 6);
   }
 
   private buildOverworldGround(): void {
@@ -1165,6 +1306,1326 @@ export class Environment3D {
 
       this.overworldGroup.add(grp);
     }
+  }
+
+  private registerLandmark(obj: THREE.Object3D, wx: number, wz: number, cullRadius = 58): void {
+    this.overworldGroup.add(obj);
+    this.distanceCulledLandmarks.push({
+      obj,
+      x: wx,
+      z: wz,
+      cullRadiusSq: cullRadius * cullRadius,
+    });
+  }
+
+  // ============================================================================
+  // MU / LEGEND ZONE 1: 勇者庇护城 — Walled Medieval Town, Towers & 3 Buildings
+  // ============================================================================
+  private buildSanctuaryTownArchitecture(): void {
+    // 1. Perimeter Castle Curtain Walls with Battlement Crenellations (x=220..1280, y=220..1280)
+    // Wide open East Gate (y=560..940 at x=1280) and South Gate (x=600..980 at y=1280)
+    const wallSegments: Array<{
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      height: number;
+    }> = [
+      // North castle wall (split into 2 culled spans)
+      { x1: 220, y1: 220, x2: 750, y2: 220, height: 3.4 },
+      { x1: 750, y1: 220, x2: 1280, y2: 220, height: 3.4 },
+      // West castle wall (split into 2 culled spans)
+      { x1: 220, y1: 220, x2: 220, y2: 750, height: 3.2 },
+      { x1: 220, y1: 750, x2: 220, y2: 1280, height: 3.0 },
+      // East castle wall flanking wide East Gate (y=560..940)
+      { x1: 1280, y1: 220, x2: 1280, y2: 560, height: 3.2 },
+      { x1: 1280, y1: 940, x2: 1280, y2: 1280, height: 3.0 },
+      // South castle wall flanking wide South Gate (x=600..980) — lower foreground height for clean camera sightlines
+      { x1: 220, y1: 1280, x2: 600, y2: 1280, height: 2.5 },
+      { x1: 980, y1: 1280, x2: 1280, y2: 1280, height: 2.5 },
+    ];
+
+    for (const seg of wallSegments) {
+      const mx = ((seg.x1 + seg.x2) * 0.5) * WORLD_SCALE;
+      const mz = ((seg.y1 + seg.y2) * 0.5) * WORLD_SCALE;
+      const dx = (seg.x2 - seg.x1) * WORLD_SCALE;
+      const dz = (seg.y2 - seg.y1) * WORLD_SCALE;
+      const len = Math.hypot(dx, dz);
+
+      const wallGrp = new THREE.Group();
+      wallGrp.position.set(mx, 0, mz);
+      wallGrp.rotation.y = Math.atan2(dx, dz) - Math.PI * 0.5;
+
+      // Stepped stone plinth
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(len, 0.55, 1.85),
+        this.sharedMats.stoneSanctuary,
+      );
+      plinth.position.y = 0.275;
+      plinth.receiveShadow = true;
+      wallGrp.add(plinth);
+
+      // Curtain masonry wall body
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(len, seg.height, 1.35),
+        this.sharedMats.stoneSanctuary,
+      );
+      body.position.y = seg.height * 0.5 + 0.25;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      wallGrp.add(body);
+
+      // Projecting parapet walkway cornice
+      const parapet = new THREE.Mesh(
+        new THREE.BoxGeometry(len + 0.1, 0.34, 1.65),
+        this.sharedMats.stoneSanctuary,
+      );
+      parapet.position.y = seg.height + 0.35;
+      parapet.castShadow = true;
+      wallGrp.add(parapet);
+
+      // Rhythmic crenellated merlons along top
+      const merlonCount = Math.max(3, Math.floor(len / 2.2));
+      for (let i = 0; i < merlonCount; i++) {
+        const u = (i + 0.5) / merlonCount - 0.5;
+        const merlon = new THREE.Mesh(this.sharedGeos.merlon, this.sharedMats.stoneSanctuary);
+        merlon.position.set(u * (len - 1.2), seg.height + 0.86, 0);
+        merlon.castShadow = true;
+        wallGrp.add(merlon);
+      }
+
+      this.registerLandmark(wallGrp, mx, mz, 64);
+    }
+
+    // 2. Four Corner Gothic Watchtowers with Braziers & Crimson Banners
+    const cornerTowers: Array<[number, number, number]> = [
+      [220, 220, 0.8],
+      [1280, 220, -0.8],
+      [220, 1280, 2.35],
+      [1280, 1280, -2.35],
+    ];
+    for (let i = 0; i < cornerTowers.length; i++) {
+      const [tx, ty, bannerYaw] = cornerTowers[i];
+      const wx = tx * WORLD_SCALE;
+      const wz = ty * WORLD_SCALE;
+      const tower = this.createGothicWatchtower(wx, wz, 6.2, bannerYaw, i * 2.1, true);
+      this.registerLandmark(tower, wx, wz, 64);
+    }
+
+    // 3. Grand Double-Towered Stone Gatehouses at East Gate (x=1280, y=750) & South Gate (x=790, y=1280)
+    this.buildTownGatehouse(1280, 750, 19.0, true);
+    this.buildTownGatehouse(790, 1280, 19.0, false);
+
+    // 4. Three Iconic Medieval Town Buildings behind the 3 Sanctuary NPCs
+    this.buildBlacksmithForgeHouse(395, 470);
+    this.buildApothecaryTower(1125, 470);
+    this.buildSanctuaryChapel(760, 315);
+  }
+
+  private createGothicWatchtower(
+    wx: number,
+    wz: number,
+    height: number,
+    bannerYaw: number,
+    phase: number,
+    withBrazier: boolean,
+  ): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    // Heavy octagonal stone bastion base
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.15, 2.55, 1.2, 8),
+      this.sharedMats.stoneSanctuary,
+    );
+    plinth.position.y = 0.6;
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    g.add(plinth);
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.75, 2.05, height, 8),
+      this.sharedMats.stoneSanctuary,
+    );
+    shaft.position.y = 1.0 + height * 0.5;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    g.add(shaft);
+
+    // Overhanging battlement gallery crown
+    const crownY = 1.0 + height;
+    const crown = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.2, 1.85, 0.72, 8),
+      this.sharedMats.stoneSanctuary,
+    );
+    crown.position.y = crownY + 0.2;
+    crown.castShadow = true;
+    g.add(crown);
+
+    const brassBand = new THREE.Mesh(
+      new THREE.TorusGeometry(2.02, 0.09, 6, 8),
+      this.sharedMats.brassTrim,
+    );
+    brassBand.rotation.x = Math.PI * 0.5;
+    brassBand.position.y = crownY - 0.1;
+    g.add(brassBand);
+
+    // 4 Crown battlements
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const m = new THREE.Mesh(this.sharedGeos.merlon, this.sharedMats.stoneSanctuary);
+      m.position.set(Math.cos(a) * 1.85, crownY + 0.85, Math.sin(a) * 1.85);
+      m.rotation.y = -a;
+      m.scale.set(0.85, 1.0, 0.55);
+      g.add(m);
+    }
+
+    // Hanging crimson-gold guild banner
+    const banner = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 2.45),
+      this.sharedMats.bannerCrimson,
+    );
+    banner.position.set(Math.sin(bannerYaw) * 2.05, crownY - 1.35, Math.cos(bannerYaw) * 2.05);
+    banner.rotation.y = bannerYaw;
+    g.add(banner);
+
+    const bannerTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.06, 0.14, 0.12),
+      this.sharedMats.brassTrim,
+    );
+    bannerTrim.position.set(Math.sin(bannerYaw) * 2.05, crownY - 0.12, Math.cos(bannerYaw) * 2.05);
+    bannerTrim.rotation.y = bannerYaw;
+    g.add(bannerTrim);
+
+    // Roof spire or flickering brazier beacon
+    if (withBrazier) {
+      const bowl = new THREE.Mesh(this.sharedGeos.torchBowl, this.sharedMats.forgedIron);
+      bowl.position.y = crownY + 0.9;
+      bowl.scale.setScalar(1.65);
+      g.add(bowl);
+
+      const coals = new THREE.Mesh(this.sharedGeos.torchCoals, this.sharedMats.coalsHot);
+      coals.position.y = crownY + 1.05;
+      coals.scale.set(1.5, 0.75, 1.5);
+      g.add(coals);
+
+      const outerFlame = new THREE.Mesh(this.sharedGeos.flameOuter, this.sharedMats.flameOuterWarm);
+      outerFlame.position.y = crownY + 1.82;
+      outerFlame.scale.setScalar(1.65);
+      g.add(outerFlame);
+
+      const innerFlame = new THREE.Mesh(this.sharedGeos.flameInner, this.sharedMats.flameInnerWarm);
+      innerFlame.position.y = crownY + 1.66;
+      innerFlame.scale.setScalar(1.6);
+      g.add(innerFlame);
+
+      this.landmarkTorches.push({
+        x: wx,
+        z: wz,
+        outerFlame,
+        innerFlame,
+        phase,
+        isNecro: false,
+        baseScale: 1.65,
+      });
+    } else {
+      const spire = new THREE.Mesh(
+        new THREE.ConeGeometry(2.35, 3.2, 8),
+        this.sharedMats.roofSlate,
+      );
+      spire.position.y = crownY + 2.1;
+      spire.castShadow = true;
+      g.add(spire);
+    }
+
+    return g;
+  }
+
+  private buildTownGatehouse(cxLogic: number, cyLogic: number, spanM: number, alignAlongZ: boolean): void {
+    const cx = cxLogic * WORLD_SCALE;
+    const cz = cyLogic * WORLD_SCALE;
+    const gate = new THREE.Group();
+    gate.position.set(cx, 0, cz);
+    if (alignAlongZ) {
+      gate.rotation.y = Math.PI * 0.5;
+    }
+
+    const halfSpan = spanM * 0.5;
+    for (const side of [-1, 1]) {
+      const tx = side * halfSpan;
+      const tower = this.createGothicWatchtower(0, 0, 5.4, 0, side > 0 ? 1.5 : 4.2, false);
+      tower.position.set(tx, 0, 0);
+      gate.add(tower);
+
+      // Warm glowing gatehouse watch window
+      const win = new THREE.Mesh(
+        new THREE.BoxGeometry(0.65, 1.1, 0.18),
+        this.sharedMats.windowWarmGlow,
+      );
+      win.position.set(tx, 3.6, 1.86);
+      gate.add(win);
+    }
+
+    // Overhead crenellated stone gatehouse bridge connecting both flanking towers (high clearance y=5.3m)
+    const bridge = new THREE.Mesh(
+      new THREE.BoxGeometry(spanM + 0.8, 1.15, 2.2),
+      this.sharedMats.stoneSanctuary,
+    );
+    bridge.position.y = 5.45;
+    bridge.castShadow = true;
+    bridge.receiveShadow = true;
+    gate.add(bridge);
+
+    const merlonCount = 7;
+    for (let i = 0; i < merlonCount; i++) {
+      const u = (i + 0.5) / merlonCount - 0.5;
+      const m = new THREE.Mesh(this.sharedGeos.merlon, this.sharedMats.stoneSanctuary);
+      m.position.set(u * (spanM - 3.6), 6.32, 0.72);
+      m.scale.set(0.9, 0.9, 0.45);
+      gate.add(m);
+    }
+
+    // Central gilded Sanctuary shield crest
+    const crest = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.72, 0),
+      this.sharedMats.brassTrim,
+    );
+    crest.position.set(0, 5.5, 1.18);
+    crest.scale.set(1.15, 1.4, 0.45);
+    gate.add(crest);
+
+    this.registerLandmark(gate, cx, cz, 62);
+  }
+
+  private buildBlacksmithForgeHouse(xLogic: number, yLogic: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = 0.62; // Angled welcomingly toward Blacksmith NPC at (560, 620)
+
+    // Heavy stone base foundation
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(5.8, 1.15, 4.4),
+      this.sharedMats.stoneSanctuary,
+    );
+    base.position.y = 0.575;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    g.add(base);
+
+    // Half-timbered upper cottage walls
+    const walls = new THREE.Mesh(
+      new THREE.BoxGeometry(5.4, 2.35, 4.05),
+      this.sharedMats.townPlaster,
+    );
+    walls.position.y = 2.28;
+    walls.castShadow = true;
+    walls.receiveShadow = true;
+    g.add(walls);
+
+    // Timber frame corner beams & cross-braces
+    const postGeo = new THREE.BoxGeometry(0.24, 2.45, 0.24);
+    for (const sx of [-2.68, 0, 2.68]) {
+      for (const sz of [-2.0, 2.0]) {
+        const post = new THREE.Mesh(postGeo, this.sharedMats.timberDark);
+        post.position.set(sx, 2.28, sz);
+        g.add(post);
+      }
+    }
+    const horizontalBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(5.65, 0.24, 4.25),
+      this.sharedMats.timberDark,
+    );
+    horizontalBeam.position.y = 3.42;
+    g.add(horizontalBeam);
+
+    // Steep pitched dark-slate gable roof (4-sided rotated prism cone)
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(4.45, 2.65, 4),
+      this.sharedMats.roofSlate,
+    );
+    roof.position.y = 4.78;
+    roof.rotation.y = Math.PI * 0.25;
+    roof.scale.set(1.06, 1.0, 0.82);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    g.add(roof);
+
+    // Tall stone forge chimney with glowing molten ember cap
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 6.2, 1.15),
+      this.sharedMats.stoneSanctuary,
+    );
+    chimney.position.set(-2.35, 3.1, -0.8);
+    chimney.castShadow = true;
+    g.add(chimney);
+
+    const chimneyGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.82, 0.35, 0.82),
+      this.sharedMats.coalsHot,
+    );
+    chimneyGlow.position.set(-2.35, 6.25, -0.8);
+    g.add(chimneyGlow);
+
+    // Blazing warm forge doorway & glowing furnace windows on front (+Z)
+    const forgeArch = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 2.05, 0.25),
+      this.sharedMats.windowWarmGlow,
+    );
+    forgeArch.position.set(-0.85, 1.12, 2.04);
+    g.add(forgeArch);
+
+    const upperWindow = new THREE.Mesh(
+      new THREE.BoxGeometry(1.05, 0.95, 0.22),
+      this.sharedMats.windowWarmGlow,
+    );
+    upperWindow.position.set(1.25, 2.35, 2.04);
+    g.add(upperWindow);
+
+    // Open side timber forge awning + anvil + hanging broadsword sign
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.16, 1.85),
+      this.sharedMats.roofSlate,
+    );
+    awning.position.set(-0.85, 2.55, 2.75);
+    awning.rotation.x = 0.28;
+    awning.castShadow = true;
+    g.add(awning);
+
+    const signArm = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.12, 1.25),
+      this.sharedMats.forgedIron,
+    );
+    signArm.position.set(1.75, 2.95, 2.55);
+    g.add(signArm);
+
+    const swordSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 1.1, 0.36),
+      this.sharedMats.brassTrim,
+    );
+    swordSign.position.set(1.75, 2.35, 2.95);
+    g.add(swordSign);
+
+    const anvil = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.65, 0.52),
+      this.sharedMats.forgedIron,
+    );
+    anvil.position.set(-0.75, 0.45, 2.95);
+    anvil.castShadow = true;
+    g.add(anvil);
+
+    this.landmarkGlowLights.push({
+      x: wx + 1.2,
+      y: 2.6,
+      z: wz + 1.8,
+      color: 0xff8c2a,
+      intensity: 11.5,
+      distance: 16,
+      phase: 1.2,
+    });
+    this.registerLandmark(g, wx, wz, 60);
+  }
+
+  private buildApothecaryTower(xLogic: number, yLogic: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = -0.62; // Facing Merchant/Apothecary NPC at (960, 620)
+
+    // Cylindrical carved stone alchemy tower
+    const towerBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.15, 2.45, 1.35, 10),
+      this.sharedMats.stoneSanctuary,
+    );
+    towerBase.position.y = 0.68;
+    towerBase.castShadow = true;
+    towerBase.receiveShadow = true;
+    g.add(towerBase);
+
+    const towerShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.9, 2.1, 4.6, 10),
+      this.sharedMats.townPlaster,
+    );
+    towerShaft.position.y = 3.55;
+    towerShaft.castShadow = true;
+    towerShaft.receiveShadow = true;
+    g.add(towerShaft);
+
+    // Decorative timber ring band around tower waist
+    const ringBand = new THREE.Mesh(
+      new THREE.TorusGeometry(2.02, 0.14, 6, 12),
+      this.sharedMats.timberDark,
+    );
+    ringBand.rotation.x = Math.PI * 0.5;
+    ringBand.position.y = 3.45;
+    g.add(ringBand);
+
+    // Tall conical deep-sapphire shingled roof spire + golden star finial
+    const spire = new THREE.Mesh(
+      new THREE.ConeGeometry(2.55, 3.85, 10),
+      this.sharedMats.roofSapphire,
+    );
+    spire.position.y = 7.65;
+    spire.castShadow = true;
+    g.add(spire);
+
+    const finial = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42, 0),
+      this.sharedMats.brassTrim,
+    );
+    finial.position.y = 9.75;
+    finial.scale.set(0.8, 1.45, 0.8);
+    g.add(finial);
+
+    // Attached half-timbered potion shop side cottage
+    const wing = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 2.75, 2.8),
+      this.sharedMats.townPlaster,
+    );
+    wing.position.set(2.35, 1.45, -0.35);
+    wing.castShadow = true;
+    wing.receiveShadow = true;
+    g.add(wing);
+
+    const wingRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(2.55, 1.85, 4),
+      this.sharedMats.roofSapphire,
+    );
+    wingRoof.position.set(2.35, 3.7, -0.35);
+    wingRoof.rotation.y = Math.PI * 0.25;
+    wingRoof.castShadow = true;
+    g.add(wingRoof);
+
+    // Glowing cyan stained-glass alchemy windows
+    for (const wy of [2.1, 4.35]) {
+      const win = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 1.25, 0.22),
+        this.sharedMats.windowCyanGlow,
+      );
+      win.position.set(0, wy, 1.98);
+      g.add(win);
+    }
+    const wingWin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.95, 0.22),
+      this.sharedMats.windowCyanGlow,
+    );
+    wingWin.position.set(2.35, 1.75, 1.05);
+    g.add(wingWin);
+
+    // Hanging arcane blue lantern on wrought-iron bracket
+    const bracket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.1, 1.35),
+      this.sharedMats.forgedIron,
+    );
+    bracket.position.set(-1.35, 3.1, 2.05);
+    g.add(bracket);
+
+    const lantern = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32, 0),
+      this.sharedMats.windowCyanGlow,
+    );
+    lantern.position.set(-1.35, 2.6, 2.62);
+    lantern.scale.set(0.85, 1.35, 0.85);
+    g.add(lantern);
+
+    this.landmarkGlowLights.push({
+      x: wx - 1.2,
+      y: 2.8,
+      z: wz + 1.8,
+      color: 0x45dcff,
+      intensity: 11.0,
+      distance: 16,
+      phase: 3.1,
+    });
+    this.registerLandmark(g, wx, wz, 60);
+  }
+
+  private buildSanctuaryChapel(xLogic: number, yLogic: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    // Stepped stone cathedral terrace
+    const terrace = new THREE.Mesh(
+      new THREE.BoxGeometry(9.6, 0.55, 5.4),
+      this.sharedMats.stoneSanctuary,
+    );
+    terrace.position.y = 0.275;
+    terrace.receiveShadow = true;
+    g.add(terrace);
+
+    // Grand Gothic cathedral nave body
+    const nave = new THREE.Mesh(
+      new THREE.BoxGeometry(8.2, 5.4, 4.4),
+      this.sharedMats.stoneSanctuary,
+    );
+    nave.position.y = 3.15;
+    nave.castShadow = true;
+    nave.receiveShadow = true;
+    g.add(nave);
+
+    // Steep Gothic slate roof & towering central bell spire
+    const naveRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(6.1, 2.9, 4),
+      this.sharedMats.roofSlate,
+    );
+    naveRoof.position.y = 7.25;
+    naveRoof.rotation.y = Math.PI * 0.25;
+    naveRoof.scale.set(1.1, 1.0, 0.68);
+    naveRoof.castShadow = true;
+    g.add(naveRoof);
+
+    const bellTower = new THREE.Mesh(
+      new THREE.BoxGeometry(2.3, 3.2, 2.3),
+      this.sharedMats.stoneSanctuary,
+    );
+    bellTower.position.set(0, 7.6, 0.35);
+    bellTower.castShadow = true;
+    g.add(bellTower);
+
+    const bellSpire = new THREE.Mesh(
+      new THREE.ConeGeometry(1.75, 3.3, 4),
+      this.sharedMats.roofSlate,
+    );
+    bellSpire.position.set(0, 10.8, 0.35);
+    bellSpire.rotation.y = Math.PI * 0.25;
+    bellSpire.castShadow = true;
+    g.add(bellSpire);
+
+    // Twin stepped buttress columns framing the grand South portico
+    for (const bx of [-3.85, -1.95, 1.95, 3.85]) {
+      const buttress = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 5.8, 0.95),
+        this.sharedMats.stoneSanctuary,
+      );
+      buttress.position.set(bx, 3.2, 2.32);
+      buttress.castShadow = true;
+      g.add(buttress);
+    }
+
+    // Recessed warm-lit cathedral doorway
+    const portal = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 2.75, 0.35),
+      this.sharedMats.timberDark,
+    );
+    portal.position.set(0, 1.85, 2.15);
+    g.add(portal);
+
+    // Radiant golden circular Gothic Rose Window emblem above portal
+    const roseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.12, 8, 20),
+      this.sharedMats.brassTrim,
+    );
+    roseRing.position.set(0, 4.35, 2.26);
+    g.add(roseRing);
+
+    const roseGlass = new THREE.Mesh(
+      new THREE.CircleGeometry(0.86, 16),
+      this.sharedMats.windowWarmGlow,
+    );
+    roseGlass.position.set(0, 4.35, 2.24);
+    g.add(roseGlass);
+
+    // Twin tall crimson-gold heraldic tapestries flanking portal
+    for (const tx of [-2.85, 2.85]) {
+      const tap = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.15, 3.4),
+        this.sharedMats.bannerCrimson,
+      );
+      tap.position.set(tx, 3.15, 2.34);
+      g.add(tap);
+
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.3, 0.14, 0.14),
+        this.sharedMats.brassTrim,
+      );
+      bar.position.set(tx, 4.88, 2.36);
+      g.add(bar);
+    }
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 3.6,
+      z: wz + 2.8,
+      color: 0xffc862,
+      intensity: 12.0,
+      distance: 18,
+      phase: 5.4,
+    });
+    this.registerLandmark(g, wx, wz, 64);
+  }
+
+  // ============================================================================
+  // MU / LEGEND ZONE 2: 翡翠古林 — Goblin Palisade Camps, Tents & Campfires
+  // ============================================================================
+  private buildDarkwoodGoblinCamps(): void {
+    // Positioned cleanly along the non-road outer edges of the 3 goblin camps
+    const campOutposts: Array<{ x: number; y: number; yaw: number; phase: number }> = [
+      { x: 1840, y: 310, yaw: 0.25, phase: 0.5 },
+      { x: 1690, y: 420, yaw: 1.15, phase: 2.1 },
+      { x: 2250, y: 425, yaw: -0.2, phase: 3.7 },
+      { x: 2410, y: 420, yaw: -0.65, phase: 5.2 },
+      { x: 1895, y: 1240, yaw: 1.45, phase: 6.8 },
+      { x: 1935, y: 1455, yaw: 1.95, phase: 8.4 },
+    ];
+
+    for (const outpost of campOutposts) {
+      const wx = outpost.x * WORLD_SCALE;
+      const wz = outpost.y * WORLD_SCALE;
+      const g = new THREE.Group();
+      g.position.set(wx, 0, wz);
+      g.rotation.y = outpost.yaw;
+
+      // 1. Curved sharpened wooden palisade fence arc (8 stakes + crossbar)
+      const stakeCount = 8;
+      for (let i = 0; i < stakeCount; i++) {
+        const a = ((i / (stakeCount - 1)) - 0.5) * 1.45;
+        const r = 3.2;
+        const hMod = 0.85 + ((i * 37) % 10) * 0.038;
+        const stake = new THREE.Mesh(this.sharedGeos.palisadeStake, this.sharedMats.timberDark);
+        stake.position.set(Math.sin(a) * r, 1.15 * hMod, -Math.cos(a) * r + 1.2);
+        stake.scale.set(1, hMod, 1);
+        stake.rotation.z = Math.sin(a) * 0.08;
+        stake.castShadow = true;
+        stake.receiveShadow = true;
+        g.add(stake);
+      }
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 0.16, 0.16),
+        this.sharedMats.barkDark,
+      );
+      rail.position.set(0, 1.35, -1.75);
+      g.add(rail);
+
+      // 2. Patched weathered leather goblin tent
+      const tent = new THREE.Mesh(
+        new THREE.ConeGeometry(1.75, 2.35, 5),
+        this.sharedMats.goblinLeather,
+      );
+      tent.position.set(-1.1, 1.18, -0.35);
+      tent.rotation.y = 0.4;
+      tent.castShadow = true;
+      tent.receiveShadow = true;
+      g.add(tent);
+
+      // Wooden ridge totem pole beside tent
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.11, 3.1, 5),
+        this.sharedMats.timberDark,
+      );
+      pole.position.set(1.55, 1.55, -0.55);
+      pole.rotation.z = -0.09;
+      pole.castShadow = true;
+      g.add(pole);
+
+      const pennant = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.75, 1.15),
+        this.sharedMats.bannerCrimson,
+      );
+      pennant.position.set(1.9, 2.45, -0.55);
+      g.add(pennant);
+
+      // 3. Crackling goblin campfire (stone ring + charred logs + flickering 3D flames)
+      const fireX = 0.85;
+      const fireZ = 0.95;
+      for (let s = 0; s < 6; s++) {
+        const sa = (s / 6) * Math.PI * 2;
+        const pebble = new THREE.Mesh(this.sharedGeos.rockShard, this.sharedMats.stoneMossRock);
+        pebble.position.set(fireX + Math.cos(sa) * 0.55, 0.14, fireZ + Math.sin(sa) * 0.55);
+        pebble.scale.set(0.6, 0.45, 0.6);
+        g.add(pebble);
+      }
+      const embers = new THREE.Mesh(this.sharedGeos.torchCoals, this.sharedMats.coalsHot);
+      embers.position.set(fireX, 0.16, fireZ);
+      embers.scale.set(1.2, 0.45, 1.2);
+      g.add(embers);
+
+      const outerFlame = new THREE.Mesh(this.sharedGeos.flameOuter, this.sharedMats.flameOuterWarm);
+      outerFlame.position.set(fireX, 0.65, fireZ);
+      outerFlame.scale.set(1.25, 1.25, 1.25);
+      g.add(outerFlame);
+
+      const innerFlame = new THREE.Mesh(this.sharedGeos.flameInner, this.sharedMats.flameInnerWarm);
+      innerFlame.position.set(fireX, 0.52, fireZ);
+      innerFlame.scale.set(1.2, 1.2, 1.2);
+      g.add(innerFlame);
+
+      const cosY = Math.cos(outpost.yaw);
+      const sinY = Math.sin(outpost.yaw);
+      const worldFireX = wx + fireX * cosY + fireZ * sinY;
+      const worldFireZ = wz - fireX * sinY + fireZ * cosY;
+      this.landmarkTorches.push({
+        x: worldFireX,
+        z: worldFireZ,
+        outerFlame,
+        innerFlame,
+        phase: outpost.phase,
+        isNecro: false,
+        baseScale: 1.25,
+      });
+
+      this.registerLandmark(g, wx, wz, 58);
+    }
+  }
+
+  // ============================================================================
+  // MU / LEGEND ZONE 3: 幽冥矿洞 — Cave Mouth, Timber Arches, Crystals & Carts
+  // ============================================================================
+  private buildBonegraveMineCave(): void {
+    // 1. Grand Cave Mouth Entrance framing the South Gate road transition (790, 1520)
+    this.buildCaveMouthArch(790, 1520);
+
+    // 2. Underground Timber Mine Support Arches (矿道木质支撑门架) straddling main corridors
+    const timberArches: Array<{ x: number; y: number; yaw: number }> = [
+      { x: 800, y: 1700, yaw: 0.04 },
+      { x: 814, y: 2000, yaw: 0.04 },
+      { x: 855, y: 2400, yaw: 0.13 },
+      { x: 910, y: 2800, yaw: 0.13 },
+      { x: 955, y: 3180, yaw: -0.35 },
+      // East mine tunnel connecting Bonegrave Waypoint -> Lava Cavern
+      { x: 1360, y: 2270, yaw: Math.PI * 0.5 + 0.22 },
+      { x: 1760, y: 2360, yaw: Math.PI * 0.5 + 0.22 },
+    ];
+    for (const arch of timberArches) {
+      this.buildMineTimberArch(arch.x, arch.y, arch.yaw);
+    }
+
+    // 3. Glowing Amethyst & Cyan Crystal Clusters (发光紫晶/幽蓝矿簇)
+    const crystalSpots: Array<{ x: number; y: number; cyan: boolean; scale: number; phase: number }> = [
+      { x: 635, y: 1615, cyan: false, scale: 1.25, phase: 0.4 },
+      { x: 965, y: 1620, cyan: true, scale: 1.15, phase: 1.7 },
+      { x: 665, y: 2055, cyan: true, scale: 1.35, phase: 2.9 },
+      { x: 985, y: 2070, cyan: false, scale: 1.3, phase: 4.1 },
+      { x: 970, y: 2265, cyan: true, scale: 1.2, phase: 5.3 },
+      { x: 1060, y: 2560, cyan: false, scale: 1.45, phase: 6.5 },
+      { x: 725, y: 2600, cyan: true, scale: 1.3, phase: 7.7 },
+      { x: 695, y: 3020, cyan: false, scale: 1.35, phase: 8.9 },
+      { x: 1120, y: 3250, cyan: true, scale: 1.25, phase: 10.1 },
+      { x: 1500, y: 2445, cyan: false, scale: 1.3, phase: 11.3 },
+      { x: 1840, y: 2215, cyan: true, scale: 1.25, phase: 12.5 },
+      { x: 470, y: 3650, cyan: false, scale: 1.4, phase: 13.7 },
+      { x: 850, y: 3680, cyan: true, scale: 1.35, phase: 14.9 },
+    ];
+    for (const spot of crystalSpots) {
+      this.buildCrystalCluster(spot.x, spot.y, spot.cyan, spot.scale, spot.phase);
+    }
+
+    // 4. Rusty Mine Track Rails & Tipped Wooden Mine Carts filled with glowing ore
+    const mineCarts: Array<{ x: number; y: number; yaw: number; cyan: boolean }> = [
+      { x: 675, y: 1845, yaw: 0.18, cyan: false },
+      { x: 1045, y: 2480, yaw: -0.35, cyan: true },
+      { x: 1095, y: 2945, yaw: 0.42, cyan: false },
+      { x: 1560, y: 2130, yaw: 1.75, cyan: true },
+    ];
+    for (const cart of mineCarts) {
+      this.buildMineCartProp(cart.x, cart.y, cart.yaw, cart.cyan);
+    }
+
+    // 5. Jagged Underground Cave Cliff Walls lining Bonegrave perimeter (leaving entrances wide open)
+    const cliffWallCoords: Array<[number, number, number]> = [
+      // North cavern cliff line west & east of Cave Mouth (790, 1520)
+      [180, 1530, 1.45],
+      [340, 1525, 1.55],
+      [500, 1535, 1.5],
+      [1080, 1535, 1.55],
+      [1260, 1530, 1.6],
+      [1460, 1535, 1.45],
+      [1680, 1535, 1.5],
+      [1900, 1545, 1.55],
+      // West cavern perimeter wall
+      [85, 1780, 1.65],
+      [85, 2120, 1.7],
+      [85, 2480, 1.65],
+      [85, 2860, 1.75],
+      [85, 3240, 1.7],
+      [85, 3620, 1.75],
+      [95, 4000, 1.65],
+      // South cavern perimeter wall
+      [280, 4310, 1.6],
+      [640, 4320, 1.75],
+      [1040, 4310, 1.65],
+      [1440, 4315, 1.7],
+      [1820, 4310, 1.6],
+      // East cavern divider ribs (wide open around y=2200..2600 tunnel)
+      [2045, 1780, 1.55],
+      [2045, 2060, 1.45],
+      [2045, 2760, 1.55],
+      [2045, 3140, 1.65],
+      [2045, 3540, 1.7],
+      [2045, 3940, 1.65],
+    ];
+    for (let i = 0; i < cliffWallCoords.length; i++) {
+      const [cx, cy, s] = cliffWallCoords[i];
+      this.buildCaveCliffWallCluster(cx, cy, s, i * 1.37);
+    }
+  }
+
+  private buildCaveMouthArch(xLogic: number, yLogic: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    // Towering flanking dark-slate cliff piers (11.2m clear road span!)
+    for (const side of [-1, 1]) {
+      const px = side * 6.4;
+      const lowerRock = new THREE.Mesh(this.sharedGeos.cliffCrag, this.sharedMats.caveCliff);
+      lowerRock.position.set(px, 2.2, 0);
+      lowerRock.scale.set(1.25, 1.45, 1.15);
+      lowerRock.rotation.set(0.2, side * 0.7, side * 0.15);
+      lowerRock.castShadow = true;
+      lowerRock.receiveShadow = true;
+      g.add(lowerRock);
+
+      const upperRock = new THREE.Mesh(this.sharedGeos.cliffCrag, this.sharedMats.caveCliff);
+      upperRock.position.set(px * 0.86, 4.9, -0.2);
+      upperRock.scale.set(1.05, 1.1, 0.95);
+      upperRock.rotation.set(-0.2, side * 1.1, -side * 0.28);
+      upperRock.castShadow = true;
+      g.add(upperRock);
+    }
+
+    // Overhead jagged rocky cavern bridge arch (high clearance y=6.0m)
+    const crownRock = new THREE.Mesh(this.sharedGeos.cliffCrag, this.sharedMats.caveCliff);
+    crownRock.position.set(0, 6.4, 0);
+    crownRock.scale.set(3.2, 0.85, 1.25);
+    crownRock.castShadow = true;
+    g.add(crownRock);
+
+    // Hanging cavern stalactites along underside of mouth arch
+    const stalGeo = new THREE.ConeGeometry(0.32, 1.35, 5);
+    for (const sx of [-3.2, -1.3, 1.4, 3.1]) {
+      const stal = new THREE.Mesh(stalGeo, this.sharedMats.caveCliff);
+      stal.position.set(sx, 5.15, 0.45);
+      stal.rotation.x = Math.PI;
+      g.add(stal);
+    }
+
+    // Heavy mine entrance timber beam & twin hanging cyan-blue mine lanterns
+    const header = new THREE.Mesh(
+      new THREE.BoxGeometry(10.8, 0.48, 0.52),
+      this.sharedMats.timberDark,
+    );
+    header.position.set(0, 5.2, 0.95);
+    g.add(header);
+
+    const lanternGeo = new THREE.OctahedronGeometry(0.34, 0);
+    for (const lx of [-3.6, 3.6]) {
+      const chain = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.04, 0.85, 5),
+        this.sharedMats.forgedIron,
+      );
+      chain.position.set(lx, 4.6, 0.95);
+      g.add(chain);
+
+      const lantern = new THREE.Mesh(lanternGeo, this.sharedMats.mineLanternGlow);
+      lantern.position.set(lx, 4.05, 0.95);
+      lantern.scale.set(0.9, 1.35, 0.9);
+      g.add(lantern);
+    }
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 4.1,
+      z: wz + 0.8,
+      color: 0x5cc8ff,
+      intensity: 12.5,
+      distance: 18,
+      phase: 2.2,
+    });
+    this.registerLandmark(g, wx, wz, 64);
+  }
+
+  private buildMineTimberArch(xLogic: number, yLogic: number, yaw: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = yaw;
+
+    // Wide 8.2m clear corridor span (±4.1m) & 5.2m height so camera never clips
+    const halfSpan = 4.1;
+    const postH = 5.2;
+    const postGeo = new THREE.BoxGeometry(0.55, postH, 0.55);
+    const braceGeo = new THREE.BoxGeometry(0.36, 1.75, 0.36);
+
+    for (const side of [-1, 1]) {
+      const px = side * halfSpan;
+      const footing = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.55, 0.95),
+        this.sharedMats.caveCliff,
+      );
+      footing.position.set(px, 0.275, 0);
+      footing.receiveShadow = true;
+      g.add(footing);
+
+      const post = new THREE.Mesh(postGeo, this.sharedMats.timberDark);
+      post.position.set(px, postH * 0.5 + 0.25, 0);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      g.add(post);
+
+      // Diagonal timber knee-brace
+      const brace = new THREE.Mesh(braceGeo, this.sharedMats.timberDark);
+      brace.position.set(px - side * 0.65, postH - 0.55, 0);
+      brace.rotation.z = side * 0.78;
+      g.add(brace);
+
+      // Hanging glowing mine lantern on inner bracket
+      const lantern = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.26, 0),
+        this.sharedMats.mineLanternGlow,
+      );
+      lantern.position.set(px - side * 0.62, 3.65, 0.35);
+      lantern.scale.set(0.85, 1.3, 0.85);
+      g.add(lantern);
+    }
+
+    // Massive notched cross-header timber beam
+    const beam = new THREE.Mesh(
+      new THREE.BoxGeometry(halfSpan * 2 + 1.4, 0.62, 0.65),
+      this.sharedMats.timberDark,
+    );
+    beam.position.set(0, postH + 0.35, 0);
+    beam.castShadow = true;
+    g.add(beam);
+
+    // Forged iron reinforcement straps
+    for (const ix of [-halfSpan, 0, halfSpan]) {
+      const strap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.72, 0.74),
+        this.sharedMats.forgedIron,
+      );
+      strap.position.set(ix, postH + 0.35, 0);
+      g.add(strap);
+    }
+
+    this.registerLandmark(g, wx, wz, 58);
+  }
+
+  private buildCrystalCluster(
+    xLogic: number,
+    yLogic: number,
+    cyan: boolean,
+    scale: number,
+    phase: number,
+  ): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    // Jagged dark cavern slate rock bed
+    const bed = new THREE.Mesh(this.sharedGeos.rockMain, this.sharedMats.caveCliff);
+    bed.position.y = 0.45 * scale;
+    bed.scale.set(1.45 * scale, 0.62 * scale, 1.35 * scale);
+    bed.rotation.y = phase;
+    bed.castShadow = true;
+    bed.receiveShadow = true;
+    g.add(bed);
+
+    const crystalMat = cyan ? this.sharedMats.crystalCyan : this.sharedMats.crystalAmethyst;
+    const spireSpecs: Array<[number, number, number, number, number, number]> = [
+      [0, 1.45, 0, 1.15, 1.55, 0.08],
+      [0.58, 1.1, 0.35, 0.85, 1.15, 0.36],
+      [-0.55, 1.05, 0.25, 0.82, 1.1, -0.34],
+      [0.25, 0.9, -0.58, 0.72, 0.95, 0.28],
+      [-0.38, 0.82, -0.45, 0.68, 0.85, -0.42],
+      [0.75, 0.68, -0.22, 0.55, 0.72, 0.52],
+    ];
+    for (let i = 0; i < spireSpecs.length; i++) {
+      const [sx, sy, sz, radS, hS, tilt] = spireSpecs[i];
+      const spire = new THREE.Mesh(this.sharedGeos.crystalSpire, crystalMat);
+      spire.position.set(sx * scale, sy * scale, sz * scale);
+      spire.scale.set(radS * scale, hS * scale, radS * scale);
+      spire.rotation.set((i % 2 === 0 ? 1 : -1) * tilt * 0.7, phase + i * 1.1, tilt);
+      g.add(spire);
+    }
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 2.1 * scale,
+      z: wz,
+      color: cyan ? 0x38d9ff : 0x8662ff,
+      intensity: 11.5,
+      distance: 16,
+      phase,
+    });
+    this.registerLandmark(g, wx, wz, 58);
+  }
+
+  private buildMineCartProp(xLogic: number, yLogic: number, yaw: number, cyan: boolean): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = yaw;
+
+    // Short weathered iron mine track rails & wooden sleepers
+    const sleeperGeo = new THREE.BoxGeometry(1.55, 0.09, 0.22);
+    for (let i = -3; i <= 3; i++) {
+      const sleeper = new THREE.Mesh(sleeperGeo, this.sharedMats.timberDark);
+      sleeper.position.set(0, 0.05, i * 0.72);
+      g.add(sleeper);
+    }
+    const railGeo = new THREE.BoxGeometry(0.09, 0.11, 5.2);
+    for (const rx of [-0.52, 0.52]) {
+      const rail = new THREE.Mesh(railGeo, this.sharedMats.forgedIron);
+      rail.position.set(rx, 0.13, 0);
+      g.add(rail);
+    }
+
+    // Tipped iron-bound wooden mine cart filled with glowing ore
+    const cart = new THREE.Group();
+    cart.position.set(0.15, 0.72, 0);
+    cart.rotation.z = 0.24; // Dramatically derailed & tilted!
+
+    const tub = new THREE.Mesh(
+      new THREE.BoxGeometry(1.25, 0.85, 1.85),
+      this.sharedMats.timberDark,
+    );
+    tub.castShadow = true;
+    tub.receiveShadow = true;
+    cart.add(tub);
+
+    const rim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.34, 0.14, 1.94),
+      this.sharedMats.forgedIron,
+    );
+    rim.position.y = 0.42;
+    cart.add(rim);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.12, 8);
+    wheelGeo.rotateZ(Math.PI * 0.5);
+    for (const wxOff of [-0.62, 0.62]) {
+      for (const wzOff of [-0.58, 0.58]) {
+        const wheel = new THREE.Mesh(wheelGeo, this.sharedMats.forgedIron);
+        wheel.position.set(wxOff, -0.45, wzOff);
+        cart.add(wheel);
+      }
+    }
+
+    // Glowing crystal ore chunks piled inside cart
+    const oreMat = cyan ? this.sharedMats.crystalCyan : this.sharedMats.crystalAmethyst;
+    for (let o = 0; o < 4; o++) {
+      const ore = new THREE.Mesh(this.sharedGeos.rockShard, oreMat);
+      ore.position.set((o % 2 - 0.5) * 0.42, 0.55 + (o % 2) * 0.12, (o - 1.5) * 0.36);
+      ore.scale.setScalar(0.85);
+      ore.rotation.set(o, o * 1.4, 0.4);
+      cart.add(ore);
+    }
+
+    g.add(cart);
+    this.registerLandmark(g, wx, wz, 56);
+  }
+
+  private buildCaveCliffWallCluster(xLogic: number, yLogic: number, scale: number, seed: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    // Sculpted multi-tiered subterranean cliff mass
+    const main = new THREE.Mesh(this.sharedGeos.cliffCrag, this.sharedMats.caveCliff);
+    main.position.set(0, 2.8 * scale, 0);
+    main.scale.set(1.55 * scale, 1.75 * scale, 1.25 * scale);
+    main.rotation.set(0.25, seed, 0.18);
+    main.castShadow = true;
+    main.receiveShadow = true;
+    g.add(main);
+
+    const flank = new THREE.Mesh(this.sharedGeos.cliffCrag, this.sharedMats.caveCliff);
+    flank.position.set(2.4 * scale, 1.9 * scale, 0.6 * scale);
+    flank.scale.set(1.1 * scale, 1.25 * scale, 1.05 * scale);
+    flank.rotation.set(-0.2, seed + 1.3, -0.2);
+    flank.castShadow = true;
+    g.add(flank);
+
+    this.registerLandmark(g, wx, wz, 66);
+  }
+
+  // ============================================================================
+  // MU / LEGEND ZONE 4: 赤月熔岩魔窟 — Obsidian Gates, Magma Waterfalls & Crags
+  // ============================================================================
+  private buildLavaCavernCanyon(): void {
+    // 1. Horned Volcanic Obsidian Canyon Gates framing roads into Lava Cavern & Abyss Lord
+    this.buildObsidianCanyonGate(2360, 2495, Math.PI * 0.5 + 0.22, 1.0);
+    this.buildObsidianCanyonGate(2500, 2210, 0.36, 1.0);
+    this.buildObsidianCanyonGate(3480, 3190, 0.5, 1.18);
+
+    // 2. Glowing Magma Waterfall Pillars flanking the volcanic canyon
+    const waterfallSpots: Array<{ x: number; y: number; yaw: number; phase: number }> = [
+      { x: 2240, y: 2320, yaw: 0.75, phase: 0.6 },
+      { x: 2820, y: 2400, yaw: -0.45, phase: 2.3 },
+      { x: 3080, y: 2940, yaw: 0.4, phase: 4.1 },
+      { x: 3380, y: 3560, yaw: 0.95, phase: 5.8 },
+      { x: 3760, y: 3240, yaw: -0.8, phase: 7.4 },
+    ];
+    for (const wf of waterfallSpots) {
+      this.buildMagmaWaterfallPillar(wf.x, wf.y, wf.yaw, wf.phase);
+    }
+
+    // 3. Jagged Volcanic Obsidian Rim Crags enclosing outer East & South canyon edges
+    const cragCoords: Array<[number, number, number]> = [
+      // North canyon cliff edge along y=2030 (east of Darkwood entry road)
+      [2840, 2040, 1.35],
+      [3220, 2035, 1.5],
+      [3620, 2040, 1.45],
+      [4020, 2045, 1.55],
+      // East volcanic rim wall
+      [4315, 2260, 1.65],
+      [4315, 2660, 1.75],
+      [4315, 3060, 1.65],
+      [4315, 3460, 1.75],
+      [4315, 3860, 1.8],
+      [4310, 4220, 1.65],
+      // South volcanic rim wall
+      [2340, 4315, 1.55],
+      [2740, 4315, 1.65],
+      [3140, 4315, 1.7],
+      [3540, 4315, 1.75],
+      [3940, 4315, 1.8],
+    ];
+    for (let i = 0; i < cragCoords.length; i++) {
+      const [cx, cy, s] = cragCoords[i];
+      this.buildVolcanicCragCluster(cx, cy, s, i * 1.61);
+    }
+  }
+
+  private buildObsidianCanyonGate(xLogic: number, yLogic: number, yaw: number, scale: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = yaw;
+
+    const halfSpan = 4.6 * scale;
+    for (const side of [-1, 1]) {
+      const px = side * halfSpan;
+      // Massive volcanic basalt monolith base
+      const base = new THREE.Mesh(this.sharedGeos.cliffCrag, this.sharedMats.stoneObsidian);
+      base.position.set(px, 1.6 * scale, 0);
+      base.scale.set(0.85 * scale, 1.05 * scale, 0.85 * scale);
+      base.castShadow = true;
+      g.add(base);
+
+      // Sweeping horned obsidian spire curving inward
+      const horn = new THREE.Mesh(this.sharedGeos.volcanicSpire, this.sharedMats.stoneObsidian);
+      horn.position.set(px - side * 0.35 * scale, 4.4 * scale, 0);
+      horn.scale.set(0.85 * scale, 1.15 * scale, 0.85 * scale);
+      horn.rotation.z = side * 0.24;
+      horn.castShadow = true;
+      g.add(horn);
+
+      // Glowing molten rune band circling each horn
+      const emberRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.15 * scale, 0.13 * scale, 6, 8),
+        this.sharedMats.emberRing,
+      );
+      emberRing.rotation.x = Math.PI * 0.5;
+      emberRing.position.set(px - side * 0.1 * scale, 3.3 * scale, 0);
+      g.add(emberRing);
+    }
+
+    // Cracked volcanic bridge arch spanning overhead (high clearance y=5.8m)
+    const arch = new THREE.Mesh(
+      new THREE.BoxGeometry(halfSpan * 2 + 1.2, 0.95 * scale, 1.45 * scale),
+      this.sharedMats.stoneObsidian,
+    );
+    arch.position.set(0, 5.85 * scale, 0);
+    arch.castShadow = true;
+    g.add(arch);
+
+    const fissure = new THREE.Mesh(
+      new THREE.BoxGeometry(halfSpan * 1.5, 0.22 * scale, 1.52 * scale),
+      this.sharedMats.emberRing,
+    );
+    fissure.position.set(0, 5.85 * scale, 0);
+    g.add(fissure);
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 4.5,
+      z: wz,
+      color: 0xff5216,
+      intensity: 13.0,
+      distance: 19,
+      phase: xLogic * 0.01,
+    });
+    this.registerLandmark(g, wx, wz, 62);
+  }
+
+  private buildMagmaWaterfallPillar(xLogic: number, yLogic: number, yaw: number, phase: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = yaw;
+
+    // Towering split obsidian cliff spire
+    const spire = new THREE.Mesh(this.sharedGeos.volcanicSpire, this.sharedMats.stoneObsidian);
+    spire.position.set(0, 3.6, -0.45);
+    spire.scale.set(1.45, 1.25, 1.2);
+    spire.castShadow = true;
+    spire.receiveShadow = true;
+    g.add(spire);
+
+    // Blazing vertical molten magma cascade pouring down front face
+    const cascadeMat = this.magmaCascadeMat ?? this.sharedMats.lavaPool;
+    const stream = new THREE.Mesh(new THREE.BoxGeometry(0.88, 5.4, 0.42), cascadeMat);
+    stream.position.set(0, 2.75, 0.65);
+    stream.rotation.x = 0.14;
+    g.add(stream);
+
+    // Glowing molten catch basin at base
+    const basinRim = new THREE.Mesh(
+      new THREE.TorusGeometry(1.55, 0.24, 6, 12),
+      this.sharedMats.stoneObsidian,
+    );
+    basinRim.rotation.x = Math.PI * 0.5;
+    basinRim.position.set(0, 0.24, 1.1);
+    g.add(basinRim);
+
+    const basinPool = new THREE.Mesh(new THREE.CircleGeometry(1.45, 12), cascadeMat);
+    basinPool.rotation.x = -Math.PI * 0.5;
+    basinPool.position.set(0, 0.28, 1.1);
+    g.add(basinPool);
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 2.8,
+      z: wz,
+      color: 0xff5a14,
+      intensity: 13.5,
+      distance: 18,
+      phase,
+    });
+    this.registerLandmark(g, wx, wz, 60);
+  }
+
+  private buildVolcanicCragCluster(xLogic: number, yLogic: number, scale: number, seed: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    const spire = new THREE.Mesh(this.sharedGeos.volcanicSpire, this.sharedMats.stoneObsidian);
+    spire.position.set(0, 2.9 * scale, 0);
+    spire.scale.set(1.25 * scale, 1.15 * scale, 1.15 * scale);
+    spire.rotation.set(0.12, seed, (seed % 1 - 0.5) * 0.28);
+    spire.castShadow = true;
+    g.add(spire);
+
+    const sub = new THREE.Mesh(this.sharedGeos.volcanicSpire, this.sharedMats.stoneObsidian);
+    sub.position.set(1.8 * scale, 1.95 * scale, 0.8 * scale);
+    sub.scale.set(0.85 * scale, 0.8 * scale, 0.85 * scale);
+    sub.rotation.set(-0.18, seed + 1.4, 0.24);
+    g.add(sub);
+
+    this.registerLandmark(g, wx, wz, 66);
   }
 
   // ============================================================================
@@ -1995,9 +3456,20 @@ export class Environment3D {
     heroX: number,
     heroZ: number,
   ): void {
-    // Subtle magma river breathing on Lava Cavern floor
+    // Subtle magma river & waterfall breathing in Lava Cavern
     if (this.lavaFloorMat) {
       this.lavaFloorMat.emissiveIntensity = 1.42 + Math.sin(time * 2.3) * 0.24;
+    }
+    if (this.magmaCascadeMat) {
+      this.magmaCascadeMat.emissiveIntensity = 2.15 + Math.sin(time * 4.2) * 0.35;
+    }
+
+    // Distance-cull MU / Legend architectural landmarks beyond their cull radius (~58-66m) for peak FPS
+    for (let i = 0; i < this.distanceCulledLandmarks.length; i++) {
+      const lm = this.distanceCulledLandmarks[i];
+      const dx = lm.x - heroX;
+      const dz = lm.z - heroZ;
+      lm.obj.visible = dx * dx + dz * dz <= lm.cullRadiusSq;
     }
 
     // Sanctuary Grand Plaza sacred sigil rotation & golden breath
@@ -2024,25 +3496,30 @@ export class Environment3D {
       child.visible = dx * dx + dz * dz <= obsCullSq;
     }
 
-    // Animated flickering 3D torch flames (cull detail beyond 46m for peak FPS)
+    // Animated flickering 3D torch flames & landmark campfires/watchtower braziers (cull beyond 46m)
     const cullSq = 46 * 46;
-    for (const t of this.animatedTorches) {
-      const dx = t.x - heroX;
-      const dz = t.z - heroZ;
-      if (dx * dx + dz * dz > cullSq) continue;
+    const animateTorchList = (list: AnimatedTorchRef[]) => {
+      for (const t of list) {
+        const dx = t.x - heroX;
+        const dz = t.z - heroZ;
+        if (dx * dx + dz * dz > cullSq) continue;
 
-      const f1 = Math.sin(time * 13.5 + t.phase);
-      const f2 = Math.sin(time * 23.0 + t.phase * 1.7);
-      const scaleY = 0.88 + f1 * 0.16 + f2 * 0.08;
-      const scaleXZ = 0.94 - f1 * 0.08;
+        const bs = t.baseScale ?? 1.0;
+        const f1 = Math.sin(time * 13.5 + t.phase);
+        const f2 = Math.sin(time * 23.0 + t.phase * 1.7);
+        const scaleY = (0.88 + f1 * 0.16 + f2 * 0.08) * bs;
+        const scaleXZ = (0.94 - f1 * 0.08) * bs;
 
-      t.outerFlame.scale.set(scaleXZ, scaleY, scaleXZ);
-      t.outerFlame.rotation.y = time * 2.6 + t.phase;
-      t.outerFlame.rotation.z = f2 * 0.12;
+        t.outerFlame.scale.set(scaleXZ, scaleY, scaleXZ);
+        t.outerFlame.rotation.y = time * 2.6 + t.phase;
+        t.outerFlame.rotation.z = f2 * 0.12;
 
-      t.innerFlame.scale.set(scaleXZ * 0.95, 0.85 + f2 * 0.2, scaleXZ * 0.95);
-      t.innerFlame.rotation.y = -time * 3.4 + t.phase;
-    }
+        t.innerFlame.scale.set(scaleXZ * 0.95, (0.85 + f2 * 0.2) * bs, scaleXZ * 0.95);
+        t.innerFlame.rotation.y = -time * 3.4 + t.phase;
+      }
+    };
+    animateTorchList(this.animatedTorches);
+    animateTorchList(this.landmarkTorches);
 
     // Pulsing lava vent craters
     for (const v of this.animatedLavaVents) {
@@ -2104,23 +3581,27 @@ export class Environment3D {
     const candidates: LightCandidate[] = [];
     const maxDistSq = 34 * 34;
 
-    // Nearby Torches
-    for (const t of this.animatedTorches) {
-      const dx = t.x - heroX;
-      const dz = t.z - heroZ;
-      const distSq = dx * dx + dz * dz;
-      if (distSq > maxDistSq) continue;
-      const flick = 1.0 + Math.sin(time * 14 + t.phase) * 0.14;
-      candidates.push({
-        x: t.x,
-        y: 2.85,
-        z: t.z,
-        color: t.isNecro ? 0x6c8cff : 0xff8c30,
-        intensity: (t.isNecro ? 9.5 : 11.5) * flick,
-        distance: 15,
-        distSq,
-      });
-    }
+    // Nearby Torches & Landmark Campfires/Watchtower Braziers
+    const collectTorches = (list: AnimatedTorchRef[]) => {
+      for (const t of list) {
+        const dx = t.x - heroX;
+        const dz = t.z - heroZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > maxDistSq) continue;
+        const flick = 1.0 + Math.sin(time * 14 + t.phase) * 0.14;
+        candidates.push({
+          x: t.x,
+          y: 2.85,
+          z: t.z,
+          color: t.isNecro ? 0x6c8cff : 0xff8c30,
+          intensity: (t.isNecro ? 9.5 : 11.5) * flick,
+          distance: 15,
+          distSq,
+        });
+      }
+    };
+    collectTorches(this.animatedTorches);
+    collectTorches(this.landmarkTorches);
 
     // Nearby Lava Vents
     for (const v of this.animatedLavaVents) {
@@ -2137,6 +3618,25 @@ export class Environment3D {
         intensity: 13.0 * pulse,
         distance: 17,
         distSq,
+      });
+    }
+
+    // Landmark Atmospheric Lights (Town buildings, Cave crystals, Magma waterfalls)
+    for (let i = 0; i < this.landmarkGlowLights.length; i++) {
+      const gl = this.landmarkGlowLights[i];
+      const dx = gl.x - heroX;
+      const dz = gl.z - heroZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      const pulse = 1.0 + Math.sin(time * 3.1 + gl.phase) * 0.14;
+      candidates.push({
+        x: gl.x,
+        y: gl.y,
+        z: gl.z,
+        color: gl.color,
+        intensity: gl.intensity * pulse,
+        distance: gl.distance,
+        distSq: distSq * 0.82,
       });
     }
 
