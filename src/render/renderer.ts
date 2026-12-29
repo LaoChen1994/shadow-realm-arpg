@@ -1,7 +1,9 @@
 import {
   ELITE_MODIFIER_META,
   HERO_CLASSES,
+  INITIAL_CAMPS,
   ITEM_SETS,
+  QUEST_DEFINITIONS,
   RARITY_META,
   RIFT_ARENA,
   SHRINE_META,
@@ -218,6 +220,11 @@ export class GameRenderer {
     // 8. Projectiles & Particles
     this.drawProjectiles(ctx, state, left, top);
     this.drawParticles(ctx, state, left, top);
+
+    // 8B. Diegetic Golden Quest / Boss Compass Arrow around Player (under loot labels & damage text)
+    if (state.started && state.activeModal === 'none') {
+      this.drawQuestCompass(ctx, state);
+    }
 
     // 9. Readable ground loot tags with overlap prevention
     this.drawLootLabels(ctx, state, left, top);
@@ -4716,6 +4723,258 @@ export class GameRenderer {
 
     ctx.fillStyle = ft.color;
     ctx.fillText(ft.text, ft.x, ft.y);
+  }
+
+  // =========================================================================
+  // 8B. DIEGETIC GOLDEN QUEST / BOSS COMPASS ARROW AROUND PLAYER (M8)
+  // =========================================================================
+
+  private resolveCompassTarget(
+    state: WorldState,
+  ): { tx: number; ty: number; label: string; color: string; minDist: number } | null {
+    const px = state.player.x;
+    const py = state.player.y;
+
+    if (state.rift.active) {
+      if (state.rift.guardianSpawned && !state.rift.cleared) {
+        const boss = state.enemies.find((e) => e.tier === 'boss' && e.hp > 0);
+        if (boss) {
+          return {
+            tx: boss.x,
+            ty: boss.y,
+            label: '守护者',
+            color: '#ff5a4f',
+            minDist: 260,
+          };
+        }
+      }
+
+      let nearest: EnemyEntity | null = null;
+      let bestDistSq = Infinity;
+      for (const e of state.enemies) {
+        if (e.hp <= 0) continue;
+        const dSq = (e.x - px) * (e.x - px) + (e.y - py) * (e.y - py);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearest = e;
+        }
+      }
+      if (nearest) {
+        return {
+          tx: nearest.x,
+          ty: nearest.y,
+          label: '魔潮',
+          color: '#c678ff',
+          minDist: 360,
+        };
+      }
+      return null;
+    }
+
+    // Overworld priority 1: Claimable completed bounty quest -> Bounty Master
+    const hasClaimable = state.quests.some((q) => q.completed && !q.claimed);
+    if (hasClaimable) {
+      const bountyNpc = state.npcs.find((n) => n.role === 'bounty');
+      return {
+        tx: bountyNpc ? bountyNpc.x : 760,
+        ty: bountyNpc ? bountyNpc.y : 500,
+        label: '领取悬赏',
+        color: '#66ffae',
+        minDist: 260,
+      };
+    }
+
+    // Overworld priority 2: First uncompleted quest in QUEST_DEFINITIONS
+    for (const def of QUEST_DEFINITIONS) {
+      const prog = state.quests.find((q) => q.id === def.id);
+      if (prog?.completed) continue;
+
+      if (def.targetTemplateId) {
+        let bestEnemy: EnemyEntity | null = null;
+        let bestDistSq = Infinity;
+        for (const e of state.enemies) {
+          if (e.hp <= 0 || e.templateId !== def.targetTemplateId) continue;
+          const dSq = (e.x - px) * (e.x - px) + (e.y - py) * (e.y - py);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestEnemy = e;
+          }
+        }
+        if (bestEnemy) {
+          return {
+            tx: bestEnemy.x,
+            ty: bestEnemy.y,
+            label: def.title,
+            color: '#ff8a3d',
+            minDist: 260,
+          };
+        }
+
+        const camp = INITIAL_CAMPS.find((c) => c.templateIds.includes(def.targetTemplateId!));
+        if (camp) {
+          return {
+            tx: camp.x,
+            ty: camp.y,
+            label: def.title,
+            color: '#ff8a3d',
+            minDist: 260,
+          };
+        }
+      }
+
+      if (def.targetZone) {
+        if (state.currentZone !== def.targetZone) {
+          const wp = ZONES[def.targetZone].waypoint;
+          return {
+            tx: wp.x,
+            ty: wp.y,
+            label: ZONES[def.targetZone].name,
+            color: '#f5d04c',
+            minDist: 260,
+          };
+        }
+
+        // Already inside targetZone: point to nearest live enemy or camp when > 380px away
+        let bestX: number | null = null;
+        let bestY: number | null = null;
+        let bestDistSq = Infinity;
+        for (const e of state.enemies) {
+          if (e.hp <= 0 || e.zone !== def.targetZone) continue;
+          const dSq = (e.x - px) * (e.x - px) + (e.y - py) * (e.y - py);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestX = e.x;
+            bestY = e.y;
+          }
+        }
+        if (bestX === null || bestY === null) {
+          for (const c of INITIAL_CAMPS) {
+            if (c.zone !== def.targetZone) continue;
+            const dSq = (c.x - px) * (c.x - px) + (c.y - py) * (c.y - py);
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestX = c.x;
+              bestY = c.y;
+            }
+          }
+        }
+        if (bestX !== null && bestY !== null) {
+          return {
+            tx: bestX,
+            ty: bestY,
+            label: ZONES[def.targetZone].name,
+            color: '#f5d04c',
+            minDist: 380,
+          };
+        }
+      }
+
+      break;
+    }
+
+    return null;
+  }
+
+  private drawQuestCompass(ctx: CanvasRenderingContext2D, state: WorldState): void {
+    const target = this.resolveCompassTarget(state);
+    if (!target) return;
+
+    const originX = state.player.x;
+    const originY = state.player.y - 6;
+    const dx = target.tx - originX;
+    const dy = target.ty - originY;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= Math.max(260, target.minDist)) return;
+
+    const angle = Math.atan2(dy, dx);
+    const orbitR = 66;
+    const cx = originX + Math.cos(angle) * orbitR;
+    const cy = originY + Math.sin(angle) * orbitR;
+
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 3.8);
+    const alpha = 0.72 + 0.22 * pulse;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // 1. Subtle radial rune glow behind orbiting chevron
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(cx, cy, 1, cx, cy, 18);
+    glow.addColorStop(0, `${target.color}72`);
+    glow.addColorStop(0.55, `${target.color}28`);
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Sleek Diablo/Mir ornate rune chevron pointing toward target
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    // Subtle trailing echo chevron
+    ctx.strokeStyle = `${target.color}88`;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11, -5.5);
+    ctx.lineTo(-5.5, 0);
+    ctx.lineTo(-11, 5.5);
+    ctx.stroke();
+
+    // Primary pointed rune arrowhead
+    ctx.fillStyle = target.color;
+    ctx.strokeStyle = 'rgba(8, 6, 12, 0.92)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(10, 0);
+    ctx.lineTo(-4.5, -7.2);
+    ctx.lineTo(-1.2, 0);
+    ctx.lineTo(-4.5, 7.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bright specular highlight needle
+    ctx.fillStyle = '#fff9de';
+    ctx.beginPath();
+    ctx.moveTo(6.2, 0);
+    ctx.lineTo(-1.5, -2.2);
+    ctx.lineTo(-0.4, 0);
+    ctx.lineTo(-1.5, 2.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // 3. Compact crisp distance pill offset outward (extra clearance if pointing straight up above hero title)
+    const pointingUp = Math.sin(angle) < -0.62;
+    const pillOrbitR = pointingUp ? 98 : 88;
+    const px = originX + Math.cos(angle) * pillOrbitR;
+    const py = originY + Math.sin(angle) * pillOrbitR;
+    const text = `${target.label} ${Math.round(dist / 10)}m`;
+
+    ctx.font = 'bold 10.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+    const tw = ctx.measureText(text).width;
+    const pw = tw + 12;
+    const ph = 17;
+
+    drawRoundedRectPath(ctx, px - pw * 0.5, py - ph * 0.5, pw, ph, 4);
+    ctx.fillStyle = 'rgba(9, 10, 16, 0.8)';
+    ctx.fill();
+    ctx.strokeStyle = `${target.color}aa`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = target.color;
+    ctx.fillText(text, px, py + 0.5);
+
+    ctx.restore();
   }
 
   // =========================================================================
