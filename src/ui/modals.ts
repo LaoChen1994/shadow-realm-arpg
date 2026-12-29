@@ -154,6 +154,10 @@ export class ModalView {
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
   private selectedRiftTier = 1;
   private characterTab: 'stats' | 'talents' | 'titles' | 'wings' = 'stats';
+  private marketTab: 'browse' | 'sell' | 'mine' = 'browse';
+  private marketSellItemId: string | null = null;
+  private marketSellPrice = '1200';
+  private buildCodeInput = '';
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
   private feedbackSeq = 0;
@@ -361,6 +365,12 @@ export class ModalView {
         const inspSig = insp ? `${insp.username}:${insp.powerScore}:${insp.updatedAt}` : '';
         return `lb|${acct.status}|${acct.username ?? ''}|${acct.cloudSyncing ? 1 : 0}|${acct.cloudSyncedAt ?? 0}|${lbSig}|${inspSig}|${this.feedbackSeq}`;
       }
+      case 'market': {
+        const acct = state.account;
+        const mSig = state.marketListings.map((l) => `${l.id}:${l.price}`).join(',');
+        const bagSig = player.inventory.map((i) => `${i.id}:${i.locked ? 1 : 0}`).join(',');
+        return `mkt|${this.marketTab}|${this.marketSellItemId ?? ''}|${acct.status}|${acct.username ?? ''}|${player.gold}|${state.marketPendingGold}|${mSig}|${bagSig}|${this.feedbackSeq}`;
+      }
     }
   }
 
@@ -409,6 +419,9 @@ export class ModalView {
         break;
       case 'leaderboard':
         this.root.innerHTML = this.renderLeaderboardModal(state);
+        break;
+      case 'market':
+        this.root.innerHTML = this.renderMarketModal(state);
         break;
     }
   }
@@ -2462,6 +2475,23 @@ export class ModalView {
         </div>
 
         <div class="skilltree-grid">${branchesHtml}</div>
+
+        <div class="buildcode-bar">
+          <div class="buildcode-left">
+            <span class="buildcode-label">流派码分享 / 抄作业</span>
+            <input
+              type="text"
+              class="auth-input buildcode-input"
+              placeholder="粘贴流派码（如 SRB1:summoner:s_legion_1=3）"
+              value="${escapeHtml(this.buildCodeInput)}"
+              data-role="buildcode-input"
+            />
+          </div>
+          <div class="buildcode-actions">
+            <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="export-buildcode">导出当前流派码</button>
+            <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-primary" data-action="import-buildcode">一键导入套用</button>
+          </div>
+        </div>
       `,
     );
   }
@@ -2644,6 +2674,7 @@ export class ModalView {
 
       const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === hero.classId);
       const investedNodes = classNodes.filter((n) => (hero.skillTree[n.id] ?? 0) > 0);
+      const championBuildCode = `SRB1:${hero.classId}:${investedNodes.map((n) => `${n.id}=${hero.skillTree[n.id]}`).join(',')}`;
       const skillChipsHtml =
         investedNodes.length > 0
           ? investedNodes
@@ -2692,7 +2723,14 @@ export class ModalView {
               <div class="inspect-equip-grid">${equipCardsHtml}</div>
             </div>
             <div>
-              <div class="section-heading"><span>职业技能树构筑 (${investedNodes.length} 项已点亮)</span></div>
+              <div class="section-heading">
+                <span>职业技能树构筑 (${investedNodes.length} 项已点亮)</span>
+                ${
+                  investedNodes.length > 0
+                    ? `<button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="copy-champion-build" data-build-code="${escapeHtml(championBuildCode)}">复制大佬流派码</button>`
+                    : ''
+                }
+              </div>
               <div class="inspect-skill-list">${skillChipsHtml}</div>
             </div>
           </div>
@@ -2793,6 +2831,190 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 12. Global Player Auction House Modal
+   * ------------------------------------------------------------------------ */
+  private renderMarketModal(state: WorldState): string {
+    const { player, account } = state;
+    const isAuth = account.status === 'authenticated' && Boolean(account.username);
+    const listings = state.marketListings;
+    const myListings = isAuth
+      ? listings.filter((l) => l.sellerUsername === account.username)
+      : [];
+    const sellableBag = player.inventory.filter((i) => !i.locked);
+    if (
+      this.marketTab === 'sell' &&
+      sellableBag.length > 0 &&
+      !sellableBag.some((i) => i.id === this.marketSellItemId)
+    ) {
+      this.marketSellItemId = sellableBag[0].id;
+    }
+
+    let bodyContent = '';
+    if (this.marketTab === 'browse') {
+      const cardsHtml =
+        listings.length > 0
+          ? listings
+              .map((l) => {
+                const it = l.item;
+                const slotMeta = SLOT_META[it.slot];
+                const isMine = isAuth && l.sellerUsername === account.username;
+                const canAfford = player.gold >= l.price;
+                const affixSummary = [
+                  `${it.baseStat.label}${formatAffixValue(it.baseStat)}`,
+                  ...it.affixes.slice(0, 2).map((a) => `${a.label}${formatAffixValue(a)}`),
+                ].join(' · ');
+                return `
+                  <div class="market-card rarity-${it.rarity}">
+                    <div class="market-card-left">
+                      <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">
+                        ${slotMeta.iconGlyph}
+                        ${it.enhanceLevel > 0 ? `<span class="enhance-pill">+${it.enhanceLevel}</span>` : ''}
+                      </div>
+                      <div class="market-card-info">
+                        <div class="market-item-name rarity-text-${it.rarity}">
+                          ${escapeHtml(it.name)}${it.enhanceLevel > 0 ? ` +${it.enhanceLevel}` : ''}
+                          <span class="tabular-nums" style="color:#ffd866; font-size:11px; margin-left:6px">战力 ${it.powerScore}</span>
+                        </div>
+                        <div class="market-item-meta">
+                          <span>${slotMeta.label} · Lv.${it.level}</span>
+                          ${it.setId ? `<span style="color:#66ffae">【${escapeHtml(ITEM_SETS[it.setId]?.name ?? '')}】</span>` : ''}
+                          <span>卖家：${escapeHtml(l.sellerHeroName)} (${escapeHtml(l.sellerUsername)})</span>
+                        </div>
+                        <div class="market-item-affixes">${escapeHtml(affixSummary)}</div>
+                      </div>
+                    </div>
+                    <div class="market-card-right">
+                      <div class="market-price tabular-nums">${l.price.toLocaleString()} 金</div>
+                      ${
+                        isMine
+                          ? `<button type="button" class="gothic-btn gothic-btn-sm" data-action="market-cancel" data-listing-id="${escapeHtml(l.id)}">下架取回</button>`
+                          : `<button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="market-buy" data-listing-id="${escapeHtml(l.id)}" ${!isAuth || !canAfford ? 'disabled' : ''}>${!isAuth ? '需登录' : canAfford ? '一口价购买' : '金币不足'}</button>`
+                      }
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="market-empty">${account.status === 'offline' ? '当前为单机离线模式，启动全栈后端（pnpm start）即可使用全服拍卖行。' : '拍卖行暂时空无一物，切到「上架寄售」成为全服首位大商吧！'}</div>`;
+
+      bodyContent = `<div class="market-list">${cardsHtml}</div>`;
+    } else if (this.marketTab === 'sell') {
+      const bagListHtml =
+        sellableBag.length > 0
+          ? sellableBag
+              .map((it) => {
+                const slotMeta = SLOT_META[it.slot];
+                const isSel = this.marketSellItemId === it.id;
+                return `
+                  <button type="button" class="equip-slot-row rarity-${it.rarity} ${isSel ? 'is-selected' : ''}" data-action="market-pick-sell" data-item-id="${escapeHtml(it.id)}">
+                    <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">${slotMeta.iconGlyph}</div>
+                    <div class="equip-slot-meta">
+                      <div class="equip-slot-name rarity-text-${it.rarity}">${escapeHtml(it.name)}${it.enhanceLevel > 0 ? ` +${it.enhanceLevel}` : ''}</div>
+                      <div class="equip-slot-label">${slotMeta.label} · Lv.${it.level} · 战力 ${it.powerScore}</div>
+                    </div>
+                  </button>
+                `;
+              })
+              .join('')
+          : `<div class="market-empty">随身背包暂无未锁定的可寄售装备。</div>`;
+
+      const pickedItem = sellableBag.find((i) => i.id === this.marketSellItemId) ?? null;
+      bodyContent = `
+        <div class="market-sell-grid">
+          <div class="market-sell-bag">${bagListHtml}</div>
+          <div class="market-sell-form">
+            <div class="section-heading"><span>设定寄售一口价</span></div>
+            ${
+              pickedItem
+                ? `
+                  <div class="market-picked-summary">
+                    <strong class="rarity-text-${pickedItem.rarity}">${escapeHtml(pickedItem.name)}</strong>
+                    <span class="tabular-nums" style="color:#ffd866">战力 ${pickedItem.powerScore}</span>
+                  </div>
+                  <div class="market-price-input-row">
+                    <input type="number" min="50" max="999999" class="auth-input" value="${escapeHtml(this.marketSellPrice)}" data-role="market-price-input" />
+                    <span style="color:#ffd866; font-weight:700">金币</span>
+                  </div>
+                  <div class="market-price-presets tabular-nums">
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="market-price-preset" data-price="500">500金</button>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="market-price-preset" data-price="1500">1,500金</button>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="market-price-preset" data-price="5000">5,000金</button>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="market-price-preset" data-price="12000">12,000金</button>
+                  </div>
+                  <button type="button" class="gothic-btn gothic-btn-primary" data-action="market-submit-sell" ${!isAuth ? 'disabled' : ''}>
+                    ${isAuth ? '确认上架至全服拍卖行' : '需先登录通行证'}
+                  </button>
+                `
+                : `<div class="market-empty">请先在左侧选择一件背包装备</div>`
+            }
+          </div>
+        </div>
+      `;
+    } else {
+      const mineHtml =
+        myListings.length > 0
+          ? myListings
+              .map((l) => {
+                const it = l.item;
+                return `
+                  <div class="market-card rarity-${it.rarity}">
+                    <div class="market-card-left">
+                      <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">${SLOT_META[it.slot].iconGlyph}</div>
+                      <div class="market-card-info">
+                        <div class="market-item-name rarity-text-${it.rarity}">${escapeHtml(it.name)}</div>
+                        <div class="market-item-meta">一口价 ${l.price.toLocaleString()} 金 · 战力 ${it.powerScore}</div>
+                      </div>
+                    </div>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="market-cancel" data-listing-id="${escapeHtml(l.id)}">下架取回</button>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="market-empty">你当前没有正在寄售中的装备。</div>`;
+
+      bodyContent = `
+        <div class="market-mailbox-bar">
+          <div>
+            <div style="font-weight:700; color:#ffe27a">拍卖售出收益信箱</div>
+            <div style="font-size:12px; color:var(--text-secondary)">其他玩家买走你的装备后，金币会安全存入此处，随时一键领取！</div>
+          </div>
+          <button type="button" class="gothic-btn gothic-btn-gold" data-action="market-claim-gold" ${state.marketPendingGold <= 0 ? 'disabled' : ''}>
+            ${state.marketPendingGold > 0 ? `领取收益 +${state.marketPendingGold.toLocaleString()} 金` : '暂无待领金币'}
+          </button>
+        </div>
+        <div class="market-list">${mineHtml}</div>
+      `;
+    }
+
+    return this.wrapModal(
+      '全服圣域拍卖行 — 自由交易市场',
+      `<span class="metric-gold tabular-nums">持有 ${player.gold.toLocaleString()} 金币</span>`,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="market-tabs-row">
+          <div class="char-tabs" style="margin-bottom:0">
+            <button type="button" class="char-tab-btn ${this.marketTab === 'browse' ? 'is-active' : ''}" data-action="market-tab" data-tab="browse">
+              <span>浏览与购买</span>
+              <span class="tabular-nums" style="font-size:11px; opacity:0.85">(${listings.length})</span>
+            </button>
+            <button type="button" class="char-tab-btn ${this.marketTab === 'sell' ? 'is-active' : ''}" data-action="market-tab" data-tab="sell">
+              <span>上架寄售</span>
+              <span class="tabular-nums" style="font-size:11px; opacity:0.85">(${sellableBag.length})</span>
+            </button>
+            <button type="button" class="char-tab-btn ${this.marketTab === 'mine' ? 'is-active' : ''}" data-action="market-tab" data-tab="mine">
+              <span>我的寄售与收益</span>
+              ${state.marketPendingGold > 0 ? `<span class="char-tab-pill tabular-nums">+${state.marketPendingGold}金</span>` : ''}
+            </button>
+          </div>
+          <button type="button" class="gothic-btn gothic-btn-sm" data-action="market-refresh">刷新市场</button>
+        </div>
+        ${bodyContent}
+      `,
+      'modal-window-lg',
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -2845,6 +3067,10 @@ export class ModalView {
       this.authUsername = val;
     } else if (target.dataset.role === 'auth-password') {
       this.authPassword = val;
+    } else if (target.dataset.role === 'buildcode-input') {
+      this.buildCodeInput = val;
+    } else if (target.dataset.role === 'market-price-input') {
+      this.marketSellPrice = val;
     }
   }
 
@@ -3449,6 +3675,106 @@ export class ModalView {
         } else {
           this.setFeedback(false, `洗点失败：需要 ${SKILL_TREE_RESET_COST} 金币且至少已投入 1 点技能。`);
         }
+        break;
+      }
+
+      case 'export-buildcode': {
+        const code = this.actions.exportSkillBuildCode();
+        this.buildCodeInput = code;
+        try {
+          void navigator.clipboard?.writeText(code);
+        } catch {}
+        this.setFeedback(true, `已导出并复制流派码：${code}`);
+        break;
+      }
+
+      case 'import-buildcode': {
+        const res = this.actions.importSkillBuildCode(this.buildCodeInput);
+        this.setFeedback(res.ok, res.message);
+        break;
+      }
+
+      case 'copy-champion-build': {
+        const code = actionEl.dataset.buildCode ?? '';
+        if (code) {
+          this.buildCodeInput = code;
+          try {
+            void navigator.clipboard?.writeText(code);
+          } catch {}
+          this.setFeedback(true, `已复制大佬流派码：${code}（按 K 打开技能树即可一键导入！）`);
+        }
+        break;
+      }
+
+      case 'market-tab': {
+        const tab = actionEl.dataset.tab as 'browse' | 'sell' | 'mine' | undefined;
+        if (tab && tab !== this.marketTab) {
+          this.marketTab = tab;
+          this.feedback = null;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'market-refresh': {
+        void this.actions.refreshMarket().then(() => {
+          this.setFeedback(true, '全服拍卖行商品列表已刷新！');
+        });
+        break;
+      }
+
+      case 'market-pick-sell': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          this.marketSellItemId = id;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'market-price-preset': {
+        const p = actionEl.dataset.price;
+        if (p) {
+          this.marketSellPrice = p;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'market-submit-sell': {
+        if (!this.marketSellItemId) break;
+        const price = Number(this.marketSellPrice);
+        void this.actions.listItemOnMarket(this.marketSellItemId, price).then((res) => {
+          if (res.ok) this.marketSellItemId = null;
+          this.setFeedback(res.ok, res.message);
+        });
+        break;
+      }
+
+      case 'market-buy': {
+        const lid = actionEl.dataset.listingId;
+        if (lid) {
+          void this.actions.buyMarketListing(lid).then((res) => {
+            this.setFeedback(res.ok, res.message);
+          });
+        }
+        break;
+      }
+
+      case 'market-cancel': {
+        const lid = actionEl.dataset.listingId;
+        if (lid) {
+          void this.actions.cancelMarketListing(lid).then((res) => {
+            this.setFeedback(res.ok, res.message);
+          });
+        }
+        break;
+      }
+
+      case 'market-claim-gold': {
+        void this.actions.claimMarketGold().then((res) => {
+          this.setFeedback(res.ok, res.message);
+        });
         break;
       }
 

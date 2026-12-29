@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   CloudSaveSummary,
+  EquipmentItem,
   HeroClassId,
   LeaderboardEntry,
   LeaderboardInspectProfile,
+  MarketListing,
   SavePayload,
 } from '../src/shared/types.ts';
 
@@ -40,6 +42,8 @@ interface DatabaseSchema {
   users: StoredUser[];
   sessions: StoredSession[];
   saves: Record<string, StoredSaveRecord>;
+  marketListings: MarketListing[];
+  marketGoldMailbox: Record<string, number>;
 }
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -77,6 +81,11 @@ export class GameDatabase {
             users: parsed.users,
             sessions: parsed.sessions,
             saves: parsed.saves,
+            marketListings: Array.isArray(parsed.marketListings) ? parsed.marketListings : [],
+            marketGoldMailbox:
+              parsed.marketGoldMailbox && typeof parsed.marketGoldMailbox === 'object'
+                ? parsed.marketGoldMailbox
+                : {},
           };
         }
       }
@@ -88,6 +97,8 @@ export class GameDatabase {
       users: [],
       sessions: [],
       saves: {},
+      marketListings: [],
+      marketGoldMailbox: {},
     };
   }
 
@@ -343,5 +354,86 @@ export class GameDatabase {
       highestRiftTier: rec.summary.highestRiftTier,
       updatedAt: rec.updatedAt,
     }));
+  }
+
+  public getMarket(userId: string | null): { listings: MarketListing[]; pendingGold: number } {
+    const listings = [...this.data.marketListings].sort((a, b) => b.createdAt - a.createdAt);
+    const pendingGold = userId ? Math.max(0, Math.round(this.data.marketGoldMailbox[userId] ?? 0)) : 0;
+    return { listings, pendingGold };
+  }
+
+  public createMarketListing(
+    userId: string,
+    username: string,
+    heroName: string,
+    item: EquipmentItem,
+    priceRaw: number,
+  ): { ok: true; listing: MarketListing } | { ok: false; error: string } {
+    const price = Math.round(priceRaw);
+    if (!Number.isFinite(price) || price < 50 || price > 999999) {
+      return { ok: false, error: '一口价需在 50 ～ 999,999 金币之间' };
+    }
+    const ownCount = this.data.marketListings.filter((l) => l.sellerUserId === userId).length;
+    if (ownCount >= 8) {
+      return { ok: false, error: '每个账号最多同时寄售 8 件装备' };
+    }
+    const cleanItem: EquipmentItem = { ...item, locked: false };
+    const listing: MarketListing = {
+      id: `mkt_${crypto.randomBytes(6).toString('hex')}`,
+      sellerUserId: userId,
+      sellerUsername: username,
+      sellerHeroName: String(heroName || username).slice(0, 16),
+      item: cleanItem,
+      price,
+      createdAt: Date.now(),
+    };
+    this.data.marketListings.unshift(listing);
+    this.flushToDisk();
+    return { ok: true, listing };
+  }
+
+  public buyMarketListing(
+    buyerUserId: string,
+    listingId: string,
+  ): { ok: true; listing: MarketListing } | { ok: false; error: string } {
+    const idx = this.data.marketListings.findIndex((l) => l.id === listingId);
+    if (idx === -1) {
+      return { ok: false, error: '该装备已被其他勇者抢购或已下架' };
+    }
+    const listing = this.data.marketListings[idx];
+    if (listing.sellerUserId === buyerUserId) {
+      return { ok: false, error: '不能购买自己上架的装备，请使用「下架取回」' };
+    }
+    this.data.marketListings.splice(idx, 1);
+    const prev = this.data.marketGoldMailbox[listing.sellerUserId] ?? 0;
+    this.data.marketGoldMailbox[listing.sellerUserId] = prev + listing.price;
+    this.flushToDisk();
+    return { ok: true, listing };
+  }
+
+  public cancelMarketListing(
+    sellerUserId: string,
+    listingId: string,
+  ): { ok: true; listing: MarketListing } | { ok: false; error: string } {
+    const idx = this.data.marketListings.findIndex((l) => l.id === listingId);
+    if (idx === -1) {
+      return { ok: false, error: '未找到该寄售商品，可能已被其他玩家购走' };
+    }
+    const listing = this.data.marketListings[idx];
+    if (listing.sellerUserId !== sellerUserId) {
+      return { ok: false, error: '无权下架他人寄售的装备' };
+    }
+    this.data.marketListings.splice(idx, 1);
+    this.flushToDisk();
+    return { ok: true, listing };
+  }
+
+  public claimMarketGold(userId: string): number {
+    const amount = Math.max(0, Math.round(this.data.marketGoldMailbox[userId] ?? 0));
+    if (amount > 0) {
+      delete this.data.marketGoldMailbox[userId];
+      this.flushToDisk();
+    }
+    return amount;
   }
 }

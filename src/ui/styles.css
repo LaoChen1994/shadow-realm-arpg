@@ -5926,3 +5926,187 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+ * V4-M1: Global Player Auction House & Skill Build Code Bar
+ * ============================================================================ */
+
+.buildcode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: rgba(18, 15, 26, 0.92);
+  border: 1px solid rgba(216, 178, 106, 0.45);
+}
+
+.buildcode-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 260px;
+}
+
+.buildcode-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.buildcode-input {
+  flex: 1;
+  width: auto !important;
+  min-width: 200px;
+}
+
+.buildcode-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.market-tabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.market-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 410px;
+  overflow-y: auto;
+}
+
+.market-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  border: 1px solid rgba(140, 109, 63, 0.5);
+  background: rgba(16, 14, 22, 0.92);
+}
+
+.market-card-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.market-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.market-item-name {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.market-item-meta {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.market-item-affixes {
+  font-size: 11px;
+  color: #9ecbff;
+  margin-top: 2px;
+}
+
+.market-card-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.market-price {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffd866;
+}
+
+.market-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-radius: 5px;
+  border: 1px dashed rgba(140, 109, 63, 0.45);
+}
+
+.market-sell-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.market-sell-bag {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.market-sell-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 5px;
+  background: rgba(18, 15, 24, 0.9);
+  border: 1px solid rgba(216, 178, 106, 0.45);
+}
+
+.market-picked-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: rgba(12, 10, 16, 0.9);
+  border: 1px solid rgba(140, 109, 63, 0.4);
+}
+
+.market-price-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.market-price-presets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.market-mailbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(64, 46, 16, 0.72), rgba(24, 18, 14, 0.92));
+  border: 1px solid rgba(245, 208, 76, 0.6);
+}
