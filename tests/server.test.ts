@@ -1,0 +1,238 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createGameServer } from '../server/app.ts';
+import { GameEngine } from '../src/core/engine.ts';
+
+interface StartedTestServer {
+  baseUrl: string;
+  dataDir: string;
+  close: () => Promise<void>;
+}
+
+const activeServers: StartedTestServer[] = [];
+
+async function startTestServer(existingDataDir?: string): Promise<StartedTestServer> {
+  const dataDir =
+    existingDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-realm-server-test-'));
+  const { server } = createGameServer({ dataDir });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const entry: StartedTestServer = {
+    baseUrl,
+    dataDir,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+  activeServers.push(entry);
+  return entry;
+}
+
+afterEach(async () => {
+  while (activeServers.length > 0) {
+    const s = activeServers.pop();
+    if (s) {
+      await s.close().catch(() => {});
+    }
+  }
+});
+
+function buildSampleSave(heroName: string, classId: 'warrior' | 'mage' | 'summoner', level: number, highestRiftTier = 0) {
+  const engine = new GameEngine();
+  engine.startNewGame(classId, heroName);
+  const st = engine.getState();
+  st.player.level = level;
+  st.player.gold = 1234 + level * 100;
+  st.player.highestRiftTier = highestRiftTier;
+  const {
+    stats: _s,
+    hitFlash: _hf,
+    attackAnim: _aa,
+    whirlwindTimer: _ww,
+    invulnTimer: _inv,
+    vx: _vx,
+    vy: _vy,
+    ...persistedPlayer
+  } = st.player;
+  return {
+    version: 1 as const,
+    savedAt: Date.now(),
+    player: persistedPlayer,
+    quests: st.quests,
+    story: st.story,
+  };
+}
+
+describe('Shadow Realm Backend Account & Cloud Save Server', () => {
+  it('registers, hashes passwords securely, rejects duplicates and wrong passwords, and persists across restarts', async () => {
+    const srv1 = await startTestServer();
+
+    // 1. Health endpoint
+    const healthRes = await fetch(`${srv1.baseUrl}/api/health`);
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as { ok: boolean; usersCount: number };
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.usersCount).toBe(0);
+
+    // 2. Reject invalid credentials
+    const badShort = await fetch(`${srv1.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'ab', password: '123' }),
+    });
+    expect(badShort.status).toBe(400);
+
+    // 3. Register valid account
+    const regRes = await fetch(`${srv1.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'ShadowKnight_01', password: 'SuperSecretPassword!' }),
+    });
+    expect(regRes.status).toBe(201);
+    const regJson = (await regRes.json()) as {
+      ok: boolean;
+      token: string;
+      user: { id: string; username: string };
+    };
+    expect(regJson.ok).toBe(true);
+    expect(regJson.token).toBeTruthy();
+    expect(regJson.user.username).toBe('ShadowKnight_01');
+
+    // 4. Verify plaintext password is NEVER stored on disk
+    const dbRaw = fs.readFileSync(path.join(srv1.dataDir, 'shadow-realm-db.json'), 'utf8');
+    expect(dbRaw).not.toContain('SuperSecretPassword!');
+
+    // 5. Reject duplicate username (case-insensitive)
+    const dupRes = await fetch(`${srv1.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'shadowknight_01', password: 'AnotherPassword123' }),
+    });
+    expect(dupRes.status).toBe(400);
+
+    // 6. Reject wrong password on login
+    const wrongPw = await fetch(`${srv1.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'ShadowKnight_01', password: 'WrongPassword!' }),
+    });
+    expect(wrongPw.status).toBe(401);
+
+    // 7. Push cloud save
+    const samplePayload = buildSampleSave('幽冥领主', 'summoner', 12, 4);
+    const putRes = await fetch(`${srv1.baseUrl}/api/save`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regJson.token}`,
+      },
+      body: JSON.stringify({ payload: samplePayload, powerScore: 1580 }),
+    });
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as { ok: boolean; summary: { level: number; powerScore: number } };
+    expect(putJson.ok).toBe(true);
+    expect(putJson.summary.level).toBe(12);
+    expect(putJson.summary.powerScore).toBe(1580);
+
+    // 8. Restart server pointing at the same dataDir — verify full persistence!
+    await srv1.close();
+    const srv2 = await startTestServer(srv1.dataDir);
+
+    const meRes = await fetch(`${srv2.baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${regJson.token}` },
+    });
+    expect(meRes.status).toBe(200);
+    const meJson = (await meRes.json()) as {
+      ok: boolean;
+      user: { username: string };
+      save: { payload: { player: { name: string; classId: string; level: number; gold: number } } };
+    };
+    expect(meJson.ok).toBe(true);
+    expect(meJson.user.username).toBe('ShadowKnight_01');
+    expect(meJson.save.payload.player.name).toBe('幽冥领主');
+    expect(meJson.save.payload.player.classId).toBe('summoner');
+    expect(meJson.save.payload.player.level).toBe(12);
+    expect(meJson.save.payload.player.gold).toBe(2434);
+
+    // 9. Logout invalidates token
+    const outRes = await fetch(`${srv2.baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${regJson.token}` },
+    });
+    expect(outRes.status).toBe(200);
+
+    const meAfterLogout = await fetch(`${srv2.baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${regJson.token}` },
+    });
+    expect(meAfterLogout.status).toBe(401);
+
+    // 10. Re-login restores access & delete save works
+    const loginRes = await fetch(`${srv2.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'ShadowKnight_01', password: 'SuperSecretPassword!' }),
+    });
+    expect(loginRes.status).toBe(200);
+    const loginJson = (await loginRes.json()) as { ok: boolean; token: string; save: { summary: { level: number } } };
+    expect(loginJson.ok).toBe(true);
+    expect(loginJson.save.summary.level).toBe(12);
+
+    const delRes = await fetch(`${srv2.baseUrl}/api/save`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${loginJson.token}` },
+    });
+    expect(delRes.status).toBe(200);
+
+    const getAfterDel = await fetch(`${srv2.baseUrl}/api/save`, {
+      headers: { Authorization: `Bearer ${loginJson.token}` },
+    });
+    const getAfterDelJson = (await getAfterDel.json()) as { ok: boolean; save: unknown };
+    expect(getAfterDelJson.save).toBeNull();
+  });
+
+  it('sorts global leaderboard by powerScore, level, and highestRiftTier', async () => {
+    const srv = await startTestServer();
+
+    const users = [
+      { username: 'alpha_mage', pw: 'pass1234', hero: '烈焰主宰', cls: 'mage' as const, lv: 10, power: 920, rift: 2 },
+      { username: 'omega_war', pw: 'pass1234', hero: '赤月狂神', cls: 'warrior' as const, lv: 18, power: 2650, rift: 7 },
+      { username: 'beta_sum', pw: 'pass1234', hero: '暗影君王', cls: 'summoner' as const, lv: 14, power: 1840, rift: 5 },
+    ];
+
+    for (const u of users) {
+      const r = await fetch(`${srv.baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: u.username, password: u.pw }),
+      });
+      const rj = (await r.json()) as { token: string };
+      await fetch(`${srv.baseUrl}/api/save`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rj.token}`,
+        },
+        body: JSON.stringify({
+          payload: buildSampleSave(u.hero, u.cls, u.lv, u.rift),
+          powerScore: u.power,
+        }),
+      });
+    }
+
+    const lbRes = await fetch(`${srv.baseUrl}/api/leaderboard`);
+    expect(lbRes.status).toBe(200);
+    const lbJson = (await lbRes.json()) as {
+      ok: boolean;
+      entries: Array<{ rank: number; username: string; powerScore: number; highestRiftTier: number }>;
+    };
+    expect(lbJson.ok).toBe(true);
+    expect(lbJson.entries.map((e) => e.username)).toEqual(['omega_war', 'beta_sum', 'alpha_mage']);
+    expect(lbJson.entries.map((e) => e.rank)).toEqual([1, 2, 3]);
+    expect(lbJson.entries[0].highestRiftTier).toBe(7);
+  });
+});

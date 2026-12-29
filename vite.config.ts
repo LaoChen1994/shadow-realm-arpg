@@ -5,6 +5,12 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5178,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:4100',
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     target: 'es2022',

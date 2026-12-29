@@ -6,6 +6,8 @@
   "description": "《暗影纪元：遗忘圣域》— 传奇/暗黑破坏神风格无缝开放世界打怪爆装备升级 ARPG",
   "scripts": {
     "dev": "vite",
+    "dev:server": "tsx server/index.ts",
+    "start": "pnpm build && tsx server/index.ts",
     "build": "pnpm typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
@@ -15,6 +17,7 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/three": "^0.188.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^3.0.8"

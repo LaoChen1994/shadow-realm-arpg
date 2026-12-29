@@ -1,0 +1,270 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CloudSaveSummary, HeroClassId, LeaderboardEntry, SavePayload } from '../src/shared/types.ts';
+
+export interface StoredUser {
+  id: string;
+  username: string;
+  usernameLower: string;
+  passwordSalt: string;
+  passwordHash: string;
+  createdAt: number;
+  lastLoginAt: number;
+}
+
+export interface StoredSession {
+  token: string;
+  userId: string;
+  username: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface StoredSaveRecord {
+  userId: string;
+  username: string;
+  payload: SavePayload;
+  summary: CloudSaveSummary;
+  updatedAt: number;
+}
+
+interface DatabaseSchema {
+  version: 1;
+  users: StoredUser[];
+  sessions: StoredSession[];
+  saves: Record<string, StoredSaveRecord>;
+}
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+  const actual = Buffer.from(hashPassword(password, salt), 'hex');
+  const expected = Buffer.from(expectedHash, 'hex');
+  if (actual.length !== expected.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+export class GameDatabase {
+  private readonly dbFile: string;
+  private data: DatabaseSchema;
+
+  constructor(dataDir: string) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    this.dbFile = path.join(dataDir, 'shadow-realm-db.json');
+    this.data = this.loadFromDisk();
+    this.pruneExpiredSessions();
+  }
+
+  private loadFromDisk(): DatabaseSchema {
+    try {
+      if (fs.existsSync(this.dbFile)) {
+        const raw = fs.readFileSync(this.dbFile, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
+        if (parsed.version === 1 && Array.isArray(parsed.users) && Array.isArray(parsed.sessions) && parsed.saves) {
+          return {
+            version: 1,
+            users: parsed.users,
+            sessions: parsed.sessions,
+            saves: parsed.saves,
+          };
+        }
+      }
+    } catch {
+      // Fall back to empty database if corrupted
+    }
+    return {
+      version: 1,
+      users: [],
+      sessions: [],
+      saves: {},
+    };
+  }
+
+  private flushToDisk(): void {
+    const tmp = `${this.dbFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
+    fs.renameSync(tmp, this.dbFile);
+  }
+
+  private pruneExpiredSessions(): void {
+    const now = Date.now();
+    const before = this.data.sessions.length;
+    this.data.sessions = this.data.sessions.filter((s) => s.expiresAt > now);
+    if (this.data.sessions.length !== before) {
+      this.flushToDisk();
+    }
+  }
+
+  public getUsersCount(): number {
+    return this.data.users.length;
+  }
+
+  public registerUser(usernameRaw: string, password: string): { ok: true; user: { id: string; username: string }; token: string } | { ok: false; error: string } {
+    const username = usernameRaw.trim();
+    if (username.length < 3 || username.length > 16) {
+      return { ok: false, error: '账号长度需在 3～16 个字符之间' };
+    }
+    if (!/^[\u4e00-\u9fa5a-zA-Z0-9_-]+$/.test(username)) {
+      return { ok: false, error: '账号仅支持中文、字母、数字、下划线或短横线' };
+    }
+    if (password.length < 6 || password.length > 64) {
+      return { ok: false, error: '密码长度需在 6～64 个字符之间' };
+    }
+
+    const lower = username.toLowerCase();
+    if (this.data.users.some((u) => u.usernameLower === lower)) {
+      return { ok: false, error: '该账号已被注册，请更换账号名或直接登录' };
+    }
+
+    const now = Date.now();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const user: StoredUser = {
+      id: `usr_${crypto.randomBytes(8).toString('hex')}`,
+      username,
+      usernameLower: lower,
+      passwordSalt: salt,
+      passwordHash: hashPassword(password, salt),
+      createdAt: now,
+      lastLoginAt: now,
+    };
+
+    const token = crypto.randomBytes(32).toString('hex');
+    this.data.users.push(user);
+    this.data.sessions.push({
+      token,
+      userId: user.id,
+      username: user.username,
+      createdAt: now,
+      expiresAt: now + SESSION_TTL_MS,
+    });
+    this.flushToDisk();
+
+    return { ok: true, user: { id: user.id, username: user.username }, token };
+  }
+
+  public loginUser(usernameRaw: string, password: string): { ok: true; user: { id: string; username: string }; token: string; save: StoredSaveRecord | null } | { ok: false; error: string } {
+    const lower = usernameRaw.trim().toLowerCase();
+    const user = this.data.users.find((u) => u.usernameLower === lower);
+    if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
+      return { ok: false, error: '账号或密码错误，请检查后重试' };
+    }
+
+    const now = Date.now();
+    user.lastLoginAt = now;
+    const token = crypto.randomBytes(32).toString('hex');
+    this.data.sessions.push({
+      token,
+      userId: user.id,
+      username: user.username,
+      createdAt: now,
+      expiresAt: now + SESSION_TTL_MS,
+    });
+    // Keep at most 5 active sessions per user
+    const userSessions = this.data.sessions.filter((s) => s.userId === user.id);
+    if (userSessions.length > 5) {
+      const oldest = new Set(userSessions.slice(0, userSessions.length - 5).map((s) => s.token));
+      this.data.sessions = this.data.sessions.filter((s) => !oldest.has(s.token));
+    }
+    this.flushToDisk();
+
+    return {
+      ok: true,
+      user: { id: user.id, username: user.username },
+      token,
+      save: this.data.saves[user.id] ?? null,
+    };
+  }
+
+  public resolveSession(token: string | null): { userId: string; username: string } | null {
+    if (!token) return null;
+    const now = Date.now();
+    const sess = this.data.sessions.find((s) => s.token === token && s.expiresAt > now);
+    if (!sess) return null;
+    return { userId: sess.userId, username: sess.username };
+  }
+
+  public logoutSession(token: string | null): void {
+    if (!token) return;
+    const before = this.data.sessions.length;
+    this.data.sessions = this.data.sessions.filter((s) => s.token !== token);
+    if (this.data.sessions.length !== before) {
+      this.flushToDisk();
+    }
+  }
+
+  public getSave(userId: string): StoredSaveRecord | null {
+    return this.data.saves[userId] ?? null;
+  }
+
+  public putSave(
+    userId: string,
+    username: string,
+    payload: SavePayload,
+    powerScore: number,
+  ): StoredSaveRecord {
+    const now = Date.now();
+    const validClass: HeroClassId =
+      payload.player.classId === 'warrior' ||
+      payload.player.classId === 'mage' ||
+      payload.player.classId === 'summoner'
+        ? payload.player.classId
+        : 'summoner';
+
+    const summary: CloudSaveSummary = {
+      heroName: String(payload.player.name || username).slice(0, 16),
+      classId: validClass,
+      level: Math.max(1, Math.min(30, Math.round(payload.player.level || 1))),
+      powerScore: Math.max(0, Math.round(powerScore || 0)),
+      highestRiftTier: Math.max(0, Math.round(payload.player.highestRiftTier || 0)),
+      kills: Math.max(0, Math.round(payload.player.kills || 0)),
+      updatedAt: now,
+    };
+
+    const record: StoredSaveRecord = {
+      userId,
+      username,
+      payload,
+      summary,
+      updatedAt: now,
+    };
+    this.data.saves[userId] = record;
+    this.flushToDisk();
+    return record;
+  }
+
+  public deleteSave(userId: string): void {
+    if (this.data.saves[userId]) {
+      delete this.data.saves[userId];
+      this.flushToDisk();
+    }
+  }
+
+  public getLeaderboard(limit = 20): LeaderboardEntry[] {
+    const records = Object.values(this.data.saves);
+    records.sort((a, b) => {
+      if (b.summary.highestRiftTier !== a.summary.highestRiftTier) {
+        return b.summary.highestRiftTier - a.summary.highestRiftTier;
+      }
+      if (b.summary.powerScore !== a.summary.powerScore) {
+        return b.summary.powerScore - a.summary.powerScore;
+      }
+      return b.summary.level - a.summary.level;
+    });
+
+    return records.slice(0, limit).map((rec, idx) => ({
+      rank: idx + 1,
+      username: rec.username,
+      heroName: rec.summary.heroName,
+      classId: rec.summary.classId,
+      level: rec.summary.level,
+      powerScore: rec.summary.powerScore,
+      highestRiftTier: rec.summary.highestRiftTier,
+      updatedAt: rec.updatedAt,
+    }));
+  }
+}

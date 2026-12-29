@@ -523,7 +523,39 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard';
+
+export interface CloudSaveSummary {
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  powerScore: number;
+  highestRiftTier: number;
+  kills: number;
+  updatedAt: number;
+}
+
+export interface AccountState {
+  status: 'guest' | 'authenticated' | 'offline';
+  username: string | null;
+  userId: string | null;
+  cloudSyncedAt: number | null;
+  cloudSyncing: boolean;
+  hasCloudSave: boolean;
+  cloudSaveSummary: CloudSaveSummary | null;
+  lastAuthError: string | null;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  username: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  powerScore: number;
+  highestRiftTier: number;
+  updatedAt: number;
+}
 
 export interface WorldState {
   started: boolean;
@@ -533,6 +565,8 @@ export interface WorldState {
   currentZone: ZoneId;
   rift: RiftState;
   story: StoryState;
+  account: AccountState;
+  leaderboard: LeaderboardEntry[];
   player: PlayerState;
   enemies: EnemyEntity[];
   summons: SummonEntity[];
@@ -612,6 +646,11 @@ export interface GameActions {
   interactNearestNpc: () => boolean;
   enterRift: (tier: number) => void;
   exitRift: () => void;
+  registerAccount: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  loginAccount: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  logoutAccount: () => Promise<void>;
+  syncCloudSaveNow: () => Promise<boolean>;
+  refreshLeaderboard: () => Promise<LeaderboardEntry[]>;
   resetSaveAndReturnTitle: () => void;
   toggleMute: () => boolean;
   isMuted: () => boolean;

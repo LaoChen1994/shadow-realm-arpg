@@ -133,6 +133,12 @@ export class ModalView {
   // Local UI state
   private selectedClass: HeroClassId = 'warrior';
   private heroName = '暗影行者';
+  private authMode: 'login' | 'register' = 'login';
+  private authUsername = '';
+  private authPassword = '';
+  private authBusy = false;
+  private authMessage: { ok: boolean; text: string } | null = null;
+  private authMessageSeq = 0;
   private selectedInvSource: 'bag' | 'equipped' = 'bag';
   private selectedInvId: string | null = null;
   private selectedEquipSlot: EquipSlot = 'weapon';
@@ -147,6 +153,7 @@ export class ModalView {
   private readonly handleClickBound: (ev: MouseEvent) => void;
   private readonly handleDblClickBound: (ev: MouseEvent) => void;
   private readonly handleInputBound: (ev: Event) => void;
+  private readonly handleKeyDownBound: (ev: KeyboardEvent) => void;
 
   constructor(container: HTMLElement, actions: GameActions) {
     this.container = container;
@@ -161,10 +168,12 @@ export class ModalView {
     this.handleClickBound = (ev) => this.onClick(ev);
     this.handleDblClickBound = (ev) => this.onDblClick(ev);
     this.handleInputBound = (ev) => this.onInput(ev);
+    this.handleKeyDownBound = (ev) => this.onKeyDown(ev);
 
     this.root.addEventListener('click', this.handleClickBound);
     this.root.addEventListener('dblclick', this.handleDblClickBound);
     this.root.addEventListener('input', this.handleInputBound);
+    this.root.addEventListener('keydown', this.handleKeyDownBound);
   }
 
   public render(state: WorldState): void {
@@ -222,7 +231,10 @@ export class ModalView {
 
   private computeSignature(state: WorldState): string {
     if (!state.started) {
-      return `title|${this.selectedClass}|${this.actions.hasSavedGame() ? 1 : 0}`;
+      const acct = state.account;
+      const sum = acct.cloudSaveSummary;
+      const sumSig = sum ? `${sum.heroName}:${sum.classId}:${sum.level}:${sum.powerScore}:${sum.updatedAt}` : '';
+      return `title|${this.selectedClass}|${this.actions.hasSavedGame() ? 1 : 0}|${this.authMode}|${this.authBusy ? 1 : 0}|${this.authMessageSeq}|${acct.status}|${acct.username ?? ''}|${acct.hasCloudSave ? 1 : 0}|${sumSig}|${acct.lastAuthError ?? ''}`;
     }
 
     if (state.activeModal === 'none') {
@@ -309,12 +321,19 @@ export class ModalView {
         const s = state.story;
         return `story|${s.chapterIndex}|${s.progress}|${s.completedAll ? 1 : 0}|${this.feedbackSeq}`;
       }
+      case 'leaderboard': {
+        const acct = state.account;
+        const lbSig = state.leaderboard
+          .map((e) => `${e.rank}:${e.username}:${e.level}:${e.powerScore}:${e.highestRiftTier}`)
+          .join(',');
+        return `lb|${acct.status}|${acct.username ?? ''}|${acct.cloudSyncing ? 1 : 0}|${acct.cloudSyncedAt ?? 0}|${lbSig}|${this.feedbackSeq}`;
+      }
     }
   }
 
   private rebuildDom(state: WorldState): void {
     if (!state.started) {
-      this.root.innerHTML = this.renderTitleScreen();
+      this.root.innerHTML = this.renderTitleScreen(state);
       return;
     }
 
@@ -355,14 +374,101 @@ export class ModalView {
       case 'story':
         this.root.innerHTML = this.renderStoryModal(state);
         break;
+      case 'leaderboard':
+        this.root.innerHTML = this.renderLeaderboardModal(state);
+        break;
     }
   }
 
   /* --------------------------------------------------------------------------
    * 1. Title & Class Selection Screen
    * ------------------------------------------------------------------------ */
-  private renderTitleScreen(): string {
+  private renderTitleScreen(state: WorldState): string {
     const hasSave = this.actions.hasSavedGame();
+    const acct = state.account;
+    const isAuth = acct.status === 'authenticated' && Boolean(acct.username);
+    const cloudSum = acct.cloudSaveSummary;
+
+    const authNoticeText = this.authMessage?.text || acct.lastAuthError || '';
+    const authNoticeOk = Boolean(this.authMessage?.ok && !acct.lastAuthError);
+
+    let authBarHtml = '';
+    if (isAuth && acct.username) {
+      const cloudClassLabel = cloudSum ? HERO_CLASSES[cloudSum.classId]?.name ?? cloudSum.classId : '';
+      const cloudInfoHtml = cloudSum
+        ? `<span class="auth-cloud-pill is-ready">云端存档：Lv.${cloudSum.level} ${escapeHtml(cloudClassLabel)} · ${escapeHtml(cloudSum.heroName)} · 战力 ${cloudSum.powerScore.toLocaleString()}</span>`
+        : `<span class="auth-cloud-pill">云端暂无存档 · 创建角色后将自动同步至后端</span>`;
+
+      authBarHtml = `
+        <div class="auth-pass-bar is-authenticated">
+          <div class="auth-pass-left">
+            <span class="auth-status-dot is-online"></span>
+            <span class="auth-welcome">圣域通行证：<strong>${escapeHtml(acct.username)}</strong></span>
+            ${cloudInfoHtml}
+          </div>
+          <div class="auth-pass-right">
+            <button type="button" class="gothic-btn gothic-btn-sm" data-action="auth-logout" ${this.authBusy ? 'disabled' : ''}>
+              退出账号
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      const serverTag =
+        acct.status === 'offline'
+          ? '<span class="auth-server-tag is-offline">本地单机模式</span>'
+          : '<span class="auth-server-tag is-online">云端后端在线</span>';
+
+      authBarHtml = `
+        <div class="auth-pass-bar">
+          <div class="auth-pass-top">
+            <div class="auth-mode-tabs">
+              <button type="button" class="auth-tab-btn ${this.authMode === 'login' ? 'is-active' : ''}" data-action="auth-mode" data-mode="login">账号登录</button>
+              <button type="button" class="auth-tab-btn ${this.authMode === 'register' ? 'is-active' : ''}" data-action="auth-mode" data-mode="register">注册新通行证</button>
+            </div>
+            ${serverTag}
+            <div class="auth-form-fields">
+              <input
+                type="text"
+                class="auth-input"
+                maxlength="18"
+                autocomplete="username"
+                placeholder="账号（3-18位字母/数字/_）"
+                value="${escapeHtml(this.authUsername)}"
+                data-role="auth-username"
+              />
+              <input
+                type="password"
+                class="auth-input"
+                maxlength="64"
+                autocomplete="${this.authMode === 'register' ? 'new-password' : 'current-password'}"
+                placeholder="密码（至少6位）"
+                value="${escapeHtml(this.authPassword)}"
+                data-role="auth-password"
+              />
+              <button
+                type="button"
+                class="gothic-btn gothic-btn-gold gothic-btn-sm auth-submit-btn"
+                data-action="auth-submit"
+                ${this.authBusy ? 'disabled' : ''}
+              >
+                ${this.authBusy ? '连接中...' : this.authMode === 'register' ? '注册并登录' : '登录云存档'}
+              </button>
+            </div>
+          </div>
+          ${
+            authNoticeText
+              ? `<div class="auth-feedback-line ${authNoticeOk ? 'is-ok' : 'is-err'}">${escapeHtml(authNoticeText)}</div>`
+              : `<div class="auth-hint-line">登录圣域通行证可跨设备保存角色、装备、技能树与主线进度至后端服务器；亦可直接作为游客开玩。</div>`
+          }
+        </div>
+      `;
+    }
+
+    const continueLabel =
+      isAuth && cloudSum
+        ? `读取云端存档继续 (Lv.${cloudSum.level} ${HERO_CLASSES[cloudSum.classId]?.name ?? ''})`
+        : '继续上次存档';
 
     const cardsHtml = CLASS_ORDER.map((classId) => {
       const cfg = HERO_CLASSES[classId];
@@ -416,6 +522,8 @@ export class ModalView {
             <p class="title-subtitle">无缝开放世界 · 刷怪爆装 · 满屏光柱 · 暗黑传奇 ARPG</p>
           </div>
 
+          ${authBarHtml}
+
           <div class="class-grid">${cardsHtml}</div>
 
           <div class="title-actions-row">
@@ -438,13 +546,13 @@ export class ModalView {
 
             ${
               hasSave
-                ? `<button type="button" class="gothic-btn gothic-btn-gold title-cta-btn" data-action="continue-save">继续上次存档</button>`
+                ? `<button type="button" class="gothic-btn gothic-btn-gold title-cta-btn" data-action="continue-save">${escapeHtml(continueLabel)}</button>`
                 : ''
             }
           </div>
 
           <div class="title-controls-bar">
-            WASD / 点击移动 · 1-4 技能 · Q/E 药水 · Space 拾取 · F 交互 · I 背包 · C 角色 · K 技能树 · J 剧情 · M 传送
+            WASD / 点击移动 · 1-4 技能 · Q/E 药水 · Space 拾取 · F 交互 · I 背包 · C 角色 · K 技能树 · J 剧情 · M 地图 · L 榜单
           </div>
         </div>
       </div>
@@ -2145,6 +2253,108 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 11. Global Hero Leaderboard & Cloud Save Modal
+   * ------------------------------------------------------------------------ */
+  private renderLeaderboardModal(state: WorldState): string {
+    const acct = state.account;
+    const isAuth = acct.status === 'authenticated' && Boolean(acct.username);
+    const syncedText = acct.cloudSyncedAt
+      ? new Date(acct.cloudSyncedAt).toLocaleTimeString('zh-CN', { hour12: false })
+      : '尚未同步';
+
+    const rowsHtml =
+      state.leaderboard.length > 0
+        ? state.leaderboard
+            .map((entry) => {
+              const cls = HERO_CLASSES[entry.classId];
+              const isMe = isAuth && acct.username === entry.username;
+              const rankClass =
+                entry.rank === 1
+                  ? 'is-rank-1'
+                  : entry.rank === 2
+                    ? 'is-rank-2'
+                    : entry.rank === 3
+                      ? 'is-rank-3'
+                      : '';
+              return `
+                <tr class="lb-row ${isMe ? 'is-me' : ''}">
+                  <td class="tabular-nums"><span class="lb-rank-badge ${rankClass}">${entry.rank}</span></td>
+                  <td>
+                    <div class="lb-hero-cell">
+                      <span class="lb-hero-name">${escapeHtml(entry.heroName)}</span>
+                      ${isMe ? '<span class="lb-me-tag">本人</span>' : ''}
+                    </div>
+                  </td>
+                  <td class="lb-user-col">${escapeHtml(entry.username)}</td>
+                  <td style="color:${cls?.accentColor ?? '#f0e6d2'}">${escapeHtml(cls?.name ?? entry.classId)}</td>
+                  <td class="tabular-nums">Lv.${entry.level}</td>
+                  <td class="tabular-nums lb-power-col">${entry.powerScore.toLocaleString()}</td>
+                  <td class="tabular-nums">${entry.highestRiftTier > 0 ? `第 ${entry.highestRiftTier} 层` : '—'}</td>
+                </tr>
+              `;
+            })
+            .join('')
+        : `
+          <tr>
+            <td colspan="7" class="lb-empty-cell">
+              ${
+                acct.status === 'offline'
+                  ? '当前处于本地单机模式，未连接到云端后端服务器。启动后端（pnpm start）即可启用全服英雄榜与云存档。'
+                  : '排行榜暂无上榜记录，登录账号并同步云存档即可抢占全服榜首！'
+              }
+            </td>
+          </tr>
+        `;
+
+    const headerStatsHtml = isAuth
+      ? `<span>通行证 <strong style="color:var(--gold-bright)">${escapeHtml(acct.username ?? '')}</strong></span><span>最近云同步 ${syncedText}</span>`
+      : `<span>当前状态：<strong>${acct.status === 'offline' ? '离线单机' : '游客模式'}</strong></span>`;
+
+    return this.wrapModal(
+      '全服圣域英雄排行榜',
+      headerStatsHtml,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="lb-toolbar">
+          <div class="lb-toolbar-desc">
+            ${
+              isAuth
+                ? '你的角色等级、装备战力与深渊秘境最高层数会在保存时自动同步至后端数据库并参与全服排名。'
+                : '返回标题页登录或注册圣域通行证，即可将游戏数据云端持久化并登上全服英雄榜。'
+            }
+          </div>
+          <div class="lb-toolbar-actions">
+            ${
+              isAuth
+                ? `<button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-action="cloud-sync-now" ${acct.cloudSyncing ? 'disabled' : ''}>${acct.cloudSyncing ? '同步中...' : '立即同步云存档'}</button>`
+                : ''
+            }
+            <button type="button" class="gothic-btn gothic-btn-sm" data-action="refresh-leaderboard">刷新榜单</button>
+          </div>
+        </div>
+
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>排名</th>
+                <th>角色名</th>
+                <th>通行证账号</th>
+                <th>职业</th>
+                <th>等级</th>
+                <th>综合战力</th>
+                <th>最高秘境</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `,
+      'modal-window-lg',
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -2176,11 +2386,27 @@ export class ModalView {
   /* --------------------------------------------------------------------------
    * Event Delegation
    * ------------------------------------------------------------------------ */
+  private onKeyDown(ev: KeyboardEvent): void {
+    if (ev.key !== 'Enter') return;
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+    if (target.dataset.role === 'auth-username' || target.dataset.role === 'auth-password') {
+      ev.preventDefault();
+      const submitBtn = this.root.querySelector('[data-action="auth-submit"]') as HTMLButtonElement | null;
+      submitBtn?.click();
+    }
+  }
+
   private onInput(ev: Event): void {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+    const val = (target as HTMLInputElement).value;
     if (target.dataset.role === 'hero-name-input') {
-      this.heroName = (target as HTMLInputElement).value;
+      this.heroName = val;
+    } else if (target.dataset.role === 'auth-username') {
+      this.authUsername = val;
+    } else if (target.dataset.role === 'auth-password') {
+      this.authPassword = val;
     }
   }
 
@@ -2232,6 +2458,86 @@ export class ModalView {
       case 'continue-save':
         this.actions.continueSavedGame();
         break;
+
+      case 'auth-mode': {
+        const mode = actionEl.dataset.mode as 'login' | 'register' | undefined;
+        if (mode && mode !== this.authMode) {
+          this.authMode = mode;
+          this.authMessage = null;
+          this.authMessageSeq += 1;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'auth-submit': {
+        if (this.authBusy) break;
+        const username = this.authUsername.trim();
+        const password = this.authPassword;
+        if (!username || !password) {
+          this.authMessage = { ok: false, text: '请输入账号和密码' };
+          this.authMessageSeq += 1;
+          this.forceRefresh();
+          break;
+        }
+        this.authBusy = true;
+        this.authMessage = null;
+        this.authMessageSeq += 1;
+        this.forceRefresh();
+        const task =
+          this.authMode === 'register'
+            ? this.actions.registerAccount(username, password)
+            : this.actions.loginAccount(username, password);
+        void task.then((res) => {
+          this.authBusy = false;
+          if (res.ok) {
+            this.authPassword = '';
+            this.authMessage = {
+              ok: true,
+              text: this.authMode === 'register' ? '注册成功，已自动登录通行证！' : '登录成功，云端存档已就绪！',
+            };
+          } else {
+            this.authMessage = { ok: false, text: res.error ?? '认证失败，请重试' };
+          }
+          this.authMessageSeq += 1;
+          this.forceRefresh();
+        });
+        break;
+      }
+
+      case 'auth-logout': {
+        if (this.authBusy) break;
+        this.authBusy = true;
+        this.authMessageSeq += 1;
+        this.forceRefresh();
+        void this.actions.logoutAccount().then(() => {
+          this.authBusy = false;
+          this.authMessage = { ok: true, text: '已安全退出登录。' };
+          this.authMessageSeq += 1;
+          this.forceRefresh();
+        });
+        break;
+      }
+
+      case 'cloud-sync-now': {
+        void this.actions.syncCloudSaveNow().then((ok) => {
+          if (ok) {
+            void this.actions.refreshLeaderboard().then(() => {
+              this.setFeedback(true, '云端存档已同步至后端数据库，全服排行榜已更新！');
+            });
+          } else {
+            this.setFeedback(false, '云端同步失败，请检查后端服务器是否已启动。');
+          }
+        });
+        break;
+      }
+
+      case 'refresh-leaderboard': {
+        void this.actions.refreshLeaderboard().then((entries) => {
+          this.setFeedback(true, `全服榜单已刷新，当前共 ${entries.length} 位上榜英雄。`);
+        });
+        break;
+      }
 
       case 'select-bag': {
         const id = actionEl.dataset.itemId;
@@ -2579,6 +2885,7 @@ export class ModalView {
     this.root.removeEventListener('click', this.handleClickBound);
     this.root.removeEventListener('dblclick', this.handleDblClickBound);
     this.root.removeEventListener('input', this.handleInputBound);
+    this.root.removeEventListener('keydown', this.handleKeyDownBound);
     this.root.remove();
   }
 }

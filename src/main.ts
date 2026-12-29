@@ -148,6 +148,11 @@ function bootstrap(): void {
       sound.unlock();
       engine.exitRift();
     },
+    registerAccount: (username, password) => engine.registerAccount(username, password),
+    loginAccount: (username, password) => engine.loginAccount(username, password),
+    logoutAccount: () => engine.logoutAccount(),
+    syncCloudSaveNow: () => engine.syncCloudSaveNow(true),
+    refreshLeaderboard: () => engine.refreshLeaderboard(),
     resetSaveAndReturnTitle: () => engine.resetSaveAndReturnTitle(),
     toggleMute: () => {
       sound.unlock();
@@ -256,6 +261,15 @@ function bootstrap(): void {
       e.preventDefault();
       return;
     }
+    if (key === 'l') {
+      const next = state.activeModal === 'leaderboard' ? 'none' : 'leaderboard';
+      engine.openModal(next);
+      if (next === 'leaderboard') {
+        void engine.refreshLeaderboard();
+      }
+      e.preventDefault();
+      return;
+    }
 
     // Do not cast combat actions while a modal is open
     if (state.activeModal !== 'none') return;
@@ -305,15 +319,18 @@ function bootstrap(): void {
 
   window.addEventListener('beforeunload', () => {
     engine.saveGame();
+    engine.flushCloudSaveKeepalive();
   });
 
   window.addEventListener('pagehide', () => {
     engine.saveGame();
+    engine.flushCloudSaveKeepalive();
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       engine.saveGame();
+      engine.flushCloudSaveKeepalive();
     }
   });
 
@@ -355,6 +372,8 @@ function bootstrap(): void {
   const qaScene = params.get('qa-scene') as QaSceneId | null;
   if (qaScene && VALID_QA_SCENES.has(qaScene)) {
     engine.applyQaScene(qaScene);
+  } else {
+    void engine.bootstrapAccountSession();
   }
 
   // Expose lightweight QA/debug handle
