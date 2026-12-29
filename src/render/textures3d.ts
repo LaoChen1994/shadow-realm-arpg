@@ -574,7 +574,7 @@ function buildDarkwoodTextures(): ZonePbrTextures {
 }
 
 // ============================================================================
-// 3. BONEGRAVE: Fractured crypt slate tiles, pale bone-ash & eerie runic cracks
+// 3. BONEGRAVE (幽冥矿洞): Wet underground cavern slate, mined rock & mineral veins
 // ============================================================================
 function buildBonegraveTextures(): ZonePbrTextures {
   const albedo = createCanvas();
@@ -583,157 +583,186 @@ function buildBonegraveTextures(): ZonePbrTextures {
   const emissive = createCanvas();
   const rng = createRng(552103);
 
-  // Cold crypt soil & pale ash mortar base
-  albedo.ctx.fillStyle = '#141620';
-  albedo.ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-  bump.ctx.fillStyle = 'rgb(22, 22, 22)';
-  bump.ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
-  rough.ctx.fillStyle = 'rgb(232, 232, 232)';
-  rough.ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
   emissive.ctx.fillStyle = '#000000';
   emissive.ctx.fillRect(0, 0, TEX_SIZE, TEX_SIZE);
 
-  // Heavy Gothic 4x4 crypt slate tiles
-  const grid = 4;
-  const cell = TEX_SIZE / grid;
-  const gap = 7;
+  // 1. Seamless wet subterranean slate & mined cavern rock strata
+  paintPeriodicNoiseField(albedo.ctx, 128, 6, 557, (n, n2) => {
+    const strata = Math.sin((n * 4.5 + n2 * 1.4) * Math.PI) * 0.5 + 0.5;
+    const base = 24 + n * 24 + strata * 11;
+    // Cool deep mine slate with subtle damp indigo-charcoal cast
+    return [
+      Math.round(base * 0.88),
+      Math.round(base * 0.94 + 3),
+      Math.round(base * 1.16 + 10),
+      255,
+    ];
+  });
 
-  for (let r = 0; r < grid; r++) {
-    const offset = (r % 2) * (cell * 0.5);
-    for (let c = -1; c <= grid; c++) {
-      const sx = c * cell + offset + gap * 0.5;
-      const sy = r * cell + gap * 0.5;
-      const sw = cell - gap;
-      const sh = cell - gap;
+  paintPeriodicNoiseField(bump.ctx, 128, 6, 557, (n, n2) => {
+    const h = Math.round(78 + n * 118 + (n2 - 0.5) * 44);
+    const c = Math.max(24, Math.min(242, h));
+    return [c, c, c, 255];
+  });
 
-      if (sx + sw < 0 || sx > TEX_SIZE) continue;
+  paintPeriodicNoiseField(rough.ctx, 128, 6, 557, (n, n2) => {
+    // Low damp cavern pockets have slick wet specular sheen (low roughness 62-95);
+    // raised dry mined rock is rougher matte slate (145-210)
+    const wet = n < 0.42 ? 62 + (n / 0.42) * 52 : 138 + ((n - 0.42) / 0.58) * 76;
+    const c = Math.max(54, Math.min(235, Math.round(wet + (n2 - 0.5) * 18)));
+    return [c, c, c, 255];
+  });
 
-      const base = 36 + Math.floor(rng() * 18);
-      const blueBoost = 10 + Math.floor(rng() * 10);
-      const tileHeight = 165 + Math.floor(rng() * 40);
-      const tileRough = 84 + Math.floor(rng() * 64);
+  // 2. Hewn irregular underground mine-floor slate slabs & chisel shelves
+  const slabs = 14;
+  for (let i = 0; i < slabs; i++) {
+    const cx = rng() * TEX_SIZE;
+    const cy = rng() * TEX_SIZE;
+    const rx = 34 + rng() * 44;
+    const ry = 24 + rng() * 34;
+    const rot = (rng() - 0.5) * 0.55;
+    const shade = 34 + Math.floor(rng() * 18);
+    const slabH = 162 + Math.floor(rng() * 42);
+    const slabRough = 82 + Math.floor(rng() * 68);
 
-      const grad = albedo.ctx.createLinearGradient(sx, sy, sx + sw, sy + sh);
-      grad.addColorStop(0, `rgb(${base + 6}, ${base + 8}, ${base + blueBoost + 10})`);
-      grad.addColorStop(1, `rgb(${base - 5}, ${base - 4}, ${base + blueBoost - 4})`);
-      drawRoundedRectPath(albedo.ctx, sx, sy, sw, sh, 4);
-      albedo.ctx.fillStyle = grad;
+    const sides = 6;
+    const pts: Array<[number, number]> = [];
+    for (let s = 0; s < sides; s++) {
+      const a = (s / sides) * Math.PI * 2 + rot;
+      const radMod = 0.78 + rng() * 0.34;
+      pts.push([Math.cos(a) * rx * radMod, Math.sin(a) * ry * radMod]);
+    }
+
+    drawWrapped(TEX_SIZE, cx, cy, Math.max(rx, ry) + 12, (ox, oy) => {
+      const trace = (ctx: CanvasRenderingContext2D, dx = 0, dy = 0) => {
+        ctx.beginPath();
+        ctx.moveTo(ox + pts[0][0] + dx, oy + pts[0][1] + dy);
+        for (let s = 1; s < pts.length; s++) {
+          ctx.lineTo(ox + pts[s][0] + dx, oy + pts[s][1] + dy);
+        }
+        ctx.closePath();
+      };
+
+      // Recessed dark crevice border
+      albedo.ctx.fillStyle = 'rgba(8, 10, 18, 0.55)';
+      trace(albedo.ctx, 2.5, 2.5);
       albedo.ctx.fill();
 
-      // Cool spectral specular rim
-      albedo.ctx.strokeStyle = 'rgba(155, 178, 228, 0.16)';
-      albedo.ctx.lineWidth = 1.8;
-      drawRoundedRectPath(albedo.ctx, sx + 2, sy + 2, sw - 4, sh - 4, 3);
+      // Damp slate shelf body
+      albedo.ctx.fillStyle = `rgba(${shade}, ${shade + 4}, ${shade + 14}, 0.72)`;
+      trace(albedo.ctx);
+      albedo.ctx.fill();
+
+      // Cool wet specular chisel edge
+      albedo.ctx.strokeStyle = 'rgba(138, 168, 224, 0.16)';
+      albedo.ctx.lineWidth = 1.6;
+      trace(albedo.ctx, -0.8, -0.8);
       albedo.ctx.stroke();
 
-      // Engraved inner Gothic bevel frame
-      albedo.ctx.strokeStyle = 'rgba(14, 16, 26, 0.55)';
-      albedo.ctx.lineWidth = 2;
-      drawRoundedRectPath(albedo.ctx, sx + 12, sy + 12, sw - 24, sh - 24, 2);
-      albedo.ctx.stroke();
-
-      // Bump slab elevation + inner carved groove
-      drawRoundedRectPath(bump.ctx, sx, sy, sw, sh, 4);
-      bump.ctx.fillStyle = `rgb(${tileHeight - 40}, ${tileHeight - 40}, ${tileHeight - 40})`;
+      bump.ctx.fillStyle = `rgba(${slabH}, ${slabH}, ${slabH}, 0.78)`;
+      trace(bump.ctx);
       bump.ctx.fill();
-      drawRoundedRectPath(bump.ctx, sx + 5, sy + 5, sw - 10, sh - 10, 3);
-      bump.ctx.fillStyle = `rgb(${tileHeight}, ${tileHeight}, ${tileHeight})`;
-      bump.ctx.fill();
-      bump.ctx.strokeStyle = 'rgb(75, 75, 75)';
-      bump.ctx.lineWidth = 2.4;
-      drawRoundedRectPath(bump.ctx, sx + 12, sy + 12, sw - 24, sh - 24, 2);
-      bump.ctx.stroke();
 
-      // Roughness: cold damp crypt slate catches moonlight sharply
-      drawRoundedRectPath(rough.ctx, sx, sy, sw, sh, 4);
-      rough.ctx.fillStyle = `rgb(${Math.max(62, tileRough - 22)}, ${Math.max(62, tileRough - 22)}, ${Math.max(62, tileRough - 22)})`;
+      rough.ctx.fillStyle = `rgba(${slabRough}, ${slabRough}, ${slabRough}, 0.72)`;
+      trace(rough.ctx);
       rough.ctx.fill();
-      drawRoundedRectPath(rough.ctx, sx + 7, sy + 7, sw - 14, sh - 14, 3);
-      rough.ctx.fillStyle = `rgb(${tileRough}, ${tileRough}, ${tileRough})`;
-      rough.ctx.fill();
+    });
+  }
 
-      // Fractured slate cracks (some glowing faintly with necrotic runic energy)
-      const isRunic = rng() > 0.52;
-      const crackStartX = sx + 20 + rng() * (sw - 40);
-      const crackStartY = sy + 20 + rng() * (sh - 40);
-      drawFractureCrack(
-        albedo.ctx,
-        bump.ctx,
-        rough.ctx,
-        rng,
-        crackStartX,
-        crackStartY,
-        4 + Math.floor(rng() * 3),
-        16,
-        'rgba(8, 9, 16, 0.72)',
-      );
+  // 3. Deep dark cavern fractures & subterranean crevices
+  for (let i = 0; i < 24; i++) {
+    const sx = rng() * TEX_SIZE;
+    const sy = rng() * TEX_SIZE;
+    drawFractureCrack(
+      albedo.ctx,
+      bump.ctx,
+      rough.ctx,
+      rng,
+      sx,
+      sy,
+      4 + Math.floor(rng() * 4),
+      18,
+      'rgba(6, 7, 14, 0.78)',
+    );
+  }
 
-      if (isRunic) {
-        // Subtle etched necromantic rune diamond in tile center
-        const cx = sx + sw * 0.5;
-        const cy = sy + sh * 0.5;
-        const rr = 14 + rng() * 10;
-        const drawRune = (ctx: CanvasRenderingContext2D, stroke: string, width: number) => {
-          ctx.strokeStyle = stroke;
-          ctx.lineWidth = width;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy - rr);
-          ctx.lineTo(cx + rr * 0.72, cy);
-          ctx.lineTo(cx, cy + rr);
-          ctx.lineTo(cx - rr * 0.72, cy);
-          ctx.closePath();
-          ctx.moveTo(cx, cy - rr * 0.55);
-          ctx.lineTo(cx, cy + rr * 0.55);
-          ctx.stroke();
-        };
-        drawRune(albedo.ctx, 'rgba(110, 138, 224, 0.28)', 1.5);
-        drawRune(bump.ctx, 'rgb(52, 52, 52)', 2.4);
-        drawRune(emissive.ctx, 'rgba(92, 124, 245, 0.42)', 2.0);
-      }
+  // 4. Faint blue-violet amethyst & cyan mineral veins glinting inside rock fissures
+  for (let i = 0; i < 12; i++) {
+    let vx = rng() * TEX_SIZE;
+    let vy = rng() * TEX_SIZE;
+    let ang = rng() * Math.PI * 2;
+    const segs = 4 + Math.floor(rng() * 4);
+    const isCyan = rng() > 0.5;
+    const albedoCol = isCyan ? 'rgba(66, 178, 228, 0.34)' : 'rgba(132, 98, 232, 0.36)';
+    const emissiveCol = isCyan ? 'rgba(56, 205, 255, 0.42)' : 'rgba(130, 88, 255, 0.44)';
+
+    for (let s = 0; s < segs; s++) {
+      const len = 14 + rng() * 18;
+      const nx = vx + Math.cos(ang) * len;
+      const ny = vy + Math.sin(ang) * len;
+      const dx = nx - vx;
+      const dy = ny - vy;
+
+      drawWrapped(TEX_SIZE, vx, vy, len + 8, (ox, oy) => {
+        albedo.ctx.strokeStyle = albedoCol;
+        albedo.ctx.lineWidth = 2.0;
+        albedo.ctx.lineCap = 'round';
+        albedo.ctx.beginPath();
+        albedo.ctx.moveTo(ox, oy);
+        albedo.ctx.lineTo(ox + dx, oy + dy);
+        albedo.ctx.stroke();
+
+        emissive.ctx.strokeStyle = emissiveCol;
+        emissive.ctx.lineWidth = 2.2;
+        emissive.ctx.lineCap = 'round';
+        emissive.ctx.beginPath();
+        emissive.ctx.moveTo(ox, oy);
+        emissive.ctx.lineTo(ox + dx, oy + dy);
+        emissive.ctx.stroke();
+
+        // Mineral veins are glossy crystal embedded in crevices
+        rough.ctx.strokeStyle = 'rgb(48, 48, 48)';
+        rough.ctx.lineWidth = 2.6;
+        rough.ctx.beginPath();
+        rough.ctx.moveTo(ox, oy);
+        rough.ctx.lineTo(ox + dx, oy + dy);
+        rough.ctx.stroke();
+
+        bump.ctx.strokeStyle = 'rgb(44, 44, 44)';
+        bump.ctx.lineWidth = 2.8;
+        bump.ctx.beginPath();
+        bump.ctx.moveTo(ox, oy);
+        bump.ctx.lineTo(ox + dx, oy + dy);
+        bump.ctx.stroke();
+      });
+
+      vx = ((nx % TEX_SIZE) + TEX_SIZE) % TEX_SIZE;
+      vy = ((ny % TEX_SIZE) + TEX_SIZE) % TEX_SIZE;
+      ang += (rng() - 0.5) * 1.1;
     }
   }
 
-  // Pale bone-ash drifts & scattered bone splinters settled along seams
-  for (let i = 0; i < 46; i++) {
-    const ax = rng() * TEX_SIZE;
-    const ay = rng() * TEX_SIZE;
-    const ar = 10 + rng() * 26;
-    drawWrapped(TEX_SIZE, ax, ay, ar, (ox, oy) => {
-      const grad = albedo.ctx.createRadialGradient(ox, oy, 1, ox, oy, ar);
-      grad.addColorStop(0, 'rgba(196, 198, 212, 0.20)');
-      grad.addColorStop(0.55, 'rgba(145, 150, 170, 0.09)');
-      grad.addColorStop(1, 'rgba(120, 126, 148, 0)');
-      albedo.ctx.fillStyle = grad;
+  // 5. Scattered loose mine gravel, pale cave dust & small crystalline mineral specks
+  for (let i = 0; i < 72; i++) {
+    const px = rng() * TEX_SIZE;
+    const py = rng() * TEX_SIZE;
+    const pr = 1.8 + rng() * 4.2;
+    drawWrapped(TEX_SIZE, px, py, pr + 2, (ox, oy) => {
+      albedo.ctx.fillStyle =
+        rng() > 0.35 ? 'rgba(62, 70, 92, 0.72)' : 'rgba(136, 146, 174, 0.38)';
       albedo.ctx.beginPath();
-      albedo.ctx.arc(ox, oy, ar, 0, Math.PI * 2);
+      albedo.ctx.ellipse(ox, oy, pr, pr * 0.7, rng() * Math.PI, 0, Math.PI * 2);
       albedo.ctx.fill();
 
-      rough.ctx.fillStyle = 'rgba(236, 236, 236, 0.42)';
-      rough.ctx.beginPath();
-      rough.ctx.arc(ox, oy, ar * 0.75, 0, Math.PI * 2);
-      rough.ctx.fill();
+      bump.ctx.fillStyle = 'rgb(212, 212, 212)';
+      bump.ctx.beginPath();
+      bump.ctx.arc(ox, oy, pr, 0, Math.PI * 2);
+      bump.ctx.fill();
     });
   }
 
-  // Tiny pale bone chips in mortar crevices
-  for (let i = 0; i < 34; i++) {
-    const bx = rng() * TEX_SIZE;
-    const by = rng() * TEX_SIZE;
-    const ang = rng() * Math.PI;
-    const len = 4 + rng() * 7;
-    drawWrapped(TEX_SIZE, bx, by, len + 2, (ox, oy) => {
-      albedo.ctx.strokeStyle = 'rgba(206, 200, 186, 0.42)';
-      albedo.ctx.lineWidth = 2.0;
-      albedo.ctx.lineCap = 'round';
-      albedo.ctx.beginPath();
-      albedo.ctx.moveTo(ox - Math.cos(ang) * len * 0.5, oy - Math.sin(ang) * len * 0.5);
-      albedo.ctx.lineTo(ox + Math.cos(ang) * len * 0.5, oy + Math.sin(ang) * len * 0.5);
-      albedo.ctx.stroke();
-    });
-  }
-
-  scatterMicroGrain(albedo.ctx, rng, 1700, 'rgba(182, 196, 235, 0.07)', 'rgba(8, 9, 15, 0.16)', 2.4);
-  scatterMicroGrain(bump.ctx, rng, 1900, 'rgba(255, 255, 255, 0.12)', 'rgba(0, 0, 0, 0.18)', 2.4);
+  scatterMicroGrain(albedo.ctx, rng, 1900, 'rgba(165, 186, 232, 0.065)', 'rgba(6, 7, 13, 0.18)', 2.4);
+  scatterMicroGrain(bump.ctx, rng, 2000, 'rgba(255, 255, 255, 0.13)', 'rgba(0, 0, 0, 0.19)', 2.5);
 
   return {
     map: finalizeTexture(albedo.canvas, true),
