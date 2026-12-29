@@ -4,7 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../shared/config.ts';
-import type { HeroClassId, SummonEntity, Vec2, WorldState } from '../shared/types.ts';
+import type { HeroClassId, PlayerState, SummonEntity, Vec2, WorldState } from '../shared/types.ts';
 import { Environment3D } from './environment3d.ts';
 import {
   createEnemyRig,
@@ -47,6 +47,10 @@ export class GameRenderer {
   private readonly overworldEntityGroup = new THREE.Group();
 
   private heroController: HeroRigController | null = null;
+  private readonly remoteHeroRigs = new Map<
+    string,
+    { ctrl: HeroRigController; x: number; y: number; facing: number }
+  >();
   private readonly enemyRigs = new Map<string, EnemyRigController>();
   private readonly npcRigs = new Map<string, NpcRigController>();
   private readonly summonRigs = new Map<string, SummonRigEntry>();
@@ -189,8 +193,9 @@ export class GameRenderer {
       this.waypointsSynced = true;
     }
 
-    // 2. Sync & animate Hero, Enemies, NPCs, Summons, Interactables
+    // 2. Sync & animate Hero, Remote Online Heroes, Enemies, NPCs, Summons, Interactables
     this.syncHero(state, time, dt);
+    this.syncRemoteHeroes(state, time, dt);
     this.syncEnemies(state, time, dt);
     this.syncSummons(state, time);
     this.syncOverworldEntities(state, time);
@@ -281,6 +286,66 @@ export class GameRenderer {
     this.heroController.rig.root.visible = state.started;
     if (state.started) {
       this.heroController.update(state.player, time, dt);
+    }
+  }
+
+  private syncRemoteHeroes(state: WorldState, time: number, dt: number): void {
+    const showRemotes = state.started && !state.rift.active;
+    const activeIds = new Set<string>();
+
+    if (showRemotes && Array.isArray(state.onlineHeroes)) {
+      for (const remote of state.onlineHeroes) {
+        if (remote.zone !== state.currentZone) continue;
+        activeIds.add(remote.sessionId);
+
+        let entry = this.remoteHeroRigs.get(remote.sessionId);
+        if (!entry || entry.ctrl.classId !== remote.classId) {
+          if (entry) {
+            this.entityGroup.remove(entry.ctrl.rig.root);
+          }
+          const ctrl = createHeroRig(remote.classId);
+          entry = { ctrl, x: remote.x, y: remote.y, facing: remote.facing };
+          this.remoteHeroRigs.set(remote.sessionId, entry);
+          this.entityGroup.add(ctrl.rig.root);
+        }
+
+        const prevX = entry.x;
+        const prevY = entry.y;
+        const smooth = Math.min(1, dt * 8);
+        entry.x += (remote.x - entry.x) * smooth;
+        entry.y += (remote.y - entry.y) * smooth;
+        entry.facing = remote.facing;
+        const vx = (entry.x - prevX) / Math.max(0.016, dt);
+        const vy = (entry.y - prevY) / Math.max(0.016, dt);
+
+        const syntheticPlayer = {
+          ...state.player,
+          name: remote.heroName,
+          classId: remote.classId,
+          level: remote.level,
+          wingTier: remote.wingTier,
+          activeTitle: remote.activeTitle,
+          x: entry.x,
+          y: entry.y,
+          vx,
+          vy,
+          facing: entry.facing,
+          hitFlash: 0,
+          attackAnim: 0,
+          whirlwindTimer: 0,
+          equipment: {},
+        } as PlayerState;
+
+        entry.ctrl.rig.root.visible = true;
+        entry.ctrl.update(syntheticPlayer, time, dt);
+      }
+    }
+
+    for (const [sid, entry] of this.remoteHeroRigs) {
+      if (!activeIds.has(sid)) {
+        this.entityGroup.remove(entry.ctrl.rig.root);
+        this.remoteHeroRigs.delete(sid);
+      }
     }
   }
 

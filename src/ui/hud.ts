@@ -194,6 +194,15 @@ export class HudView {
   private readonly muteIconEl: HTMLElement;
   private readonly muteLabelEl: HTMLElement;
 
+  // Bottom-Left World Chat & Online Presence refs
+  private readonly chatDockEl: HTMLElement;
+  private readonly chatOnlineEl: HTMLElement;
+  private readonly chatFeedEl: HTMLElement;
+  private readonly chatInputEl: HTMLInputElement;
+  private readonly chatToggleBtn: HTMLButtonElement;
+  private chatCollapsed = false;
+  private lastChatSig = '';
+
   // Diff cache keys to avoid unnecessary DOM writes
   private lastClassId: HeroClassId | null = null;
   private lastStorySig = '';
@@ -467,6 +476,22 @@ export class HudView {
           </div>
         </div>
       </div>
+
+      <div class="world-chat-dock gothic-panel" data-el="chat-dock">
+        <div class="world-chat-head">
+          <div class="world-chat-title">
+            <span class="cloud-status-dot is-online"></span>
+            <span>世界频道</span>
+            <span class="world-chat-online tabular-nums" data-el="chat-online">在线 1 人</span>
+          </div>
+          <button type="button" class="hero-mini-btn" data-el="chat-toggle">收起</button>
+        </div>
+        <div class="world-chat-feed" data-el="chat-feed"></div>
+        <div class="world-chat-form">
+          <input type="text" class="world-chat-input" maxlength="100" placeholder="世界发言（回车发送）" data-el="chat-input" />
+          <button type="button" class="hero-mini-btn is-gold" data-role="chat-send">发送</button>
+        </div>
+      </div>
     `;
 
     this.container.appendChild(this.root);
@@ -552,6 +577,12 @@ export class HudView {
     this.muteBtn = this.mustQuery('[data-el="mute-btn"]') as HTMLButtonElement;
     this.muteIconEl = this.mustQuery('[data-el="mute-icon"]');
     this.muteLabelEl = this.mustQuery('[data-el="mute-label"]');
+
+    this.chatDockEl = this.mustQuery('[data-el="chat-dock"]');
+    this.chatOnlineEl = this.mustQuery('[data-el="chat-online"]');
+    this.chatFeedEl = this.mustQuery('[data-el="chat-feed"]');
+    this.chatInputEl = this.mustQuery('[data-el="chat-input"]') as HTMLInputElement;
+    this.chatToggleBtn = this.mustQuery('[data-el="chat-toggle"]') as HTMLButtonElement;
 
     // Build 4 persistent skill slot buttons once
     const skillBarEl = this.mustQuery('[data-el="skill-bar"]');
@@ -711,6 +742,26 @@ export class HudView {
       this.actions.toggleMute();
       this.syncMuteState();
     });
+
+    this.chatToggleBtn.addEventListener('click', () => {
+      this.chatCollapsed = !this.chatCollapsed;
+      this.chatDockEl.classList.toggle('is-collapsed', this.chatCollapsed);
+      this.chatToggleBtn.textContent = this.chatCollapsed ? '展开' : '收起';
+    });
+
+    const submitWorldChat = () => {
+      const txt = this.chatInputEl.value.trim();
+      if (!txt) return;
+      this.chatInputEl.value = '';
+      void this.actions.sendWorldChat(txt);
+    };
+    this.mustQuery('[data-role="chat-send"]').addEventListener('click', submitWorldChat);
+    this.chatInputEl.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitWorldChat();
+      }
+    });
   }
 
   private mustQuery(selector: string): HTMLElement {
@@ -818,8 +869,9 @@ export class HudView {
       this.zoneBannerEl.classList.add('is-hidden');
     }
 
-    // 5. Notice feed (diff-guarded)
+    // 5. Notice feed & World Chat dock (diff-guarded)
     this.renderNotices(state);
+    this.renderWorldChat(state);
 
     // 6. Circular Compass Minimap + zone pill + coords + Kill Streak Banner
     if (state.rift.active) {
@@ -1258,6 +1310,32 @@ export class HudView {
         (n) => `<div class="notice-toast tone-${n.tone}">${escapeHtml(n.text)}</div>`,
       )
       .join('');
+  }
+
+  private renderWorldChat(state: WorldState): void {
+    const count = Math.max(1, state.onlineCount || 1);
+    this.chatOnlineEl.textContent = `在线 ${count} 人`;
+
+    const msgs = state.worldChat.slice(-14);
+    const sig = msgs.map((m) => m.id).join('|');
+    if (sig === this.lastChatSig) return;
+    this.lastChatSig = sig;
+
+    if (msgs.length === 0) {
+      this.chatFeedEl.innerHTML = `<div class="world-chat-line is-sys">连接云端服务器后即可实时同屏互动与世界聊天。</div>`;
+      return;
+    }
+
+    this.chatFeedEl.innerHTML = msgs
+      .map((m) => {
+        if (m.kind === 'broadcast') {
+          return `<div class="world-chat-line is-broadcast"><strong>【${escapeHtml(m.senderName)}】</strong>${escapeHtml(m.text)}</div>`;
+        }
+        const clsColor = m.classId ? HERO_CLASSES[m.classId]?.accentColor ?? '#9ef4ff' : '#9ef4ff';
+        return `<div class="world-chat-line"><strong style="color:${clsColor}">${escapeHtml(m.senderName)}：</strong>${escapeHtml(m.text)}</div>`;
+      })
+      .join('');
+    this.chatFeedEl.scrollTop = this.chatFeedEl.scrollHeight;
   }
 
   private findNearestNpc(state: WorldState, maxDist: number): { npc: NpcEntity; dist: number } | null {

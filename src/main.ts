@@ -201,6 +201,7 @@ function bootstrap(): void {
       sound.unlock();
       return engine.claimMarketGold();
     },
+    sendWorldChat: (text) => engine.sendWorldChat(text),
     selectCharacterSlot: (slotId) => {
       sound.unlock();
       return engine.selectCharacterSlot(slotId);
@@ -449,6 +450,11 @@ function bootstrap(): void {
     engine.applyQaScene(qaScene);
   } else {
     void engine.bootstrapAccountSession();
+    window.setInterval(() => {
+      if (engine.getState().started) {
+        void engine.pollWorldPresence();
+      }
+    }, 1200);
   }
 
   // Expose lightweight QA/debug handle

@@ -51,6 +51,7 @@ import type {
   LeaderboardEntry,
   LeaderboardInspectProfile,
   MarketListing,
+  OnlineHeroPresence,
   PlayerSettings,
   PlayerState,
   PrimaryAttrKey,
@@ -64,6 +65,7 @@ import type {
   TalentId,
   TitleId,
   WaypointEntity,
+  WorldChatMessage,
   WorldInteractable,
   WingTier,
   WorldState,
@@ -83,6 +85,8 @@ import {
   apiLogout,
   apiPushSave,
   apiRegister,
+  apiSendWorldChat,
+  apiWorldHeartbeat,
   type CloudSaveEnvelope,
 } from '../net/api.ts';
 import {
@@ -339,6 +343,10 @@ export class GameEngine implements GameActions {
   private inspectedHero: LeaderboardInspectProfile | null = null;
   private marketListingsCache: MarketListing[] = [];
   private marketPendingGoldCache = 0;
+  private readonly presenceSessionId = `ses_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+  private onlineHeroesCache: OnlineHeroPresence[] = [];
+  private onlineCountCache = 1;
+  private worldChatCache: WorldChatMessage[] = [];
   private roster: Record<string, StoredCharacterSlot> = {};
   private sharedStash: EquipmentItem[] = [];
   private activeSlotId: string | null = null;
@@ -389,6 +397,9 @@ export class GameEngine implements GameActions {
       inspectedHero: this.inspectedHero,
       marketListings: [...this.marketListingsCache],
       marketPendingGold: this.marketPendingGoldCache,
+      onlineHeroes: [...this.onlineHeroesCache],
+      onlineCount: this.onlineCountCache,
+      worldChat: [...this.worldChatCache],
       activeSlotId: this.activeSlotId,
       characterSlots: this.computeCharacterSlotSummaries(),
       sharedStash: [...this.sharedStash],
@@ -545,6 +556,9 @@ export class GameEngine implements GameActions {
     this.state.inspectedHero = this.inspectedHero;
     this.state.marketListings = [...this.marketListingsCache];
     this.state.marketPendingGold = this.marketPendingGoldCache;
+    this.state.onlineHeroes = [...this.onlineHeroesCache];
+    this.state.onlineCount = this.onlineCountCache;
+    this.state.worldChat = [...this.worldChatCache];
     this.state.activeSlotId = this.activeSlotId;
     this.state.characterSlots = this.computeCharacterSlotSummaries();
     this.state.sharedStash = [...this.sharedStash];
@@ -907,6 +921,60 @@ export class GameEngine implements GameActions {
     await this.syncCloudSaveNow(false);
     await this.refreshMarket();
     return { ok: true, amount: res.amount, message: `成功领取拍卖收益 +${res.amount.toLocaleString()} 金币！` };
+  }
+
+  public async pollWorldPresence(): Promise<void> {
+    if (!this.state.started || this.qaMode) return;
+    const p = this.state.player;
+    const res = await apiWorldHeartbeat({
+      sessionId: this.presenceSessionId,
+      heroName: p.name,
+      classId: p.classId,
+      level: p.level,
+      wingTier: p.wingTier,
+      activeTitle: p.activeTitle,
+      zone: this.state.currentZone,
+      x: p.x,
+      y: p.y,
+      facing: p.facing,
+    });
+    if (!res.ok) return;
+    this.onlineCountCache = Math.max(1, res.onlineCount);
+    this.onlineHeroesCache = res.players.filter((h) => h.sessionId !== this.presenceSessionId);
+    this.worldChatCache = res.messages;
+    this.syncAccountIntoState();
+  }
+
+  public async sendWorldChat(rawText: string): Promise<boolean> {
+    const text = rawText.trim().slice(0, 120);
+    if (!text) return false;
+    const p = this.state.player;
+    const res = await apiSendWorldChat({
+      kind: 'chat',
+      senderName: p.name,
+      classId: p.classId,
+      text,
+    });
+    if (res.ok && res.messages) {
+      this.worldChatCache = res.messages;
+      this.syncAccountIntoState();
+      return true;
+    }
+    return false;
+  }
+
+  private broadcastWorldEvent(text: string): void {
+    if (this.qaMode || this.accountState.status === 'offline') return;
+    void apiSendWorldChat({
+      kind: 'broadcast',
+      senderName: '全服通告',
+      text,
+    }).then((res) => {
+      if (res.ok && res.messages) {
+        this.worldChatCache = res.messages;
+        this.syncAccountIntoState();
+      }
+    });
   }
 
   public saveGame(): void {
@@ -1486,6 +1554,11 @@ export class GameEngine implements GameActions {
           `拾取 ${meta.label} 装备「${item.name}」(战力 ${item.powerScore})`,
           item.rarity === 'legendary' ? 'legendary' : 'gold',
         );
+        if (item.rarity === 'legendary') {
+          this.broadcastWorldEvent(
+            `勇者「${player.name}」在 ${ZONES[this.state.currentZone].name} 喜获传奇暗金「${item.name}」(战力 ${item.powerScore})！`,
+          );
+        }
       }
       this.saveGame();
     }
@@ -2552,6 +2625,9 @@ export class GameEngine implements GameActions {
     spawnFloatingText(this.state, player.x, player.y - 46, `觉醒「${def.name}」！`, def.color, 1.45);
     const msg = `圣翼锻造成功！觉醒 ${def.tier} 阶「${def.name}」（${def.bonusText}）`;
     pushNotice(this.state, msg, 'legendary');
+    if (def.tier >= 2) {
+      this.broadcastWorldEvent(`恭喜「${player.name}」锻造觉醒 ${def.tier} 阶奇迹圣翼「${def.name}」，光耀圣域！`);
+    }
     this.saveGame();
     return { ok: true, message: msg };
   }

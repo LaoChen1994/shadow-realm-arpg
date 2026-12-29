@@ -6172,3 +6172,115 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+ * V4-M3: Bottom-Left World Chat & Live Online Heroes Dock
+ * ============================================================================ */
+
+.world-chat-dock {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 268px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 7px 9px;
+  gap: 6px;
+  z-index: 3;
+  background: linear-gradient(180deg, rgba(20, 17, 28, 0.88), rgba(11, 10, 16, 0.92));
+}
+
+.world-chat-dock.is-collapsed .world-chat-feed,
+.world-chat-dock.is-collapsed .world-chat-form {
+  display: none;
+}
+
+.world-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.world-chat-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.world-chat-online {
+  font-size: 10px;
+  color: #79f2a8;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: rgba(20, 62, 38, 0.55);
+  border: 1px solid rgba(72, 223, 130, 0.45);
+}
+
+.world-chat-feed {
+  height: 86px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  background: rgba(8, 7, 12, 0.72);
+  border: 1px solid rgba(140, 109, 63, 0.25);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.world-chat-line {
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.world-chat-line.is-broadcast {
+  color: #ffd87a;
+  background: rgba(112, 62, 16, 0.28);
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+.world-chat-line.is-sys {
+  color: var(--text-muted);
+}
+
+.world-chat-form {
+  display: flex;
+  gap: 5px;
+}
+
+.world-chat-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--text-primary);
+  background: rgba(9, 8, 14, 0.92);
+  border: 1px solid rgba(140, 109, 63, 0.55);
+  outline: none;
+}
+
+.world-chat-input:focus {
+  border-color: var(--gold-bright);
+}
+
+@media (max-width: 1260px) {
+  .world-chat-dock {
+    width: 210px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .world-chat-dock {
+    display: none;
+  }
+}

@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import type { EquipmentItem, SavePayload } from '../src/shared/types.ts';
+import type {
+  EquipmentItem,
+  HeroClassId,
+  OnlineHeroPresence,
+  SavePayload,
+  TitleId,
+  WingTier,
+  WorldChatMessage,
+  ZoneId,
+} from '../src/shared/types.ts';
 import { GameDatabase } from './db.ts';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -95,6 +104,29 @@ export function createGameServer(options: { dataDir: string; distDir?: string })
 } {
   const db = new GameDatabase(options.dataDir);
   const distDir = options.distDir ?? path.resolve(process.cwd(), 'dist');
+
+  // Real-time in-memory Sanctuary presence & World Chat/Broadcast hub
+  const livePlayers = new Map<string, OnlineHeroPresence>();
+  const worldMessages: WorldChatMessage[] = [
+    {
+      id: 'sys_welcome',
+      kind: 'broadcast',
+      senderName: '圣域公告',
+      text: '欢迎踏入《暗影纪元：遗忘圣域》！勇者庇护城已开启全服实时同屏与世界频道。',
+      createdAt: Date.now(),
+    },
+  ];
+  let chatSeq = 1;
+  const PRESENCE_TTL_MS = 18_000;
+
+  const pruneLivePlayers = (): void => {
+    const cutoff = Date.now() - PRESENCE_TTL_MS;
+    for (const [sid, p] of livePlayers) {
+      if (p.updatedAt < cutoff) {
+        livePlayers.delete(sid);
+      }
+    }
+  };
 
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
@@ -337,6 +369,94 @@ export function createGameServer(options: { dataDir: string; distDir?: string })
         }
         const amount = db.claimMarketGold(session.userId);
         sendJson(res, 200, { ok: true, amount });
+        return;
+      }
+
+      if (pathname === '/api/world/heartbeat' && method === 'POST') {
+        pruneLivePlayers();
+        const session = db.resolveSession(getBearerToken(req));
+        const body = await readJsonBody(req);
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.slice(0, 48) : '';
+        if (sessionId) {
+          const rawClass = body.classId;
+          const classId: HeroClassId =
+            rawClass === 'warrior' || rawClass === 'mage' || rawClass === 'summoner'
+              ? rawClass
+              : 'warrior';
+          const rawZone = body.zone;
+          const zone: ZoneId =
+            rawZone === 'sanctuary' ||
+            rawZone === 'darkwood' ||
+            rawZone === 'bonegrave' ||
+            rawZone === 'lavacavern'
+              ? rawZone
+              : 'sanctuary';
+          const wingTierRaw = Number(body.wingTier ?? 0);
+          const wingTier = (Math.max(0, Math.min(3, Math.floor(wingTierRaw))) as WingTier);
+          livePlayers.set(sessionId, {
+            sessionId,
+            username: session?.username ?? null,
+            heroName: String(body.heroName || '暗影行者').slice(0, 16),
+            classId,
+            level: Math.max(1, Math.min(30, Math.round(Number(body.level ?? 1)))),
+            wingTier,
+            activeTitle: (typeof body.activeTitle === 'string' ? body.activeTitle : null) as TitleId | null,
+            zone,
+            x: Number(body.x ?? 760),
+            y: Number(body.y ?? 820),
+            facing: Number(body.facing ?? 1.57),
+            updatedAt: Date.now(),
+          });
+        }
+        const players = Array.from(livePlayers.values());
+        sendJson(res, 200, {
+          ok: true,
+          onlineCount: players.length,
+          players,
+          messages: worldMessages,
+        });
+        return;
+      }
+
+      if (pathname === '/api/world/chat' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const text = typeof body.text === 'string' ? body.text.trim().slice(0, 120) : '';
+        if (!text) {
+          sendJson(res, 400, { ok: false, error: '发言内容不能为空' });
+          return;
+        }
+        const kind = body.kind === 'broadcast' ? 'broadcast' : 'chat';
+        const rawClass = body.classId;
+        const classId: HeroClassId | undefined =
+          rawClass === 'warrior' || rawClass === 'mage' || rawClass === 'summoner'
+            ? rawClass
+            : undefined;
+        chatSeq += 1;
+        const msg: WorldChatMessage = {
+          id: `msg_${Date.now()}_${chatSeq}`,
+          kind,
+          senderName: String(body.senderName || '勇者').slice(0, 16),
+          classId,
+          text,
+          createdAt: Date.now(),
+        };
+        worldMessages.push(msg);
+        if (worldMessages.length > 40) {
+          worldMessages.splice(0, worldMessages.length - 40);
+        }
+        sendJson(res, 201, { ok: true, message: msg, messages: worldMessages });
+        return;
+      }
+
+      if (pathname === '/api/world/state' && method === 'GET') {
+        pruneLivePlayers();
+        const players = Array.from(livePlayers.values());
+        sendJson(res, 200, {
+          ok: true,
+          onlineCount: players.length,
+          players,
+          messages: worldMessages,
+        });
         return;
       }
 

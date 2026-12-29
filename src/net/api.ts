@@ -1,10 +1,16 @@
 import type {
   CloudSaveSummary,
   EquipmentItem,
+  HeroClassId,
   LeaderboardEntry,
   LeaderboardInspectProfile,
   MarketListing,
+  OnlineHeroPresence,
   SavePayload,
+  TitleId,
+  WingTier,
+  WorldChatMessage,
+  ZoneId,
 } from '../shared/types.ts';
 
 const TOKEN_STORAGE_KEY = 'shadow_realm_auth_token_v1';
@@ -277,4 +283,52 @@ export async function apiClaimMarketGold(): Promise<{ ok: boolean; amount: numbe
     return { ok: false, amount: 0, error: res.data?.error || '领取收益失败' };
   }
   return { ok: true, amount: res.data.amount ?? 0 };
+}
+
+export async function apiWorldHeartbeat(payload: {
+  sessionId: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  wingTier: WingTier;
+  activeTitle: TitleId | null;
+  zone: ZoneId;
+  x: number;
+  y: number;
+  facing: number;
+}): Promise<{ ok: boolean; onlineCount: number; players: OnlineHeroPresence[]; messages: WorldChatMessage[] }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    onlineCount?: number;
+    players?: OnlineHeroPresence[];
+    messages?: WorldChatMessage[];
+  }>('/api/world/heartbeat', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok || !res.data?.ok) {
+    return { ok: false, onlineCount: 0, players: [], messages: [] };
+  }
+  return {
+    ok: true,
+    onlineCount: res.data.onlineCount ?? 0,
+    players: Array.isArray(res.data.players) ? res.data.players : [],
+    messages: Array.isArray(res.data.messages) ? res.data.messages : [],
+  };
+}
+
+export async function apiSendWorldChat(payload: {
+  kind: 'chat' | 'broadcast';
+  senderName: string;
+  classId?: HeroClassId;
+  text: string;
+}): Promise<{ ok: boolean; messages?: WorldChatMessage[] }> {
+  const res = await apiFetch<{ ok: boolean; messages?: WorldChatMessage[] }>('/api/world/chat', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok || !res.data?.ok) {
+    return { ok: false };
+  }
+  return { ok: true, messages: res.data.messages };
 }
