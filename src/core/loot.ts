@@ -2,6 +2,8 @@ import {
   AFFIX_POOL,
   ENEMY_TEMPLATES,
   EQUIP_SLOTS,
+  GEM_DEFINITIONS,
+  GEM_ORDER,
   HERO_CLASSES,
   ITEM_SETS,
   ITEM_SET_ORDER,
@@ -21,6 +23,7 @@ import type {
   EnemyEntity,
   EquipSlot,
   EquipmentItem,
+  GemKind,
   GroundLoot,
   ItemAffix,
   ItemRarity,
@@ -77,6 +80,16 @@ export function calculateItemPower(item: EquipmentItem): number {
   let score = item.baseStat.value * STAT_POWER_WEIGHT[item.baseStat.stat];
   for (const affix of item.affixes) {
     score += affix.value * STAT_POWER_WEIGHT[affix.stat];
+  }
+  if (Array.isArray(item.sockets)) {
+    for (const gem of item.sockets) {
+      if (!gem) continue;
+      const def = GEM_DEFINITIONS[gem];
+      if (!def) continue;
+      for (const b of def.bonuses) {
+        score += b.value * STAT_POWER_WEIGHT[b.stat];
+      }
+    }
   }
   const rarityBonus = RARITY_META[item.rarity].statMult * 12;
   const enhanceBonus = item.enhanceLevel * 8;
@@ -185,6 +198,16 @@ export function generateEquipment(
     Math.round((18 + clampedLevel * 11) * meta.sellMult),
   );
 
+  // Rare: 1 socket, Epic: 1-2 sockets, Legendary: 2 sockets
+  let sockets: (GemKind | null)[] | undefined;
+  if (rarity === 'rare') {
+    sockets = [null];
+  } else if (rarity === 'epic') {
+    sockets = rng() < 0.55 ? [null, null] : [null];
+  } else if (rarity === 'legendary') {
+    sockets = [null, null];
+  }
+
   const item: EquipmentItem = {
     id: nextId('eq'),
     name: `${prefix}${baseName}`,
@@ -196,6 +219,7 @@ export function generateEquipment(
     affixes,
     legendaryEffect,
     setId,
+    sockets,
     powerScore: 0,
     sellPrice,
     iconKey: `${slot}_${rarity}`,
@@ -282,6 +306,16 @@ export function computePlayerStats(
     applyAffix(item.baseStat);
     for (const affix of item.affixes) {
       applyAffix(affix);
+    }
+    if (Array.isArray(item.sockets)) {
+      for (const gem of item.sockets) {
+        if (!gem) continue;
+        const def = GEM_DEFINITIONS[gem];
+        if (!def) continue;
+        for (const bonus of def.bonuses) {
+          applyAffix(bonus);
+        }
+      }
     }
     if (item.legendaryEffect) {
       legendaryBonus += 65;
@@ -711,7 +745,7 @@ function makeLootDrop(
   y: number,
   kind: GroundLoot['kind'],
   rng: () => number,
-  extra?: { amount?: number; item?: EquipmentItem },
+  extra?: { amount?: number; item?: EquipmentItem; gemKind?: GemKind },
 ): GroundLoot {
   const angle = rng() * Math.PI * 2;
   const speed = 75 + rng() * 95;
@@ -725,7 +759,22 @@ function makeLootDrop(
     kind,
     amount: extra?.amount,
     item: extra?.item,
+    gemKind: extra?.gemKind,
   };
+}
+
+function rollGemKind(tier: 'normal' | 'elite' | 'boss', rng: () => number): GemKind {
+  const r = rng();
+  if (tier === 'boss') {
+    if (r < 0.35) return 'shadow_rune';
+    return pick(['ruby', 'sapphire', 'emerald'] as const, rng);
+  }
+  if (tier === 'elite') {
+    if (r < 0.22) return 'shadow_rune';
+    return pick(['ruby', 'sapphire', 'emerald'] as const, rng);
+  }
+  if (r < 0.1) return 'shadow_rune';
+  return pick(['ruby', 'sapphire', 'emerald'] as const, rng);
 }
 
 function rollTierEquipmentRarity(
@@ -800,6 +849,12 @@ export function rollMonsterDrops(
       );
     }
 
+    // Guaranteed 1-2 Rune Gems from world bosses
+    const gemCount = fortuneBonus || rng() < 0.45 ? 2 : 1;
+    for (let g = 0; g < gemCount; g += 1) {
+      drops.push(makeLootDrop(enemy.x, enemy.y, 'gem', rng, { gemKind: rollGemKind('boss', rng) }));
+    }
+
     return drops;
   }
 
@@ -833,6 +888,10 @@ export function rollMonsterDrops(
       );
     }
 
+    if (rng() < (fortuneBonus ? 0.48 : 0.32)) {
+      drops.push(makeLootDrop(enemy.x, enemy.y, 'gem', rng, { gemKind: rollGemKind('elite', rng) }));
+    }
+
     return drops;
   }
 
@@ -851,6 +910,10 @@ export function rollMonsterDrops(
         item: generateEquipment(enemy.level, rarity, undefined, rng),
       }),
     );
+  }
+
+  if (rng() < (fortuneBonus ? 0.14 : 0.08)) {
+    drops.push(makeLootDrop(enemy.x, enemy.y, 'gem', rng, { gemKind: rollGemKind('normal', rng) }));
   }
 
   return drops;
@@ -898,6 +961,10 @@ export function rollChestDrops(
     );
   }
 
+  if (rng() < (fortuneBonus ? 0.7 : 0.45)) {
+    drops.push(makeLootDrop(x, y, 'gem', rng, { gemKind: rollGemKind('elite', rng) }));
+  }
+
   return drops;
 }
 
@@ -938,6 +1005,10 @@ export function rollRiftGuardianDrops(
       }),
     );
   }
+
+  // Rift Guardians always drop 2 Rune Gems
+  drops.push(makeLootDrop(x, y, 'gem', rng, { gemKind: rollGemKind('boss', rng) }));
+  drops.push(makeLootDrop(x, y, 'gem', rng, { gemKind: pick(GEM_ORDER, rng) }));
 
   return drops;
 }

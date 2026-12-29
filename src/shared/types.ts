@@ -23,6 +23,18 @@ export type ZoneId = 'sanctuary' | 'darkwood' | 'bonegrave' | 'lavacavern';
 
 export type ItemRarity = 'common' | 'magic' | 'rare' | 'epic' | 'legendary';
 
+export type GemKind = 'ruby' | 'sapphire' | 'emerald' | 'shadow_rune';
+
+export interface GemDefinition {
+  id: GemKind;
+  name: string;
+  glyph: string;
+  color: string;
+  glow: string;
+  desc: string;
+  bonuses: ItemAffix[];
+}
+
 export type EquipSlot =
   | 'weapon'
   | 'helmet'
@@ -176,6 +188,7 @@ export interface EquipmentItem {
   affixes: ItemAffix[];
   legendaryEffect?: string;
   setId?: ItemSetId;
+  sockets?: (GemKind | null)[];
   locked?: boolean;
   powerScore: number;
   sellPrice: number;
@@ -189,9 +202,10 @@ export interface GroundLoot {
   vx: number;
   vy: number;
   age: number;
-  kind: 'gold' | 'hp_potion' | 'mp_potion' | 'equipment';
+  kind: 'gold' | 'hp_potion' | 'mp_potion' | 'equipment' | 'gem';
   amount?: number;
   item?: EquipmentItem;
+  gemKind?: GemKind;
 }
 
 export interface SkillDefinition {
@@ -271,6 +285,7 @@ export interface PlayerState {
   unspentSkillPoints: number;
   equipment: Partial<Record<EquipSlot, EquipmentItem>>;
   inventory: EquipmentItem[];
+  gems: Record<GemKind, number>;
   skillCooldowns: Record<string, number>;
   basicAttackCd: number;
   hitFlash: number;
@@ -673,6 +688,8 @@ export interface GameActions {
   salvageLowRarity: (maxRarity: 'common' | 'magic' | 'rare') => { count: number; gold: number };
   enhanceEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
   reforgeEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
+  socketGem: (slot: EquipSlot, socketIndex: number, gem: GemKind) => { ok: boolean; message: string };
+  unsocketGem: (slot: EquipSlot, socketIndex: number) => { ok: boolean; message: string };
   buyPotion: (kind: 'hp' | 'mp', qty: number) => boolean;
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
   upgradeTalent: (talentId: TalentId) => boolean;
