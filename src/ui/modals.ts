@@ -40,9 +40,11 @@ import type {
   SkillBranchId,
   TalentId,
   TitleId,
+  Vec2,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
+import { getWorldMapArtCanvas } from './mapArt.ts';
 
 const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'summoner'];
 
@@ -286,7 +288,9 @@ export class ModalView {
           .map((i) => i.id)
           .sort()
           .join(',');
-        return `map|${state.currentZone}|${wpSig}|${bossAlive}|${interSig}`;
+        const stChapter = STORY_CHAPTERS[Math.min(state.story.chapterIndex, STORY_CHAPTERS.length - 1)];
+        const stReady = !state.story.completedAll && stChapter && state.story.progress >= stChapter.requiredCount ? 1 : 0;
+        return `map|${state.currentZone}|${wpSig}|${bossAlive}|${interSig}|${state.story.chapterIndex}:${state.story.completedAll ? 1 : 0}:${stReady}`;
       }
       case 'rift': {
         const setSig = player.stats.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
@@ -337,6 +341,7 @@ export class ModalView {
         break;
       case 'worldmap':
         this.root.innerHTML = this.renderWorldMapModal(state);
+        this.paintWorldMapCanvas();
         break;
       case 'rift':
         this.root.innerHTML = this.renderRiftModal(state);
@@ -1450,44 +1455,69 @@ export class ModalView {
   }
 
   /* --------------------------------------------------------------------------
-   * 7. World Map & Waypoints Modal
+   * 7. World Map & Waypoints Modal (Hand-Drawn Dark-Parchment Cartography)
    * ------------------------------------------------------------------------ */
+  private paintWorldMapCanvas(): void {
+    const canvas = this.root.querySelector('[data-worldmap-art]') as HTMLCanvasElement | null;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(getWorldMapArtCanvas(), 0, 0, canvas.width, canvas.height);
+  }
+
+  private getStoryMapTarget(state: WorldState): { pos: Vec2; label: string } | null {
+    const { story } = state;
+    if (story.completedAll) return null;
+    const chapter = STORY_CHAPTERS[Math.min(story.chapterIndex, STORY_CHAPTERS.length - 1)];
+    if (!chapter) return null;
+
+    if (chapter.kind === 'talk_npc' || story.progress >= chapter.requiredCount) {
+      const npc =
+        state.npcs.find((n) => chapter.speakerName.includes(n.name.split('·')[1] ?? n.name)) ??
+        state.npcs.find((n) => n.role === 'bounty');
+      return {
+        pos: npc ? { x: npc.x, y: npc.y } : { x: 760, y: 500 },
+        label: `主线 · 对话`,
+      };
+    }
+
+    if (chapter.kind === 'kill_boss' && chapter.targetTemplateId) {
+      const camp = INITIAL_CAMPS.find((c) => c.templateIds.includes(chapter.targetTemplateId!));
+      if (camp) {
+        return { pos: { x: camp.x, y: camp.y }, label: `主线` };
+      }
+    }
+
+    if (chapter.targetZone) {
+      return { pos: ZONES[chapter.targetZone].waypoint, label: `主线` };
+    }
+
+    return null;
+  }
+
   private renderWorldMapModal(state: WorldState): string {
     const { player } = state;
+    const toPct = (v: number, total: number) => ((v / total) * 100).toFixed(2);
 
-    const zoneRects = ZONE_ORDER.map((zoneId) => {
+    // Calligraphic region labels placed organically on clear parchment areas (zero pin overlap)
+    const regionLabelPos: Record<ZoneId, { x: number; y: number }> = {
+      sanctuary: { x: 17, y: 34 },
+      darkwood: { x: 67, y: 10 },
+      bonegrave: { x: 24, y: 68 },
+      lavacavern: { x: 77, y: 55 },
+    };
+
+    const regionTitlesHtml = ZONE_ORDER.map((zoneId) => {
       const z = ZONES[zoneId];
-      const left = (z.bounds.x / WORLD_WIDTH) * 100;
-      const top = (z.bounds.y / WORLD_HEIGHT) * 100;
-      const width = (z.bounds.w / WORLD_WIDTH) * 100;
-      const height = (z.bounds.h / WORLD_HEIGHT) * 100;
+      const pos = regionLabelPos[zoneId];
       return `
-        <div
-          class="map-zone-rect zone-${zoneId}"
-          style="left:${left}%; top:${top}%; width:${width}%; height:${height}%; background: linear-gradient(135deg, ${z.groundTint} 0%, rgba(12,11,15,0.92) 100%);"
-        >
-          <div class="map-zone-label">${escapeHtml(z.name)}</div>
-          <div class="map-zone-lv">${z.safeZone ? '安全区' : `Lv.${z.minLevel}-${z.maxLevel}`}</div>
+        <div class="map-region-title" style="left:${pos.x}%; top:${pos.y}%">
+          <div class="map-region-name">${escapeHtml(z.name)}</div>
+          <div class="map-region-lv">${z.safeZone ? '安全区主城' : `Lv.${z.minLevel}-${z.maxLevel}`}</div>
         </div>
       `;
     }).join('');
-
-    const wpS = ZONES.sanctuary.waypoint;
-    const wpD = ZONES.darkwood.waypoint;
-    const wpB = ZONES.bonegrave.waypoint;
-    const wpL = ZONES.lavacavern.waypoint;
-    const toPct = (v: number, total: number) => ((v / total) * 100).toFixed(2);
-
-    const roadsSvg = `
-      <svg class="map-roads-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <g stroke="rgba(216,178,106,0.42)" stroke-width="0.85" stroke-dasharray="2 1.5" fill="none">
-          <line x1="${toPct(wpS.x, WORLD_WIDTH)}" y1="${toPct(wpS.y, WORLD_HEIGHT)}" x2="${toPct(wpD.x, WORLD_WIDTH)}" y2="${toPct(wpD.y, WORLD_HEIGHT)}" />
-          <line x1="${toPct(wpS.x, WORLD_WIDTH)}" y1="${toPct(wpS.y, WORLD_HEIGHT)}" x2="${toPct(wpB.x, WORLD_WIDTH)}" y2="${toPct(wpB.y, WORLD_HEIGHT)}" />
-          <line x1="${toPct(wpD.x, WORLD_WIDTH)}" y1="${toPct(wpD.y, WORLD_HEIGHT)}" x2="${toPct(wpL.x, WORLD_WIDTH)}" y2="${toPct(wpL.y, WORLD_HEIGHT)}" />
-          <line x1="${toPct(wpB.x, WORLD_WIDTH)}" y1="${toPct(wpB.y, WORLD_HEIGHT)}" x2="${toPct(wpL.x, WORLD_WIDTH)}" y2="${toPct(wpL.y, WORLD_HEIGHT)}" />
-        </g>
-      </svg>
-    `;
 
     const waypointPins = ZONE_ORDER.map((zoneId) => {
       const z = ZONES[zoneId];
@@ -1549,6 +1579,15 @@ export class ModalView {
       })
       .join('');
 
+    const storyTarget = this.getStoryMapTarget(state);
+    const storyPinHtml = storyTarget
+      ? `
+        <div class="map-pin map-story-pin" style="left:${toPct(storyTarget.pos.x, WORLD_WIDTH)}%; top:${toPct(Math.max(180, storyTarget.pos.y - 190), WORLD_HEIGHT)}%">
+          <span class="map-story-beacon">${escapeHtml(storyTarget.label)}</span>
+        </div>
+      `
+      : '';
+
     const playerLeft = toPct(player.x, WORLD_WIDTH);
     const playerTop = toPct(player.y, WORLD_HEIGHT);
 
@@ -1583,21 +1622,22 @@ export class ModalView {
     }).join('');
 
     return this.wrapModal(
-      '遗忘圣域大地图与古阵传送',
+      '遗忘圣域古卷舆图与传送阵',
       `<span class="hero-zone-danger">${escapeHtml(ZONES[state.currentZone].name)}</span>`,
       `
         <div class="worldmap-layout">
           <div>
             <div class="section-heading">
-              <span>无缝开放世界全景</span>
-              <span style="font-weight:500; color:var(--text-muted)">绿点: 自身 · 红印: 首领 · 金菱: 秘境宝箱 · 彩星: 上古神坛</span>
+              <span>圣域手绘古卷全景</span>
+              <span style="font-weight:500; color:var(--text-muted); font-size:10.5px">绿点: 自身 · 主线: 目标 · 红印: 首领 · 金菱: 宝箱 · 彩星: 神坛</span>
             </div>
             <div class="worldmap-canvas-wrap">
-              ${zoneRects}
-              ${roadsSvg}
+              <canvas class="worldmap-art-canvas" width="768" height="768" data-worldmap-art></canvas>
+              ${regionTitlesHtml}
               ${interactablePins}
               ${waypointPins}
               ${bossPins}
+              ${storyPinHtml}
               <div class="map-player-dot" data-map-player style="left:${playerLeft}%; top:${playerTop}%" title="你的当前位置"></div>
             </div>
           </div>

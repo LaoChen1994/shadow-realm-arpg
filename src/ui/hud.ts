@@ -1,6 +1,7 @@
 import {
   ELITE_MODIFIER_META,
   HERO_CLASSES,
+  INITIAL_CAMPS,
   INVENTORY_CAPACITY,
   MAX_LEVEL,
   QUEST_DEFINITIONS,
@@ -10,7 +11,6 @@ import {
   TITLE_DEFINITIONS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  ZONE_ORDER,
   ZONES,
 } from '../shared/config.ts';
 import type {
@@ -21,10 +21,11 @@ import type {
   NpcEntity,
   ShrineKind,
   SkillDefinition,
+  Vec2,
   WorldInteractable,
   WorldState,
-  ZoneId,
 } from '../shared/types.ts';
+import { getWorldMapArtCanvas } from './mapArt.ts';
 
 const CLASS_GLYPHS: Record<HeroClassId, string> = {
   warrior: '战',
@@ -36,20 +37,6 @@ const SHRINE_GLYPHS: Record<ShrineKind, string> = {
   frenzy: '狂',
   haste: '疾',
   fortune: '宝',
-};
-
-const ZONE_SHORT_NAMES: Record<ZoneId, string> = {
-  sanctuary: '庇护',
-  darkwood: '古林',
-  bonegrave: '矿洞',
-  lavacavern: '魔窟',
-};
-
-const ZONE_MINIMAP_TINTS: Record<ZoneId, string> = {
-  sanctuary: '#363028',
-  darkwood: '#1d3021',
-  bonegrave: '#242636',
-  lavacavern: '#3a1d19',
 };
 
 const SVG_POTION_HP = `<svg class="potion-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -168,6 +155,7 @@ export class HudView {
   private readonly noticeFeedEl: HTMLElement;
 
   // Top-Right refs
+  private readonly compassZonePillEl: HTMLElement;
   private readonly minimapCanvas: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
   private readonly minimapCoordsEl: HTMLElement;
@@ -337,12 +325,19 @@ export class HudView {
       </div>
 
       <div class="hud-top-right">
-        <div class="minimap-panel gothic-panel">
-          <div class="minimap-frame" data-role="minimap-open" title="点击打开遗忘圣域大地图 [M]">
-            <canvas class="minimap-canvas" width="176" height="176" data-el="minimap-canvas"></canvas>
+        <div class="compass-widget">
+          <div class="compass-zone-pill" data-el="compass-zone-pill">勇者庇护城</div>
+          <div class="compass-ring" data-role="minimap-open" title="点击打开遗忘圣域全景大地图 [M]">
+            <span class="compass-cardinal compass-n">北</span>
+            <span class="compass-cardinal compass-e">东</span>
+            <span class="compass-cardinal compass-s">南</span>
+            <span class="compass-cardinal compass-w">西</span>
+            <div class="compass-canvas-clip">
+              <canvas class="minimap-canvas" width="164" height="164" data-el="minimap-canvas"></canvas>
+            </div>
           </div>
-          <div class="minimap-footer">
-            <span class="minimap-coords tabular-nums" data-el="minimap-coords">0, 0</span>
+          <div class="compass-footer-pill">
+            <span class="minimap-coords tabular-nums" data-el="minimap-coords">X:0 Y:0</span>
             <button type="button" class="minimap-open-btn" data-role="minimap-btn">大地图 [M]</button>
           </div>
         </div>
@@ -505,6 +500,7 @@ export class HudView {
     this.zoneBannerSubEl = this.mustQuery('[data-el="zone-banner-sub"]');
     this.noticeFeedEl = this.mustQuery('[data-el="notice-feed"]');
 
+    this.compassZonePillEl = this.mustQuery('[data-el="compass-zone-pill"]');
     this.minimapCanvas = this.mustQuery('[data-el="minimap-canvas"]') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d');
     this.minimapCoordsEl = this.mustQuery('[data-el="minimap-coords"]');
@@ -758,10 +754,16 @@ export class HudView {
     // 5. Notice feed (diff-guarded)
     this.renderNotices(state);
 
-    // 6. Minimap + coords + Kill Streak Banner
-    this.minimapCoordsEl.textContent = state.rift.active
-      ? `秘境 第${state.rift.tier}层`
-      : `X:${Math.round(player.x)} Y:${Math.round(player.y)}`;
+    // 6. Circular Compass Minimap + zone pill + coords + Kill Streak Banner
+    if (state.rift.active) {
+      this.compassZonePillEl.textContent = `秘境 第${state.rift.tier}层`;
+      this.compassZonePillEl.classList.add('is-rift');
+      this.minimapCoordsEl.textContent = `深渊秘境`;
+    } else {
+      this.compassZonePillEl.textContent = zoneCfg.name;
+      this.compassZonePillEl.classList.remove('is-rift');
+      this.minimapCoordsEl.textContent = `X:${Math.round(player.x)} Y:${Math.round(player.y)}`;
+    }
     this.drawMinimap(state);
     this.renderKillStreak(state);
 
@@ -1329,6 +1331,31 @@ export class HudView {
     this.muteBtn.classList.toggle('is-active', !muted);
   }
 
+  private getActiveStoryTargetPos(state: WorldState): Vec2 | null {
+    const { story } = state;
+    if (story.completedAll) return null;
+    const chapter = STORY_CHAPTERS[Math.min(story.chapterIndex, STORY_CHAPTERS.length - 1)];
+    if (!chapter) return null;
+
+    if (chapter.kind === 'talk_npc' || story.progress >= chapter.requiredCount) {
+      const npc =
+        state.npcs.find((n) => chapter.speakerName.includes(n.name.split('·')[1] ?? n.name)) ??
+        state.npcs.find((n) => n.role === 'bounty');
+      return npc ? { x: npc.x, y: npc.y } : { x: 760, y: 500 };
+    }
+
+    if (chapter.kind === 'kill_boss' && chapter.targetTemplateId) {
+      const camp = INITIAL_CAMPS.find((c) => c.templateIds.includes(chapter.targetTemplateId!));
+      if (camp) return { x: camp.x, y: camp.y };
+    }
+
+    if (chapter.targetZone) {
+      return ZONES[chapter.targetZone].waypoint;
+    }
+
+    return null;
+  }
+
   private drawMinimap(state: WorldState): void {
     const ctx = this.minimapCtx;
     if (!ctx) return;
@@ -1341,82 +1368,75 @@ export class HudView {
       return;
     }
 
-    const sx = w / WORLD_WIDTH;
-    const sy = h / WORLD_HEIGHT;
+    const { player } = state;
+    const cx = w / 2;
+    const cy = h / 2;
+    const radarR = Math.min(w, h) / 2;
+    const zoom = 2.05;
+    const pxPerWorldX = (w / WORLD_WIDTH) * zoom;
+    const pxPerWorldY = (h / WORLD_HEIGHT) * zoom;
+    const toRadarX = (wx: number) => cx + (wx - player.x) * pxPerWorldX;
+    const toRadarY = (wy: number) => cy + (wy - player.y) * pxPerWorldY;
+    const pulse = 0.65 + 0.35 * Math.sin(state.time * 6);
 
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Draw 4 zones
-    for (const zoneId of ZONE_ORDER) {
-      const z = ZONES[zoneId];
-      const rx = z.bounds.x * sx;
-      const ry = z.bounds.y * sy;
-      const rw = z.bounds.w * sx;
-      const rh = z.bounds.h * sy;
-
-      ctx.fillStyle = ZONE_MINIMAP_TINTS[zoneId];
-      ctx.fillRect(rx, ry, rw, rh);
-
-      ctx.strokeStyle = 'rgba(216, 178, 106, 0.28)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
-
-      ctx.fillStyle = 'rgba(240, 230, 210, 0.42)';
-      ctx.font = 'bold 10px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText(ZONE_SHORT_NAMES[zoneId], rx + 5, ry + 13);
-    }
-
-    // 2. Stylized roads linking Sanctuary to outer waypoints
-    const wpS = ZONES.sanctuary.waypoint;
-    const wpD = ZONES.darkwood.waypoint;
-    const wpB = ZONES.bonegrave.waypoint;
-    const wpL = ZONES.lavacavern.waypoint;
-
-    ctx.strokeStyle = 'rgba(180, 148, 96, 0.42)';
-    ctx.lineWidth = 2;
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(wpS.x * sx, wpS.y * sy);
-    ctx.lineTo(wpD.x * sx, wpD.y * sy);
-    ctx.moveTo(wpS.x * sx, wpS.y * sy);
-    ctx.lineTo(wpB.x * sx, wpB.y * sy);
-    ctx.moveTo(wpD.x * sx, wpD.y * sy);
-    ctx.lineTo(wpL.x * sx, wpL.y * sy);
-    ctx.moveTo(wpB.x * sx, wpB.y * sy);
-    ctx.lineTo(wpL.x * sx, wpL.y * sy);
-    ctx.stroke();
+    ctx.arc(cx, cy, radarR, 0, Math.PI * 2);
+    ctx.clip();
 
-    // 3. Waypoints
+    // 1. Dark abyss margin + player-centered scrolling hand-drawn parchment cartography
+    ctx.fillStyle = '#0e0b0d';
+    ctx.fillRect(0, 0, w, h);
+
+    const art = getWorldMapArtCanvas();
+    ctx.drawImage(
+      art,
+      cx - player.x * pxPerWorldX,
+      cy - player.y * pxPerWorldY,
+      WORLD_WIDTH * pxPerWorldX,
+      WORLD_HEIGHT * pxPerWorldY,
+    );
+
+    // 2. Waypoints
     for (const wp of state.waypoints) {
-      const unlocked =
-        wp.id === 'sanctuary' || state.player.unlockedWaypoints.includes(wp.id);
-      const wx = wp.x * sx;
-      const wy = wp.y * sy;
+      const wx = toRadarX(wp.x);
+      const wy = toRadarY(wp.y);
+      if (Math.hypot(wx - cx, wy - cy) > radarR + 6) continue;
+      const unlocked = wp.id === 'sanctuary' || player.unlockedWaypoints.includes(wp.id);
 
       ctx.save();
       ctx.translate(wx, wy);
       ctx.rotate(Math.PI / 4);
       ctx.fillStyle = unlocked ? '#6ce0ff' : '#5e5a64';
       ctx.strokeStyle = unlocked ? '#ffffff' : '#2a2630';
-      ctx.lineWidth = 1;
-      ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
-      ctx.strokeRect(-3.2, -3.2, 6.4, 6.4);
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(-3.5, -3.5, 7, 7);
+      ctx.strokeRect(-3.5, -3.5, 7, 7);
       ctx.restore();
     }
 
-    // 4. NPCs
+    // 3. NPCs
     for (const npc of state.npcs) {
-      ctx.fillStyle = '#f5d04c';
+      const nx = toRadarX(npc.x);
+      const ny = toRadarY(npc.y);
+      if (Math.hypot(nx - cx, ny - cy) > radarR + 5) continue;
+      ctx.fillStyle = '#ffd65c';
+      ctx.strokeStyle = '#241808';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(npc.x * sx, npc.y * sy, 2.6, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 3.1, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
 
-    // 4b. Unopened World Interactables (Chests & Shrines)
-    const pulse = 0.65 + 0.35 * Math.sin(state.time * 6);
+    // 4. Unopened Chests & Shrines
     for (const inter of state.interactables) {
       if (inter.opened) continue;
-      const ix = inter.x * sx;
-      const iy = inter.y * sy;
+      const ix = toRadarX(inter.x);
+      const iy = toRadarY(inter.y);
+      if (Math.hypot(ix - cx, iy - cy) > radarR + 6) continue;
 
       if (inter.kind === 'chest') {
         ctx.save();
@@ -1424,14 +1444,14 @@ export class HudView {
         ctx.rotate(Math.PI / 4);
         ctx.fillStyle = '#ffd85e';
         ctx.strokeStyle = '#fff9d6';
-        ctx.lineWidth = 1;
-        ctx.fillRect(-3, -3, 6, 6);
-        ctx.strokeRect(-3, -3, 6, 6);
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+        ctx.strokeRect(-3.2, -3.2, 6.4, 6.4);
         ctx.restore();
       } else {
         const shrineColor = (inter.shrineKind && SHRINE_META[inter.shrineKind]?.color) || '#4de0ff';
-        const rOuter = 4.6 + pulse * 0.9;
-        const rInner = 1.8;
+        const rOuter = 5 + pulse * 1;
+        const rInner = 2;
         ctx.save();
         ctx.translate(ix, iy);
         ctx.fillStyle = shrineColor;
@@ -1446,82 +1466,140 @@ export class HudView {
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
     }
 
-    // 5. Loot beacons (epic & legendary)
+    // 5. Loot beacons (set / legendary / epic)
     for (const loot of state.loots) {
       if (loot.kind !== 'equipment' || !loot.item) continue;
-      if (loot.item.rarity === 'legendary') {
-        const lx = loot.x * sx;
-        const ly = loot.y * sy;
-        ctx.fillStyle = `rgba(255, 138, 36, ${pulse.toFixed(2)})`;
+      const lx = toRadarX(loot.x);
+      const ly = toRadarY(loot.y);
+      if (Math.hypot(lx - cx, ly - cy) > radarR + 5) continue;
+
+      if (loot.item.setId) {
+        ctx.fillStyle = `rgba(78, 255, 162, ${pulse.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(lx, ly, 4.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#fff0b3';
-        ctx.lineWidth = 1;
+      } else if (loot.item.rarity === 'legendary') {
+        ctx.fillStyle = `rgba(255, 138, 36, ${pulse.toFixed(2)})`;
         ctx.beginPath();
-        ctx.moveTo(lx - 4, ly);
-        ctx.lineTo(lx + 4, ly);
-        ctx.moveTo(lx, ly - 4);
-        ctx.lineTo(lx, ly + 4);
+        ctx.arc(lx, ly, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff0b3';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(lx - 4.5, ly);
+        ctx.lineTo(lx + 4.5, ly);
+        ctx.moveTo(lx, ly - 4.5);
+        ctx.lineTo(lx, ly + 4.5);
         ctx.stroke();
       } else if (loot.item.rarity === 'epic') {
         ctx.fillStyle = '#c678ff';
         ctx.beginPath();
-        ctx.arc(loot.x * sx, loot.y * sy, 2.2, 0, Math.PI * 2);
+        ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // 6. Enemies (nearby normal/elite + all living bosses)
-    const { player } = state;
+    // 6. Enemies (nearby normal/elite + bosses)
     for (const enemy of state.enemies) {
       if (enemy.hp <= 0) continue;
-      const ex = enemy.x * sx;
-      const ey = enemy.y * sy;
+      const ex = toRadarX(enemy.x);
+      const ey = toRadarY(enemy.y);
+      const distPx = Math.hypot(ex - cx, ey - cy);
 
       if (enemy.tier === 'boss') {
-        ctx.fillStyle = '#ff3b30';
-        ctx.beginPath();
-        ctx.arc(ex, ey, 4.2 + pulse * 1.1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffd88a';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+        if (distPx <= radarR - 5) {
+          ctx.fillStyle = '#ff3b30';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 4.8 + pulse * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ffd88a';
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+        }
         continue;
       }
 
-      const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-      if (dist > 1400) continue;
+      if (distPx > radarR - 2) continue;
 
-      ctx.fillStyle = enemy.tier === 'elite' ? '#d47cff' : '#d44848';
+      ctx.fillStyle = enemy.tier === 'elite' ? '#d47cff' : '#e04e4e';
       ctx.beginPath();
-      ctx.arc(ex, ey, enemy.tier === 'elite' ? 2.5 : 1.7, 0, Math.PI * 2);
+      ctx.arc(ex, ey, enemy.tier === 'elite' ? 3.1 : 2.1, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 7. Player direction arrow
-    const px = player.x * sx;
-    const py = player.y * sy;
+    // 7. Active Main Story Objective Beacon (clamps to compass edge if outside view)
+    const storyPos = this.getActiveStoryTargetPos(state);
+    if (storyPos) {
+      const sx = toRadarX(storyPos.x);
+      const sy = toRadarY(storyPos.y);
+      const dx = sx - cx;
+      const dy = sy - cy;
+      const d = Math.hypot(dx, dy);
+
+      if (d > 10) {
+        const clamped = d > radarR - 10;
+        const bx = clamped ? cx + (dx / d) * (radarR - 10) : sx;
+        const by = clamped ? cy + (dy / d) * (radarR - 10) : sy;
+
+        ctx.save();
+        ctx.translate(bx, by);
+        if (clamped) {
+          ctx.rotate(Math.atan2(dy, dx));
+          ctx.fillStyle = '#ffe278';
+          ctx.strokeStyle = '#332006';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(6, 0);
+          ctx.lineTo(-3.5, -4);
+          ctx.lineTo(-2, 0);
+          ctx.lineTo(-3.5, 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = `rgba(255, 224, 108, ${pulse.toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, 6 + pulse * 2, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#ffe580';
+          ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 8. Golden Player Directional Arrow centered in compass
     ctx.save();
-    ctx.translate(px, py);
+    ctx.translate(cx, cy);
     ctx.rotate(player.facing);
-    ctx.fillStyle = '#66ffae';
-    ctx.strokeStyle = '#0a1f14';
-    ctx.lineWidth = 1.2;
+    ctx.fillStyle = '#ffe78f';
+    ctx.strokeStyle = '#1b1106';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(6.5, 0);
-    ctx.lineTo(-4.5, -4);
-    ctx.lineTo(-2.5, 0);
-    ctx.lineTo(-4.5, 4);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-5, -4.6);
+    ctx.lineTo(-2.6, 0);
+    ctx.lineTo(-5, 4.6);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+
+    // 9. Subtle inner glass vignette
+    const vig = ctx.createRadialGradient(cx, cy, radarR * 0.62, cx, cy, radarR);
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, 'rgba(6, 5, 8, 0.56)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+
     ctx.restore();
   }
 
@@ -1535,39 +1613,35 @@ export class HudView {
 
     const cx = w / 2;
     const cy = h / 2;
-    const arenaPxR = Math.min(w, h) * 0.43;
+    const radarR = Math.min(w, h) / 2;
+    const arenaPxR = radarR * 0.88;
     const scale = arenaPxR / RIFT_ARENA.radius;
 
-    // Abyssal backdrop
-    ctx.fillStyle = '#0d0914';
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radarR, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Cosmic Abyssal Rift Sanctum
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radarR);
+    grad.addColorStop(0, '#311a4f');
+    grad.addColorStop(0.68, '#1a0f2c');
+    grad.addColorStop(1, '#0c0714');
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Circular Rift arena
-    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, arenaPxR);
-    grad.addColorStop(0, '#2a1842');
-    grad.addColorStop(0.75, '#190f29');
-    grad.addColorStop(1, '#110a1c');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, arenaPxR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Inner rune rings & arena boundary
-    ctx.strokeStyle = 'rgba(180, 118, 255, 0.22)';
+    // Concentric arcane rune rings
+    ctx.strokeStyle = 'rgba(180, 118, 255, 0.24)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(cx, cy, arenaPxR * 0.55, 0, Math.PI * 2);
+    ctx.arc(cx, cy, arenaPxR * 0.52, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(202, 138, 255, 0.72)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(210, 152, 255, 0.72)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(cx, cy, arenaPxR, 0, Math.PI * 2);
     ctx.stroke();
-
-    ctx.fillStyle = 'rgba(224, 184, 255, 0.48)';
-    ctx.font = 'bold 10px "PingFang SC", "Microsoft YaHei", sans-serif';
-    ctx.fillText(`秘境 第${state.rift.tier}层`, 7, 14);
 
     const pulse = 0.65 + 0.35 * Math.sin(state.time * 6);
     const toMapX = (wx: number) => cx + (wx - RIFT_ARENA.centerX) * scale;
@@ -1581,17 +1655,17 @@ export class HudView {
       if (loot.item.setId) {
         ctx.fillStyle = `rgba(78, 255, 162, ${pulse.toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(lx, ly, 3.8, 0, Math.PI * 2);
+        ctx.arc(lx, ly, 4, 0, Math.PI * 2);
         ctx.fill();
       } else if (loot.item.rarity === 'legendary') {
         ctx.fillStyle = `rgba(255, 138, 36, ${pulse.toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(lx, ly, 3.8, 0, Math.PI * 2);
+        ctx.arc(lx, ly, 4, 0, Math.PI * 2);
         ctx.fill();
       } else if (loot.item.rarity === 'epic') {
         ctx.fillStyle = '#c678ff';
         ctx.beginPath();
-        ctx.arc(lx, ly, 2.2, 0, Math.PI * 2);
+        ctx.arc(lx, ly, 2.3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -1604,7 +1678,7 @@ export class HudView {
       if (enemy.tier === 'boss') {
         ctx.fillStyle = '#ff3b30';
         ctx.beginPath();
-        ctx.arc(ex, ey, 4.8 + pulse * 1.2, 0, Math.PI * 2);
+        ctx.arc(ex, ey, 5 + pulse * 1.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#ffd88a';
         ctx.lineWidth = 1.4;
@@ -1612,28 +1686,30 @@ export class HudView {
       } else {
         ctx.fillStyle = enemy.tier === 'elite' ? '#d47cff' : '#e05252';
         ctx.beginPath();
-        ctx.arc(ex, ey, enemy.tier === 'elite' ? 2.8 : 2.0, 0, Math.PI * 2);
+        ctx.arc(ex, ey, enemy.tier === 'elite' ? 2.9 : 2.1, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // Player arrow
+    // Golden-emerald Player arrow
     const px = toMapX(state.player.x);
     const py = toMapY(state.player.y);
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(state.player.facing);
-    ctx.fillStyle = '#66ffae';
+    ctx.fillStyle = '#ffe78f';
     ctx.strokeStyle = '#0a1f14';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(6.5, 0);
+    ctx.moveTo(7, 0);
     ctx.lineTo(-4.5, -4);
-    ctx.lineTo(-2.5, 0);
+    ctx.lineTo(-2.4, 0);
     ctx.lineTo(-4.5, 4);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
+
     ctx.restore();
   }
 

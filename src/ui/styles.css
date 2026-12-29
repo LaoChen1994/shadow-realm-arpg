@@ -155,12 +155,13 @@ button:disabled {
  * ============================================================================ */
 
 .gothic-panel {
-  background: linear-gradient(180deg, rgba(26, 22, 31, 0.94) 0%, rgba(13, 12, 16, 0.96) 100%);
+  background: linear-gradient(180deg, rgba(29, 24, 34, 0.95) 0%, rgba(13, 11, 16, 0.97) 100%);
   border: 1px solid var(--bronze);
   box-shadow:
-    inset 0 1px 0 rgba(245, 216, 150, 0.18),
-    inset 0 0 18px rgba(0, 0, 0, 0.75),
-    0 8px 24px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(255, 228, 170, 0.28),
+    inset 0 -1px 0 rgba(75, 57, 34, 0.45),
+    inset 0 0 18px rgba(0, 0, 0, 0.78),
+    0 8px 26px rgba(0, 0, 0, 0.78);
   border-radius: 4px;
 }
 
@@ -1275,7 +1276,7 @@ button:disabled {
 }
 
 /* ============================================================================
- * HUD Top-Right: Minimap
+ * HUD Top-Right: Circular Gilded Compass Radar Minimap
  * ============================================================================ */
 
 .hud-top-right {
@@ -1284,18 +1285,151 @@ button:disabled {
   right: 12px;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 7px;
   pointer-events: none;
   z-index: 2;
 }
 
-.minimap-panel {
+.compass-widget {
   pointer-events: auto;
-  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  align-items: center;
+  gap: 0;
+}
+
+.compass-zone-pill {
+  position: relative;
+  z-index: 4;
+  margin-bottom: -10px;
+  padding: 2px 13px;
+  border-radius: 12px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--gold-bright);
+  background: linear-gradient(180deg, #342619 0%, #171214 100%);
+  border: 1px solid var(--gold);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 234, 178, 0.35),
+    0 4px 12px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+
+.compass-zone-pill.is-rift {
+  color: #edd1ff;
+  border-color: #c280ff;
+  background: linear-gradient(180deg, #3c1e5c 0%, #170d24 100%);
+}
+
+.compass-ring {
+  position: relative;
+  width: 172px;
+  height: 172px;
+  border-radius: 50%;
+  padding: 6px;
+  cursor: pointer;
+  background:
+    radial-gradient(circle at 30% 25%, #6e522b 0%, #2a1e13 48%, #130e0b 100%);
+  border: 2px solid var(--gold);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 232, 176, 0.45),
+    inset 0 0 12px rgba(0, 0, 0, 0.92),
+    0 0 0 2px rgba(20, 15, 12, 0.92),
+    0 0 0 3px rgba(140, 109, 63, 0.55),
+    0 10px 28px rgba(0, 0, 0, 0.85);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.compass-ring:hover {
+  border-color: var(--gold-bright);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 238, 190, 0.55),
+    inset 0 0 12px rgba(0, 0, 0, 0.92),
+    0 0 0 2px rgba(20, 15, 12, 0.92),
+    0 0 18px rgba(216, 178, 106, 0.4),
+    0 10px 28px rgba(0, 0, 0, 0.85);
+}
+
+.compass-canvas-clip {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(216, 178, 106, 0.6);
+  background: #0d0b0e;
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.9);
+}
+
+.minimap-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.compass-cardinal {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--gold-bright);
+  background: radial-gradient(circle, #2f2317 0%, #140f0c 100%);
+  border: 1px solid var(--gold);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.compass-n { top: -5px; left: 50%; transform: translateX(-50%); }
+.compass-s { bottom: -5px; left: 50%; transform: translateX(-50%); }
+.compass-e { right: -5px; top: 50%; transform: translateY(-50%); }
+.compass-w { left: -5px; top: 50%; transform: translateY(-50%); }
+
+.compass-footer-pill {
+  position: relative;
+  z-index: 4;
+  margin-top: -8px;
+  padding: 3px 8px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: linear-gradient(180deg, rgba(28, 22, 20, 0.96) 0%, rgba(13, 11, 15, 0.98) 100%);
+  border: 1px solid var(--bronze);
+  box-shadow:
+    inset 0 1px 0 rgba(245, 216, 150, 0.22),
+    0 5px 14px rgba(0, 0, 0, 0.82);
+}
+
+.minimap-coords {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.minimap-open-btn {
+  padding: 1px 7px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  background: rgba(140, 109, 63, 0.25);
+  border: 1px solid var(--bronze);
+  transition: background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.minimap-open-btn:hover {
+  background: rgba(216, 178, 106, 0.35);
+  border-color: var(--gold-bright);
 }
 
 /* Kill Streak / Massacre Banner (below Minimap) */
@@ -1386,53 +1520,6 @@ button:disabled {
 @keyframes streakPop {
   from { opacity: 0; transform: translateX(10px) scale(0.95); }
   to { opacity: 1; transform: translateX(0) scale(1); }
-}
-
-.minimap-frame {
-  position: relative;
-  width: 176px;
-  height: 176px;
-  border: 1px solid var(--gold);
-  border-radius: 3px;
-  overflow: hidden;
-  background: #0b0a0e;
-  cursor: pointer;
-  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.85);
-}
-
-.minimap-canvas {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-.minimap-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-}
-
-.minimap-coords {
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.minimap-open-btn {
-  padding: 2px 7px;
-  border-radius: 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--gold-bright);
-  background: rgba(140, 109, 63, 0.22);
-  border: 1px solid var(--bronze);
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.minimap-open-btn:hover {
-  background: rgba(216, 178, 106, 0.3);
-  border-color: var(--gold-bright);
 }
 
 /* ============================================================================
@@ -1600,12 +1687,13 @@ button:disabled {
   gap: 8px;
   padding: 8px 12px 7px;
   border-radius: 8px;
-  background: linear-gradient(180deg, rgba(28, 23, 32, 0.94) 0%, rgba(12, 10, 15, 0.97) 100%);
-  border: 1px solid var(--bronze);
+  background: linear-gradient(180deg, rgba(34, 27, 36, 0.96) 0%, rgba(12, 10, 15, 0.98) 100%);
+  border: 1px solid var(--gold);
   box-shadow:
-    inset 0 1px 0 rgba(245, 216, 150, 0.28),
-    inset 0 -2px 12px rgba(0, 0, 0, 0.8),
-    0 10px 30px rgba(0, 0, 0, 0.85);
+    inset 0 1px 0 rgba(255, 232, 178, 0.36),
+    inset 0 0 0 2px rgba(24, 18, 14, 0.85),
+    inset 0 -2px 14px rgba(0, 0, 0, 0.85),
+    0 12px 34px rgba(0, 0, 0, 0.9);
 }
 
 /* HP & MP Globes */
@@ -1616,11 +1704,12 @@ button:disabled {
   flex-shrink: 0;
   border-radius: 50%;
   padding: 4px;
-  background: radial-gradient(circle at 50% 50%, #2a2016, #100c0a);
+  background: radial-gradient(circle at 32% 28%, #5e4422 0%, #241910 55%, #0d0908 100%);
   border: 2px solid var(--gold);
   box-shadow:
-    inset 0 0 10px rgba(0, 0, 0, 0.9),
-    0 0 16px rgba(0, 0, 0, 0.75);
+    inset 0 1px 2px rgba(255, 236, 186, 0.42),
+    inset 0 0 12px rgba(0, 0, 0, 0.92),
+    0 0 18px rgba(0, 0, 0, 0.82);
 }
 
 .globe-sphere {
@@ -1674,9 +1763,22 @@ button:disabled {
   inset: 0;
   border-radius: 50%;
   background:
-    radial-gradient(ellipse at 32% 22%, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.06) 36%, transparent 56%),
-    radial-gradient(circle at 50% 50%, transparent 62%, rgba(0, 0, 0, 0.65) 100%);
+    radial-gradient(ellipse at 30% 20%, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.1) 28%, transparent 50%),
+    radial-gradient(ellipse at 70% 82%, rgba(255, 232, 196, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.72) 100%);
   pointer-events: none;
+}
+
+.globe-gloss::before {
+  content: '';
+  position: absolute;
+  top: 7%;
+  left: 16%;
+  width: 40%;
+  height: 18%;
+  border-radius: 50%;
+  transform: rotate(-22deg);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0));
 }
 
 .globe-readout {
@@ -4063,43 +4165,67 @@ button:disabled {
   aspect-ratio: 1 / 1;
   max-height: 440px;
   margin: 0 auto;
-  border-radius: 5px;
+  border-radius: 6px;
   overflow: hidden;
   border: 2px solid var(--gold);
-  background: #0d0c10;
-  box-shadow: inset 0 0 32px rgba(0, 0, 0, 0.9);
+  background: #141010;
+  box-shadow:
+    inset 0 0 28px rgba(0, 0, 0, 0.85),
+    0 0 0 3px rgba(22, 16, 12, 0.92),
+    0 0 0 4px rgba(140, 109, 63, 0.45),
+    0 12px 30px rgba(0, 0, 0, 0.78);
 }
 
-.map-zone-rect {
-  position: absolute;
-  border: 1px solid rgba(216, 178, 106, 0.28);
-  padding: 7px 9px;
-}
-
-.map-zone-rect.zone-lavacavern {
-  text-align: right;
-}
-
-.map-zone-label {
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 700;
-  color: rgba(245, 230, 198, 0.88);
-  text-shadow: 0 1px 4px #000;
-}
-
-.map-zone-lv {
-  font-size: 10px;
-  color: rgba(215, 200, 175, 0.72);
-  text-shadow: 0 1px 3px #000;
-}
-
-.map-roads-svg {
+.worldmap-art-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  display: block;
+}
+
+.map-region-title {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  text-align: center;
   pointer-events: none;
+  z-index: 2;
+}
+
+.map-region-name {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: rgba(250, 234, 198, 0.92);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+
+.map-region-lv {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(216, 186, 134, 0.85);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.98);
+  white-space: nowrap;
+}
+
+.map-story-pin {
+  z-index: 6;
+  pointer-events: none;
+}
+
+.map-story-beacon {
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #161108;
+  background: linear-gradient(180deg, #fff1a8 0%, #e6a82e 100%);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 14px rgba(245, 208, 76, 0.95);
+  animation: pulseBadge 1.35s ease-in-out infinite;
+  white-space: nowrap;
 }
 
 .map-pin {
@@ -4476,13 +4602,25 @@ button:disabled {
     right: 8px;
   }
 
-  .minimap-frame {
-    width: 140px;
-    height: 140px;
+  .compass-ring {
+    width: 136px;
+    height: 136px;
+    padding: 5px;
+  }
+
+  .compass-zone-pill {
+    font-size: 11px;
+    padding: 1px 10px;
+  }
+
+  .compass-cardinal {
+    width: 14px;
+    height: 14px;
+    font-size: 8px;
   }
 
   .streak-banner {
-    width: 154px;
+    width: 150px;
     padding: 5px 8px;
   }
 
