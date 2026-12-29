@@ -1557,3 +1557,46 @@ describe('V2 Loop 1: Summoner Legion, Class Skill Tree, 6-Chapter Story & Legacy
     }
   });
 });
+
+describe('V3-M1: Multi-Character Slots & 24-Slot Account Shared Stash', () => {
+  it('supports creating multiple heroes across slots and transferring gear via shared stash', () => {
+    const engine = new GameEngine();
+    engine.resetSaveAndReturnTitle();
+
+    // 1. Create Warrior in slot_1 and give him a legendary Mage staff
+    engine.createCharacterInSlot('slot_1', 'warrior', '赤月狂战');
+    const legendaryStaff = generateEquipment(10, 'legendary', 'weapon', makeSeededRng(909));
+    legendaryStaff.name = '跨职业测试法杖';
+    engine.getState().player.inventory.push(legendaryStaff);
+    expect(engine.depositToStash(legendaryStaff.id)).toBe(true);
+    expect(engine.getState().sharedStash.some((it) => it.id === legendaryStaff.id)).toBe(true);
+    expect(engine.getState().player.inventory.some((it) => it.id === legendaryStaff.id)).toBe(false);
+
+    // 2. Return to character hall & create Summoner in slot_2
+    engine.returnToCharacterSelect();
+    expect(engine.getState().started).toBe(false);
+    expect(engine.getState().characterSlots.length).toBe(1);
+
+    engine.createCharacterInSlot('slot_2', 'summoner', '冥界召唤师');
+    expect(engine.getState().characterSlots.length).toBe(2);
+    expect(engine.getState().sharedStash.some((it) => it.id === legendaryStaff.id)).toBe(true);
+
+    // 3. Withdraw legendary staff on Summoner & verify persistence after engine reload
+    expect(engine.withdrawFromStash(legendaryStaff.id)).toBe(true);
+    expect(engine.getState().sharedStash.length).toBe(0);
+    expect(engine.getState().player.inventory.some((it) => it.id === legendaryStaff.id)).toBe(true);
+
+    const reloaded = new GameEngine();
+    expect(reloaded.getState().characterSlots.length).toBe(2);
+    expect(reloaded.selectCharacterSlot('slot_1')).toBe(true);
+    expect(reloaded.getState().player.name).toBe('赤月狂战');
+    expect(reloaded.selectCharacterSlot('slot_2')).toBe(true);
+    expect(reloaded.getState().player.name).toBe('冥界召唤师');
+    expect(reloaded.getState().player.inventory.some((it) => it.id === legendaryStaff.id)).toBe(true);
+
+    // 4. Delete slot_1 -> slot_2 remains intact
+    expect(reloaded.deleteCharacterSlot('slot_1')).toBe(true);
+    expect(reloaded.getState().characterSlots.length).toBe(1);
+    expect(reloaded.getState().characterSlots[0].slotId).toBe('slot_2');
+  });
+});

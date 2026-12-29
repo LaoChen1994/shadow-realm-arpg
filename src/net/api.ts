@@ -1,4 +1,9 @@
-import type { CloudSaveSummary, LeaderboardEntry, SavePayload } from '../shared/types.ts';
+import type {
+  CloudSaveSummary,
+  LeaderboardEntry,
+  LeaderboardInspectProfile,
+  SavePayload,
+} from '../shared/types.ts';
 
 const TOKEN_STORAGE_KEY = 'shadow_realm_auth_token_v1';
 
@@ -173,4 +178,17 @@ export async function apiFetchLeaderboard(): Promise<LeaderboardEntry[]> {
     return [];
   }
   return res.data.entries;
+}
+
+export async function apiInspectLeaderboardHero(
+  username: string,
+): Promise<LeaderboardInspectProfile | null> {
+  const res = await apiFetch<{ ok: boolean; profile?: LeaderboardInspectProfile }>(
+    `/api/leaderboard/${encodeURIComponent(username)}/inspect`,
+    { method: 'GET', token: null },
+  );
+  if (!res.ok || !res.data?.ok || !res.data.profile) {
+    return null;
+  }
+  return res.data.profile;
 }

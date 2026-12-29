@@ -252,6 +252,7 @@ export class HudView {
             </span>
             <div class="hero-account-actions">
               <button type="button" class="hero-mini-btn is-hidden" data-el="cloud-sync-btn" title="立即将当前进度同步到云端服务器">同步</button>
+              <button type="button" class="hero-mini-btn" data-role="switch-character" title="保存当前进度并返回角色大厅切换角色">换角</button>
               <button type="button" class="hero-mini-btn is-gold" data-role="open-leaderboard" title="查看全服圣域英雄排行榜 [L]">榜单</button>
             </div>
           </div>
@@ -605,6 +606,11 @@ export class HudView {
       ev.stopPropagation();
       this.actions.openModal('leaderboard');
       void this.actions.refreshLeaderboard();
+    });
+
+    this.mustQuery('[data-role="switch-character"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.actions.returnToCharacterSelect();
     });
 
     this.cloudSyncBtn.addEventListener('click', (ev) => {

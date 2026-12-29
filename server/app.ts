@@ -244,6 +244,21 @@ export function createGameServer(options: { dataDir: string; distDir?: string })
         return;
       }
 
+      const inspectMatch = pathname.match(/^\/api\/leaderboard\/([^/]+)\/inspect$/);
+      if (inspectMatch && method === 'GET') {
+        const targetUsername = decodeURIComponent(inspectMatch[1]);
+        const profile = db.getInspectProfile(targetUsername);
+        if (!profile) {
+          sendJson(res, 404, { ok: false, error: '未找到该英雄的公开配装档案' });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          profile,
+        });
+        return;
+      }
+
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { ok: false, error: '接口不存在' });
         return;

@@ -557,6 +557,40 @@ export interface LeaderboardEntry {
   updatedAt: number;
 }
 
+export interface CharacterSlotSummary {
+  slotId: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  powerScore: number;
+  highestRiftTier: number;
+  zone: ZoneId;
+  updatedAt: number;
+}
+
+export interface StoredCharacterSlot {
+  slotId: string;
+  payload: Omit<SavePayload, 'roster' | 'sharedStash'>;
+  powerScore: number;
+  updatedAt: number;
+}
+
+export interface LeaderboardInspectProfile {
+  username: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  powerScore: number;
+  highestRiftTier: number;
+  kills: number;
+  bossKills: number;
+  activeTitle: TitleId | null;
+  equipment: Partial<Record<EquipSlot, EquipmentItem>>;
+  skillTree: Record<string, number>;
+  talents: Partial<Record<TalentId, number>>;
+  updatedAt: number;
+}
+
 export interface WorldState {
   started: boolean;
   time: number;
@@ -567,6 +601,10 @@ export interface WorldState {
   story: StoryState;
   account: AccountState;
   leaderboard: LeaderboardEntry[];
+  inspectedHero: LeaderboardInspectProfile | null;
+  activeSlotId: string | null;
+  characterSlots: CharacterSlotSummary[];
+  sharedStash: EquipmentItem[];
   player: PlayerState;
   enemies: EnemyEntity[];
   summons: SummonEntity[];
@@ -596,9 +634,12 @@ export interface WorldState {
 export interface SavePayload {
   version: 1;
   savedAt: number;
+  slotId?: string;
   player: Omit<PlayerState, 'stats' | 'hitFlash' | 'attackAnim' | 'whirlwindTimer' | 'invulnTimer' | 'vx' | 'vy'>;
   quests: QuestProgress[];
   story?: StoryState;
+  sharedStash?: EquipmentItem[];
+  roster?: Record<string, StoredCharacterSlot>;
 }
 
 export interface InputState {
@@ -651,6 +692,14 @@ export interface GameActions {
   logoutAccount: () => Promise<void>;
   syncCloudSaveNow: () => Promise<boolean>;
   refreshLeaderboard: () => Promise<LeaderboardEntry[]>;
+  inspectLeaderboardHero: (username: string) => Promise<LeaderboardInspectProfile | null>;
+  clearInspectedHero: () => void;
+  selectCharacterSlot: (slotId: string) => boolean;
+  createCharacterInSlot: (slotId: string, classId: HeroClassId, heroName?: string) => void;
+  deleteCharacterSlot: (slotId: string) => boolean;
+  returnToCharacterSelect: () => void;
+  depositToStash: (itemId: string) => boolean;
+  withdrawFromStash: (itemId: string) => boolean;
   resetSaveAndReturnTitle: () => void;
   toggleMute: () => boolean;
   isMuted: () => boolean;

@@ -9,12 +9,14 @@ import {
   INVENTORY_CAPACITY,
   ITEM_SET_ORDER,
   ITEM_SETS,
+  MAX_CHARACTER_SLOTS,
   MAX_ENHANCE_LEVEL,
   MAX_LEVEL,
   MP_POTION_COST,
   QUEST_DEFINITIONS,
   RARITY_META,
   RIFT_ARENA,
+  SHARED_STASH_CAPACITY,
   SHRINE_META,
   SKILL_TREE_NODES,
   SKILL_TREE_RESET_COST,
@@ -133,13 +135,16 @@ export class ModalView {
   // Local UI state
   private selectedClass: HeroClassId = 'warrior';
   private heroName = '暗影行者';
+  private targetCreateSlotId: string | null = null;
+  private confirmDeleteSlotId: string | null = null;
   private authMode: 'login' | 'register' = 'login';
   private authUsername = '';
   private authPassword = '';
   private authBusy = false;
   private authMessage: { ok: boolean; text: string } | null = null;
   private authMessageSeq = 0;
-  private selectedInvSource: 'bag' | 'equipped' = 'bag';
+  private invTab: 'bag' | 'stash' = 'bag';
+  private selectedInvSource: 'bag' | 'equipped' | 'stash' = 'bag';
   private selectedInvId: string | null = null;
   private selectedEquipSlot: EquipSlot = 'weapon';
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
@@ -183,6 +188,9 @@ export class ModalView {
       this.lastModal = state.activeModal;
       this.feedback = null;
       this.confirmReset = false;
+      if (state.activeModal !== 'leaderboard' && state.inspectedHero) {
+        this.actions.clearInspectedHero();
+      }
       this.ensureValidSelection(state);
     }
 
@@ -205,6 +213,16 @@ export class ModalView {
   private ensureValidSelection(state: WorldState): void {
     const { player } = state;
     if (state.activeModal === 'inventory') {
+      if (this.invTab === 'stash') {
+        if (state.sharedStash.length > 0) {
+          const exists = state.sharedStash.some((i) => i.id === this.selectedInvId);
+          if (this.selectedInvSource !== 'stash' || !exists) {
+            this.selectedInvSource = 'stash';
+            this.selectedInvId = state.sharedStash[0].id;
+          }
+          return;
+        }
+      }
       if (player.inventory.length > 0) {
         const exists = player.inventory.some((i) => i.id === this.selectedInvId);
         if (this.selectedInvSource === 'bag' && !exists) {
@@ -234,7 +252,10 @@ export class ModalView {
       const acct = state.account;
       const sum = acct.cloudSaveSummary;
       const sumSig = sum ? `${sum.heroName}:${sum.classId}:${sum.level}:${sum.powerScore}:${sum.updatedAt}` : '';
-      return `title|${this.selectedClass}|${this.actions.hasSavedGame() ? 1 : 0}|${this.authMode}|${this.authBusy ? 1 : 0}|${this.authMessageSeq}|${acct.status}|${acct.username ?? ''}|${acct.hasCloudSave ? 1 : 0}|${sumSig}|${acct.lastAuthError ?? ''}`;
+      const rosterSig = state.characterSlots
+        .map((c) => `${c.slotId}:${c.heroName}:${c.classId}:${c.level}:${c.powerScore}:${c.zone}`)
+        .join(',');
+      return `title|${this.selectedClass}|${this.actions.hasSavedGame() ? 1 : 0}|${this.authMode}|${this.authBusy ? 1 : 0}|${this.authMessageSeq}|${acct.status}|${acct.username ?? ''}|${acct.hasCloudSave ? 1 : 0}|${sumSig}|${acct.lastAuthError ?? ''}|${rosterSig}|${state.sharedStash.length}|${this.targetCreateSlotId ?? ''}|${this.confirmDeleteSlotId ?? ''}`;
     }
 
     if (state.activeModal === 'none') {
@@ -251,8 +272,11 @@ export class ModalView {
         const bagSig = player.inventory
           .map((i) => `${i.id}:${i.enhanceLevel}:${i.setId ?? ''}:${i.locked ? 1 : 0}`)
           .join(',');
+        const stashSig = state.sharedStash
+          .map((i) => `${i.id}:${i.enhanceLevel}:${i.setId ?? ''}`)
+          .join(',');
         const setSig = player.stats.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
-        return `inv|${player.gold}|${player.stats.powerScore}|${eqSig}|${bagSig}|${setSig}|${this.selectedInvSource}:${this.selectedInvId ?? ''}:${this.selectedEquipSlot}|${this.feedbackSeq}`;
+        return `inv|${this.invTab}|${player.gold}|${player.stats.powerScore}|${eqSig}|${bagSig}|${stashSig}|${setSig}|${this.selectedInvSource}:${this.selectedInvId ?? ''}:${this.selectedEquipSlot}|${this.feedbackSeq}`;
       }
       case 'character': {
         const s = player.stats;
@@ -326,7 +350,9 @@ export class ModalView {
         const lbSig = state.leaderboard
           .map((e) => `${e.rank}:${e.username}:${e.level}:${e.powerScore}:${e.highestRiftTier}`)
           .join(',');
-        return `lb|${acct.status}|${acct.username ?? ''}|${acct.cloudSyncing ? 1 : 0}|${acct.cloudSyncedAt ?? 0}|${lbSig}|${this.feedbackSeq}`;
+        const insp = state.inspectedHero;
+        const inspSig = insp ? `${insp.username}:${insp.powerScore}:${insp.updatedAt}` : '';
+        return `lb|${acct.status}|${acct.username ?? ''}|${acct.cloudSyncing ? 1 : 0}|${acct.cloudSyncedAt ?? 0}|${lbSig}|${inspSig}|${this.feedbackSeq}`;
       }
     }
   }
@@ -470,6 +496,80 @@ export class ModalView {
         ? `读取云端存档继续 (Lv.${cloudSum.level} ${HERO_CLASSES[cloudSum.classId]?.name ?? ''})`
         : '继续上次存档';
 
+    // Multi-character roster hall (up to 4 slots per account)
+    const slotMap = new Map(state.characterSlots.map((c) => [c.slotId, c]));
+    const slotIds = Array.from({ length: MAX_CHARACTER_SLOTS }, (_, i) => `slot_${i + 1}`);
+    const firstEmptySlot = slotIds.find((id) => !slotMap.has(id)) ?? 'slot_1';
+    const effectiveCreateSlot =
+      this.targetCreateSlotId && !slotMap.has(this.targetCreateSlotId)
+        ? this.targetCreateSlotId
+        : firstEmptySlot;
+
+    const rosterStripHtml =
+      state.characterSlots.length > 0
+        ? `
+          <div class="char-hall-strip">
+            <div class="char-hall-head">
+              <span class="char-hall-title">账号角色大厅 (${state.characterSlots.length}/${MAX_CHARACTER_SLOTS})</span>
+              <span class="char-hall-stash">账号共享仓库：<strong>${state.sharedStash.length}/${SHARED_STASH_CAPACITY}</strong> 件装备（全角色通用）</span>
+            </div>
+            <div class="char-slots-grid">
+              ${slotIds
+                .map((slotId, idx) => {
+                  const char = slotMap.get(slotId);
+                  if (!char) {
+                    const isPicked = effectiveCreateSlot === slotId;
+                    return `
+                      <button type="button" class="char-slot-card is-empty ${isPicked ? 'is-target' : ''}" data-action="pick-create-slot" data-slot-id="${slotId}">
+                        <span class="char-slot-plus">+</span>
+                        <span class="char-slot-empty-text">空栏位 #${idx + 1}</span>
+                        <span class="char-slot-empty-sub">${isPicked ? '下方选职建角' : '点击选用'}</span>
+                      </button>
+                    `;
+                  }
+                  const cls = HERO_CLASSES[char.classId];
+                  const isConfirming = this.confirmDeleteSlotId === slotId;
+                  return `
+                    <div class="char-slot-card is-occupied">
+                      <div class="char-slot-top">
+                        <span class="char-slot-glyph" style="color:${cls.accentColor}; border-color:${cls.accentColor}">${CLASS_GLYPHS[char.classId]}</span>
+                        <div class="char-slot-meta">
+                          <div class="char-slot-name">${escapeHtml(char.heroName)}</div>
+                          <div class="char-slot-sub">Lv.${char.level} ${escapeHtml(cls.name)} · ${escapeHtml(ZONES[char.zone]?.name ?? '勇者庇护城')}</div>
+                        </div>
+                      </div>
+                      <div class="char-slot-foot">
+                        <span class="char-slot-power tabular-nums">战力 ${char.powerScore.toLocaleString()}</span>
+                        <div class="char-slot-btns">
+                          ${
+                            isConfirming
+                              ? `
+                                <button type="button" class="gothic-btn gothic-btn-danger gothic-btn-sm" data-action="confirm-delete-slot" data-slot-id="${slotId}">确认删</button>
+                                <button type="button" class="gothic-btn gothic-btn-sm" data-action="cancel-delete-slot">取消</button>
+                              `
+                              : `
+                                <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-action="play-slot" data-slot-id="${slotId}">进入</button>
+                                <button type="button" class="gothic-btn gothic-btn-sm char-del-btn" data-action="ask-delete-slot" data-slot-id="${slotId}" title="删除该角色">删</button>
+                              `
+                          }
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        `
+        : '';
+
+    const createBtnLabel =
+      state.characterSlots.length >= MAX_CHARACTER_SLOTS
+        ? '角色栏已满（将覆盖1号位建角）'
+        : state.characterSlots.length > 0
+          ? `在栏位 #${effectiveCreateSlot.replace('slot_', '')} 创建新角色`
+          : '踏入遗忘圣域（开始冒险）';
+
     const cardsHtml = CLASS_ORDER.map((classId) => {
       const cfg = HERO_CLASSES[classId];
       const selected = classId === this.selectedClass;
@@ -524,6 +624,8 @@ export class ModalView {
 
           ${authBarHtml}
 
+          ${rosterStripHtml}
+
           <div class="class-grid">${cardsHtml}</div>
 
           <div class="title-actions-row">
@@ -540,8 +642,8 @@ export class ModalView {
               />
             </div>
 
-            <button type="button" class="gothic-btn gothic-btn-primary title-cta-btn" data-action="start-new">
-              踏入遗忘圣域（开始冒险）
+            <button type="button" class="gothic-btn gothic-btn-primary title-cta-btn" data-action="start-new" data-slot-id="${effectiveCreateSlot}">
+              ${escapeHtml(createBtnLabel)}
             </button>
 
             ${
@@ -568,15 +670,24 @@ export class ModalView {
     // Resolve selected item
     let selectedItem: EquipmentItem | null = null;
     let selectedIsEquipped = false;
+    let selectedIsStash = false;
 
-    if (this.selectedInvSource === 'bag' && this.selectedInvId) {
+    if (this.selectedInvSource === 'stash' && this.selectedInvId) {
+      selectedItem = state.sharedStash.find((i) => i.id === this.selectedInvId) ?? null;
+      selectedIsStash = Boolean(selectedItem);
+    } else if (this.selectedInvSource === 'bag' && this.selectedInvId) {
       selectedItem = player.inventory.find((i) => i.id === this.selectedInvId) ?? null;
     } else if (this.selectedInvSource === 'equipped') {
       selectedItem = player.equipment[this.selectedEquipSlot] ?? null;
       selectedIsEquipped = Boolean(selectedItem);
     }
 
-    if (!selectedItem && player.inventory.length > 0) {
+    if (!selectedItem && this.invTab === 'stash' && state.sharedStash.length > 0) {
+      selectedItem = state.sharedStash[0];
+      this.selectedInvSource = 'stash';
+      this.selectedInvId = selectedItem.id;
+      selectedIsStash = true;
+    } else if (!selectedItem && player.inventory.length > 0) {
       selectedItem = player.inventory[0];
       this.selectedInvSource = 'bag';
       this.selectedInvId = selectedItem.id;
@@ -649,45 +760,75 @@ export class ModalView {
         `
         : '';
 
-    // Center: 36-slot Bag Grid
+    // Center: 36-slot Bag Grid OR 24-slot Account Shared Stash Grid
+    const isStashTab = this.invTab === 'stash';
     const bagCells: string[] = [];
-    for (let idx = 0; idx < INVENTORY_CAPACITY; idx++) {
-      const item = player.inventory[idx];
-      if (!item) {
-        bagCells.push(`<div class="bag-cell"></div>`);
-        continue;
+    if (isStashTab) {
+      for (let idx = 0; idx < SHARED_STASH_CAPACITY; idx++) {
+        const item = state.sharedStash[idx];
+        if (!item) {
+          bagCells.push(`<div class="bag-cell is-stash-slot"></div>`);
+          continue;
+        }
+        const meta = SLOT_META[item.slot];
+        const equippedSame = player.equipment[item.slot];
+        const isUpgrade = item.powerScore > (equippedSame?.powerScore ?? 0);
+        const isSelected = selectedIsStash && this.selectedInvId === item.id;
+        bagCells.push(`
+          <button
+            type="button"
+            class="bag-cell is-filled is-stash-slot rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}"
+            data-action="select-stash"
+            data-item-id="${escapeHtml(item.id)}"
+            title="${escapeHtml(item.name)} [账号共享仓库] (双击直接取出到背包)"
+          >
+            ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
+            ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+            ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
+            <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
+            <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
+          </button>
+        `);
       }
-      const meta = SLOT_META[item.slot];
-      const equippedSame = player.equipment[item.slot];
-      const isUpgrade = item.powerScore > (equippedSame?.powerScore ?? 0);
-      const isSelected = !selectedIsEquipped && this.selectedInvId === item.id;
-      bagCells.push(`
-        <button
-          type="button"
-          class="bag-cell is-filled rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}"
-          data-action="select-bag"
-          data-item-id="${escapeHtml(item.id)}"
-          title="${escapeHtml(item.name)}${item.setId ? `【${ITEM_SETS[item.setId].name}】` : ''}${item.locked ? ' [已锁定]' : ''} (双击直接穿戴)"
-        >
-          ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
-          ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
-          ${item.locked ? `<span class="bag-lock-badge ${item.enhanceLevel > 0 ? 'has-enhance' : ''}" title="已锁定">${SVG_LOCK_MINI}</span>` : ''}
-          ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
-          <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
-          <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
-        </button>
-      `);
+    } else {
+      for (let idx = 0; idx < INVENTORY_CAPACITY; idx++) {
+        const item = player.inventory[idx];
+        if (!item) {
+          bagCells.push(`<div class="bag-cell"></div>`);
+          continue;
+        }
+        const meta = SLOT_META[item.slot];
+        const equippedSame = player.equipment[item.slot];
+        const isUpgrade = item.powerScore > (equippedSame?.powerScore ?? 0);
+        const isSelected = !selectedIsEquipped && !selectedIsStash && this.selectedInvId === item.id;
+        bagCells.push(`
+          <button
+            type="button"
+            class="bag-cell is-filled rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}"
+            data-action="select-bag"
+            data-item-id="${escapeHtml(item.id)}"
+            title="${escapeHtml(item.name)}${item.setId ? `【${ITEM_SETS[item.setId].name}】` : ''}${item.locked ? ' [已锁定]' : ''} (双击直接穿戴)"
+          >
+            ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
+            ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+            ${item.locked ? `<span class="bag-lock-badge ${item.enhanceLevel > 0 ? 'has-enhance' : ''}" title="已锁定">${SVG_LOCK_MINI}</span>` : ''}
+            ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
+            <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
+            <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
+          </button>
+        `);
+      }
     }
 
     // Right: Inspector & Comparison
     const inspectorHtml = selectedItem
-      ? this.renderItemInspector(selectedItem, selectedIsEquipped, player.equipment[selectedItem.slot], player)
-      : `<div class="inspector-card"><div class="inspector-empty">点击左侧已穿戴装备或背包格子查看属性与战力对比</div></div>`;
+      ? this.renderItemInspector(selectedItem, selectedIsEquipped, selectedIsStash, player.equipment[selectedItem.slot], player)
+      : `<div class="inspector-card"><div class="inspector-empty">点击左侧已穿戴装备、随身背包或账号共享仓库查看属性对比</div></div>`;
 
     const bestUpgrades = this.findBestUpgrades(player);
 
     return this.wrapModal(
-      '背包与装备',
+      '背包与账号共享仓库',
       `
         <span class="metric-power tabular-nums">总战力 ${player.stats.powerScore.toLocaleString()}</span>
         <span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>
@@ -702,21 +843,40 @@ export class ModalView {
           </div>
 
           <div>
-            <div class="section-heading">
-              <span>冒险背包</span>
-              <span class="tabular-nums">${player.inventory.length} / ${INVENTORY_CAPACITY}</span>
-            </div>
-            <div class="bag-grid">${bagCells.join('')}</div>
-            <div class="bag-toolbar">
-              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-upgrade" data-action="equip-best" ${bestUpgrades.length === 0 ? 'disabled' : ''}>
-                一键换强装${bestUpgrades.length > 0 ? ` (${bestUpgrades.length})` : ''}
+            <div class="inv-storage-tabs">
+              <button type="button" class="inv-tab-btn ${!isStashTab ? 'is-active' : ''}" data-action="inv-tab" data-tab="bag">
+                随身背包 <span class="tabular-nums">(${player.inventory.length}/${INVENTORY_CAPACITY})</span>
               </button>
-              <button type="button" class="gothic-btn gothic-btn-sm" data-action="sort-bag" ${player.inventory.length < 2 ? 'disabled' : ''}>
-                一键整理
+              <button type="button" class="inv-tab-btn is-stash ${isStashTab ? 'is-active' : ''}" data-action="inv-tab" data-tab="stash">
+                账号共享仓库 <span class="tabular-nums">(${state.sharedStash.length}/${SHARED_STASH_CAPACITY})</span>
               </button>
-              <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common">一键回收白装</button>
-              <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic">回收白+蓝装</button>
             </div>
+            ${
+              isStashTab
+                ? `<div class="stash-info-banner">跨角色互通仓库：战士、法师、暗影召唤师共享此处装备，自动同步至云端存档。</div>`
+                : ''
+            }
+            <div class="bag-grid ${isStashTab ? 'is-stash-grid' : ''}">${bagCells.join('')}</div>
+            ${
+              isStashTab
+                ? `
+                  <div class="bag-toolbar">
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="inv-tab" data-tab="bag">返回随身背包存入装备</button>
+                  </div>
+                `
+                : `
+                  <div class="bag-toolbar">
+                    <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-upgrade" data-action="equip-best" ${bestUpgrades.length === 0 ? 'disabled' : ''}>
+                      一键换强装${bestUpgrades.length > 0 ? ` (${bestUpgrades.length})` : ''}
+                    </button>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="sort-bag" ${player.inventory.length < 2 ? 'disabled' : ''}>
+                      一键整理
+                    </button>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common">回收白装</button>
+                    <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic">回收白+蓝</button>
+                  </div>
+                `
+            }
           </div>
 
           <div>
@@ -749,6 +909,7 @@ export class ModalView {
   private renderItemInspector(
     item: EquipmentItem,
     isEquipped: boolean,
+    isStash: boolean,
     equippedInSlot: EquipmentItem | undefined,
     player: WorldState['player'],
   ): string {
@@ -820,25 +981,32 @@ export class ModalView {
           <button type="button" class="gothic-btn" data-action="unequip-slot" data-slot="${item.slot}">卸下装备</button>
         </div>
       `
-      : `
-        <div class="inspector-actions">
-          <button type="button" class="gothic-btn gothic-btn-primary" data-action="equip-item" data-item-id="${escapeHtml(item.id)}">穿戴装备</button>
-          <button
-            type="button"
-            class="gothic-btn ${item.locked ? 'gothic-btn-locked' : ''}"
-            data-action="toggle-lock"
-            data-item-id="${escapeHtml(item.id)}"
-            title="${item.locked ? '点击解除锁定' : '锁定装备以防误售与回收'}"
-          >${SVG_LOCK_MINI} ${item.locked ? '已锁定' : '锁定'}</button>
-          <button
-            type="button"
-            class="gothic-btn"
-            data-action="sell-item"
-            data-item-id="${escapeHtml(item.id)}"
-            ${item.locked ? 'disabled title="已锁定，无法出售"' : ''}
-          >出售 +${item.sellPrice}金</button>
-        </div>
-      `;
+      : isStash
+        ? `
+          <div class="inspector-actions">
+            <button type="button" class="gothic-btn gothic-btn-gold" data-action="withdraw-stash" data-item-id="${escapeHtml(item.id)}">取回随身背包</button>
+          </div>
+        `
+        : `
+          <div class="inspector-actions">
+            <button type="button" class="gothic-btn gothic-btn-primary" data-action="equip-item" data-item-id="${escapeHtml(item.id)}">穿戴装备</button>
+            <button type="button" class="gothic-btn gothic-btn-gold" data-action="deposit-stash" data-item-id="${escapeHtml(item.id)}" title="存入账号共享仓库，本账号下其他职业角色可直接取用">存共享库</button>
+            <button
+              type="button"
+              class="gothic-btn ${item.locked ? 'gothic-btn-locked' : ''}"
+              data-action="toggle-lock"
+              data-item-id="${escapeHtml(item.id)}"
+              title="${item.locked ? '点击解除锁定' : '锁定装备以防误售与回收'}"
+            >${SVG_LOCK_MINI} ${item.locked ? '已锁定' : '锁定'}</button>
+            <button
+              type="button"
+              class="gothic-btn"
+              data-action="sell-item"
+              data-item-id="${escapeHtml(item.id)}"
+              ${item.locked ? 'disabled title="已锁定，无法出售"' : ''}
+            >出售 +${item.sellPrice}金</button>
+          </div>
+        `;
 
     return `
       <div class="inspector-card">
@@ -2254,7 +2422,7 @@ export class ModalView {
   }
 
   /* --------------------------------------------------------------------------
-   * 11. Global Hero Leaderboard & Cloud Save Modal
+   * 11. Global Hero Leaderboard & Champion Build Inspection Modal
    * ------------------------------------------------------------------------ */
   private renderLeaderboardModal(state: WorldState): string {
     const acct = state.account;
@@ -2262,6 +2430,110 @@ export class ModalView {
     const syncedText = acct.cloudSyncedAt
       ? new Date(acct.cloudSyncedAt).toLocaleTimeString('zh-CN', { hour12: false })
       : '尚未同步';
+
+    const headerStatsHtml = isAuth
+      ? `<span>通行证 <strong style="color:var(--gold-bright)">${escapeHtml(acct.username ?? '')}</strong></span><span>最近云同步 ${syncedText}</span>`
+      : `<span>当前状态：<strong>${acct.status === 'offline' ? '离线单机' : '游客模式'}</strong></span>`;
+
+    // Champion Build Inspection Sub-view
+    if (state.inspectedHero) {
+      const hero = state.inspectedHero;
+      const cls = HERO_CLASSES[hero.classId];
+      const titleDef = hero.activeTitle
+        ? TITLE_DEFINITIONS.find((t) => t.id === hero.activeTitle)
+        : undefined;
+
+      const equipCardsHtml = EQUIP_SLOTS.map((slot) => {
+        const meta = SLOT_META[slot];
+        const it = hero.equipment[slot];
+        if (!it) {
+          return `
+            <div class="inspect-equip-card is-empty">
+              <div class="item-glyph-box">${meta.iconGlyph}</div>
+              <div class="inspect-equip-info">
+                <div class="inspect-equip-slot">${meta.label}</div>
+                <div class="inspect-equip-empty">未穿戴</div>
+              </div>
+            </div>
+          `;
+        }
+        const affixLine = it.affixes.map((a) => `${a.label}${formatAffixValue(a)}`).join(' · ');
+        return `
+          <div class="inspect-equip-card rarity-${it.rarity}">
+            <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">
+              ${meta.iconGlyph}
+              ${it.enhanceLevel > 0 ? `<span class="enhance-pill">+${it.enhanceLevel}</span>` : ''}
+            </div>
+            <div class="inspect-equip-info">
+              <div class="inspect-equip-head">
+                <span class="rarity-text-${it.rarity}" style="font-weight:700">${escapeHtml(it.name)}</span>
+                <span class="tabular-nums" style="font-size:11px; color:#ffd866">战力 ${it.powerScore}</span>
+              </div>
+              <div class="inspect-equip-slot">${meta.label} · Lv.${it.level}${it.setId ? ` · 【${ITEM_SETS[it.setId]?.name ?? ''}】` : ''}</div>
+              <div class="inspect-equip-affixes">${escapeHtml(affixLine || '基础属性装备')}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === hero.classId);
+      const investedNodes = classNodes.filter((n) => (hero.skillTree[n.id] ?? 0) > 0);
+      const skillChipsHtml =
+        investedNodes.length > 0
+          ? investedNodes
+              .map(
+                (n) => `
+                  <div class="inspect-skill-chip">
+                    <span class="inspect-skill-glyph">${escapeHtml(n.glyph)}</span>
+                    <div>
+                      <div class="inspect-skill-name">${escapeHtml(n.name)} <strong class="tabular-nums">(${hero.skillTree[n.id]}/${n.maxRank})</strong></div>
+                      <div class="inspect-skill-branch">${escapeHtml(n.branchName)} · T${n.tier}</div>
+                    </div>
+                  </div>
+                `,
+              )
+              .join('')
+          : `<div class="inspect-skill-empty">该英雄尚未点亮职业分支技能树节点。</div>`;
+
+      return this.wrapModal(
+        `英雄配装档案 — ${hero.heroName}`,
+        headerStatsHtml,
+        `
+          <div class="inspect-header-banner">
+            <div class="inspect-hero-left">
+              <div class="char-slot-glyph is-lg" style="color:${cls.accentColor}; border-color:${cls.accentColor}">${CLASS_GLYPHS[hero.classId]}</div>
+              <div>
+                <div class="inspect-hero-title">
+                  <span>${escapeHtml(hero.heroName)}</span>
+                  <span class="inspect-hero-class" style="color:${cls.accentColor}">${escapeHtml(cls.name)}</span>
+                  ${titleDef ? `<span class="inspect-hero-badge" style="color:${titleDef.color}">「${escapeHtml(titleDef.name)}」</span>` : ''}
+                </div>
+                <div class="inspect-hero-stats tabular-nums">
+                  <span>通行证：${escapeHtml(hero.username)}</span>
+                  <span>等级 Lv.${hero.level}</span>
+                  <span style="color:#ffd866">战力 ${hero.powerScore.toLocaleString()}</span>
+                  <span>最高秘境 ${hero.highestRiftTier > 0 ? `第 ${hero.highestRiftTier} 层` : '—'}</span>
+                  <span>击杀 ${hero.kills.toLocaleString()} / 首领 ${hero.bossKills}</span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-action="close-inspect">← 返回全服榜单</button>
+          </div>
+
+          <div class="inspect-layout">
+            <div>
+              <div class="section-heading"><span>神兵与穿戴装备 (7)</span></div>
+              <div class="inspect-equip-grid">${equipCardsHtml}</div>
+            </div>
+            <div>
+              <div class="section-heading"><span>职业技能树构筑 (${investedNodes.length} 项已点亮)</span></div>
+              <div class="inspect-skill-list">${skillChipsHtml}</div>
+            </div>
+          </div>
+        `,
+        'modal-window-lg',
+      );
+    }
 
     const rowsHtml =
       state.leaderboard.length > 0
@@ -2291,13 +2563,16 @@ export class ModalView {
                   <td class="tabular-nums">Lv.${entry.level}</td>
                   <td class="tabular-nums lb-power-col">${entry.powerScore.toLocaleString()}</td>
                   <td class="tabular-nums">${entry.highestRiftTier > 0 ? `第 ${entry.highestRiftTier} 层` : '—'}</td>
+                  <td>
+                    <button type="button" class="gothic-btn gothic-btn-sm" data-action="inspect-hero" data-username="${escapeHtml(entry.username)}">查看配装</button>
+                  </td>
                 </tr>
               `;
             })
             .join('')
         : `
           <tr>
-            <td colspan="7" class="lb-empty-cell">
+            <td colspan="8" class="lb-empty-cell">
               ${
                 acct.status === 'offline'
                   ? '当前处于本地单机模式，未连接到云端后端服务器。启动后端（pnpm start）即可启用全服英雄榜与云存档。'
@@ -2306,10 +2581,6 @@ export class ModalView {
             </td>
           </tr>
         `;
-
-    const headerStatsHtml = isAuth
-      ? `<span>通行证 <strong style="color:var(--gold-bright)">${escapeHtml(acct.username ?? '')}</strong></span><span>最近云同步 ${syncedText}</span>`
-      : `<span>当前状态：<strong>${acct.status === 'offline' ? '离线单机' : '游客模式'}</strong></span>`;
 
     return this.wrapModal(
       '全服圣域英雄排行榜',
@@ -2320,8 +2591,8 @@ export class ModalView {
           <div class="lb-toolbar-desc">
             ${
               isAuth
-                ? '你的角色等级、装备战力与深渊秘境最高层数会在保存时自动同步至后端数据库并参与全服排名。'
-                : '返回标题页登录或注册圣域通行证，即可将游戏数据云端持久化并登上全服英雄榜。'
+                ? '点击任意上榜英雄的「查看配装」即可偷师装备词条与技能树流派；你的最强角色会自动参与全服排名。'
+                : '返回标题页登录或注册圣域通行证，即可将多角色与共享仓库云端持久化并登上全服英雄榜。'
             }
           </div>
           <div class="lb-toolbar-actions">
@@ -2345,6 +2616,7 @@ export class ModalView {
                 <th>等级</th>
                 <th>综合战力</th>
                 <th>最高秘境</th>
+                <th>配装档案</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
@@ -2418,6 +2690,13 @@ export class ModalView {
       this.actions.equipItem(bagBtn.dataset.itemId);
       this.selectedInvId = null;
       this.forceRefresh();
+      return;
+    }
+    const stashBtn = target.closest('[data-action="select-stash"]') as HTMLElement | null;
+    if (stashBtn && stashBtn.dataset.itemId) {
+      this.actions.withdrawFromStash(stashBtn.dataset.itemId);
+      this.selectedInvId = null;
+      this.forceRefresh();
     }
   }
 
@@ -2451,7 +2730,127 @@ export class ModalView {
 
       case 'start-new': {
         const cleanName = this.heroName.trim() || '暗影行者';
-        this.actions.startNewGame(this.selectedClass, cleanName);
+        const targetSlot = actionEl.dataset.slotId;
+        this.confirmDeleteSlotId = null;
+        if (targetSlot) {
+          this.actions.createCharacterInSlot(targetSlot, this.selectedClass, cleanName);
+        } else {
+          this.actions.startNewGame(this.selectedClass, cleanName);
+        }
+        break;
+      }
+
+      case 'pick-create-slot': {
+        const slotId = actionEl.dataset.slotId;
+        if (slotId) {
+          this.targetCreateSlotId = slotId;
+          this.confirmDeleteSlotId = null;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'play-slot': {
+        const slotId = actionEl.dataset.slotId;
+        if (slotId) {
+          this.confirmDeleteSlotId = null;
+          this.actions.selectCharacterSlot(slotId);
+        }
+        break;
+      }
+
+      case 'ask-delete-slot': {
+        const slotId = actionEl.dataset.slotId;
+        if (slotId) {
+          this.confirmDeleteSlotId = slotId;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'cancel-delete-slot': {
+        this.confirmDeleteSlotId = null;
+        this.forceRefresh();
+        break;
+      }
+
+      case 'confirm-delete-slot': {
+        const slotId = actionEl.dataset.slotId;
+        if (slotId) {
+          this.actions.deleteCharacterSlot(slotId);
+          this.confirmDeleteSlotId = null;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'inv-tab': {
+        const tab = actionEl.dataset.tab as 'bag' | 'stash' | undefined;
+        if (tab && tab !== this.invTab) {
+          this.invTab = tab;
+          this.selectedInvId = null;
+          this.selectedInvSource = tab === 'stash' ? 'stash' : 'bag';
+          this.feedback = null;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'select-stash': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          this.selectedInvSource = 'stash';
+          this.selectedInvId = id;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'deposit-stash': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          const ok = this.actions.depositToStash(id);
+          if (ok) {
+            this.selectedInvId = null;
+            this.setFeedback(true, '已存入账号共享仓库，切换任意角色即可取用！');
+          } else {
+            this.setFeedback(false, `账号共享仓库已满（上限 ${SHARED_STASH_CAPACITY} 格）。`);
+          }
+        }
+        break;
+      }
+
+      case 'withdraw-stash': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          const ok = this.actions.withdrawFromStash(id);
+          if (ok) {
+            this.selectedInvId = null;
+            this.setFeedback(true, '已从共享仓库取回至随身背包！');
+          } else {
+            this.setFeedback(false, '随身背包已满，无法取出该装备。');
+          }
+        }
+        break;
+      }
+
+      case 'inspect-hero': {
+        const username = actionEl.dataset.username;
+        if (username) {
+          void this.actions.inspectLeaderboardHero(username).then((profile) => {
+            if (!profile) {
+              this.setFeedback(false, '暂无法加载该英雄的配装档案。');
+            } else {
+              this.forceRefresh();
+            }
+          });
+        }
+        break;
+      }
+
+      case 'close-inspect': {
+        this.actions.clearInspectedHero();
+        this.forceRefresh();
         break;
       }
 

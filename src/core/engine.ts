@@ -5,12 +5,14 @@ import {
   HP_POTION_COST,
   INITIAL_NPCS,
   INVENTORY_CAPACITY,
+  MAX_CHARACTER_SLOTS,
   MAX_ENHANCE_LEVEL,
   MP_POTION_COST,
   QUEST_DEFINITIONS,
   RARITY_META,
   RARITY_ORDER,
   RIFT_ARENA,
+  SHARED_STASH_CAPACITY,
   SHRINE_META,
   SKILL_TREE_NODES,
   SKILL_TREE_RESET_COST,
@@ -29,6 +31,7 @@ import {
 import type {
   AccountState,
   ActiveModal,
+  CharacterSlotSummary,
   EnemyEntity,
   EquipSlot,
   EquipmentItem,
@@ -39,6 +42,7 @@ import type {
   ItemRarity,
   ItemSetId,
   LeaderboardEntry,
+  LeaderboardInspectProfile,
   PlayerSettings,
   PlayerState,
   PrimaryAttrKey,
@@ -47,6 +51,7 @@ import type {
   RiftState,
   SavePayload,
   SoundEvent,
+  StoredCharacterSlot,
   StoryState,
   TalentId,
   TitleId,
@@ -59,6 +64,7 @@ import {
   apiDeleteCloudSave,
   apiFetchLeaderboard,
   apiFetchMe,
+  apiInspectLeaderboardHero,
   apiLogin,
   apiLogout,
   apiPushSave,
@@ -307,6 +313,10 @@ export class GameEngine implements GameActions {
   private qaMode = false;
   private accountState: AccountState = createDefaultAccountState();
   private leaderboardCache: LeaderboardEntry[] = [];
+  private inspectedHero: LeaderboardInspectProfile | null = null;
+  private roster: Record<string, StoredCharacterSlot> = {};
+  private sharedStash: EquipmentItem[] = [];
+  private activeSlotId: string | null = null;
   private cloudSaveEnvelope: CloudSaveEnvelope | null = null;
   private cloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private overworldSnapshot: {
@@ -318,6 +328,7 @@ export class GameEngine implements GameActions {
 
   constructor() {
     this.muted = this.loadMuteFlag();
+    this.hydrateVaultFromLocalStorage();
     this.state = this.createWorldState('warrior', false);
   }
 
@@ -350,6 +361,10 @@ export class GameEngine implements GameActions {
       story: createInitialStory(),
       account: { ...this.accountState },
       leaderboard: [...this.leaderboardCache],
+      inspectedHero: this.inspectedHero,
+      activeSlotId: this.activeSlotId,
+      characterSlots: this.computeCharacterSlotSummaries(),
+      sharedStash: [...this.sharedStash],
       player,
       enemies,
       summons: [],
@@ -394,12 +409,122 @@ export class GameEngine implements GameActions {
     return copy;
   }
 
+  private computeCharacterSlotSummaries(): CharacterSlotSummary[] {
+    const slotIds = Array.from({ length: MAX_CHARACTER_SLOTS }, (_, i) => `slot_${i + 1}`);
+    const list: CharacterSlotSummary[] = [];
+    for (const id of slotIds) {
+      const entry = this.roster[id];
+      if (!entry?.payload?.player) continue;
+      const p = entry.payload.player;
+      const rawClass = p.classId as string;
+      const cls: HeroClassId =
+        rawClass === 'warrior' || rawClass === 'mage' || rawClass === 'summoner'
+          ? rawClass
+          : 'summoner';
+      list.push({
+        slotId: id,
+        heroName: p.name || HERO_CLASSES[cls].name,
+        classId: cls,
+        level: Math.max(1, Math.round(p.level || 1)),
+        powerScore: Math.max(0, Math.round(entry.powerScore || 0)),
+        highestRiftTier: Math.max(0, Math.round(p.highestRiftTier || 0)),
+        zone: getZoneAt(p.x ?? SANCTUARY_SPAWN_X, p.y ?? SANCTUARY_SPAWN_Y),
+        updatedAt: entry.updatedAt || entry.payload.savedAt || Date.now(),
+      });
+    }
+    return list;
+  }
+
+  private findFirstFreeSlotId(): string {
+    for (let i = 1; i <= MAX_CHARACTER_SLOTS; i++) {
+      const id = `slot_${i}`;
+      if (!this.roster[id]) return id;
+    }
+    return 'slot_1';
+  }
+
+  private hydrateVaultFromPayload(parsed: Partial<SavePayload> | null): void {
+    if (!parsed || parsed.version !== 1) return;
+    if (Array.isArray(parsed.sharedStash)) {
+      this.sharedStash = parsed.sharedStash.slice(0, SHARED_STASH_CAPACITY);
+    }
+    if (parsed.roster && typeof parsed.roster === 'object' && Object.keys(parsed.roster).length > 0) {
+      const nextRoster: Record<string, StoredCharacterSlot> = {};
+      for (const [k, v] of Object.entries(parsed.roster)) {
+        if (v?.payload?.player) {
+          nextRoster[k] = {
+            slotId: k,
+            payload: v.payload,
+            powerScore: typeof v.powerScore === 'number' ? v.powerScore : 0,
+            updatedAt: typeof v.updatedAt === 'number' ? v.updatedAt : (v.payload.savedAt ?? Date.now()),
+          };
+        }
+      }
+      this.roster = nextRoster;
+      const preferred = parsed.slotId && this.roster[parsed.slotId] ? parsed.slotId : Object.keys(this.roster)[0] ?? null;
+      this.activeSlotId = preferred;
+      return;
+    }
+    // Backwards-compatible migration from V1/V2 single-hero save payload into slot_1
+    if (parsed.player) {
+      const p = parsed.player;
+      const rawClass = p.classId as string;
+      const cls: HeroClassId = rawClass === 'ranger' ? 'summoner' : (rawClass as HeroClassId);
+      const safeCls: HeroClassId = cls in HERO_CLASSES ? cls : 'warrior';
+      const stats = computePlayerStats({
+        classId: safeCls,
+        level: p.level ?? 1,
+        attrs: p.attrs ?? HERO_CLASSES[safeCls].baseStats,
+        equipment: p.equipment ?? {},
+        activeBuffs: p.activeBuffs ?? [],
+        talents: p.talents ?? {},
+        skillTree: p.skillTree ?? {},
+        activeTitle: p.activeTitle ?? null,
+      });
+      const slotId = parsed.slotId || 'slot_1';
+      this.roster = {
+        [slotId]: {
+          slotId,
+          payload: {
+            version: 1,
+            savedAt: parsed.savedAt ?? Date.now(),
+            slotId,
+            player: p,
+            quests: Array.isArray(parsed.quests) ? parsed.quests : createInitialQuests(),
+            story: parsed.story,
+          },
+          powerScore: stats.powerScore,
+          updatedAt: parsed.savedAt ?? Date.now(),
+        },
+      };
+      this.activeSlotId = slotId;
+    }
+  }
+
+  private hydrateVaultFromLocalStorage(): void {
+    try {
+      const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<SavePayload>;
+      this.hydrateVaultFromPayload(parsed);
+    } catch {
+      // ignore corrupted storage
+    }
+  }
+
   private syncAccountIntoState(): void {
     this.state.account = { ...this.accountState };
     this.state.leaderboard = [...this.leaderboardCache];
+    this.state.inspectedHero = this.inspectedHero;
+    this.state.activeSlotId = this.activeSlotId;
+    this.state.characterSlots = this.computeCharacterSlotSummaries();
+    this.state.sharedStash = [...this.sharedStash];
   }
 
   private buildSavePayload(): SavePayload {
+    const slotId = this.activeSlotId || this.findFirstFreeSlotId();
+    this.activeSlotId = slotId;
+    const now = Date.now();
     const {
       stats: _stats,
       hitFlash: _hitFlash,
@@ -411,12 +536,26 @@ export class GameEngine implements GameActions {
       ...persistedPlayer
     } = this.state.player;
 
-    return {
+    const singleHeroPayload: Omit<SavePayload, 'roster' | 'sharedStash'> = {
       version: 1,
-      savedAt: Date.now(),
+      savedAt: now,
+      slotId,
       player: persistedPlayer,
       quests: this.state.quests,
       story: this.state.story,
+    };
+
+    this.roster[slotId] = {
+      slotId,
+      payload: singleHeroPayload,
+      powerScore: this.state.player.stats.powerScore,
+      updatedAt: now,
+    };
+
+    return {
+      ...singleHeroPayload,
+      sharedStash: [...this.sharedStash],
+      roster: { ...this.roster },
     };
   }
 
@@ -426,6 +565,10 @@ export class GameEngine implements GameActions {
     this.accountState.cloudSaveSummary = envelope?.summary ? { ...envelope.summary } : null;
     this.accountState.cloudSyncedAt = envelope?.updatedAt ?? null;
     if (envelope?.payload) {
+      this.roster = {};
+      this.sharedStash = [];
+      this.activeSlotId = null;
+      this.hydrateVaultFromPayload(envelope.payload);
       try {
         getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(envelope.payload));
       } catch {
@@ -552,6 +695,14 @@ export class GameEngine implements GameActions {
     }
     await apiLogout();
     this.cloudSaveEnvelope = null;
+    this.roster = {};
+    this.sharedStash = [];
+    this.activeSlotId = null;
+    try {
+      getStorageAdapter().removeItem(SAVE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     this.accountState = createDefaultAccountState();
     this.syncAccountIntoState();
   }
@@ -607,11 +758,24 @@ export class GameEngine implements GameActions {
     return entries;
   }
 
+  public async inspectLeaderboardHero(username: string): Promise<LeaderboardInspectProfile | null> {
+    const profile = await apiInspectLeaderboardHero(username);
+    this.inspectedHero = profile;
+    this.syncAccountIntoState();
+    return profile;
+  }
+
+  public clearInspectedHero(): void {
+    this.inspectedHero = null;
+    this.syncAccountIntoState();
+  }
+
   public saveGame(): void {
     if (!this.state.started || this.qaMode) return;
     try {
       const payload = this.buildSavePayload();
       getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      this.syncAccountIntoState();
       this.scheduleCloudSync();
     } catch {
       // Ignore storage quota or serialization errors safely
@@ -619,6 +783,9 @@ export class GameEngine implements GameActions {
   }
 
   public hasSavedGame(): boolean {
+    if (Object.keys(this.roster).length > 0) {
+      return true;
+    }
     if (this.accountState.status === 'authenticated' && this.cloudSaveEnvelope?.payload) {
       return true;
     }
@@ -632,8 +799,9 @@ export class GameEngine implements GameActions {
     }
   }
 
-  public startNewGame(classId: HeroClassId, heroName?: string): void {
+  public createCharacterInSlot(slotId: string, classId: HeroClassId, heroName?: string): void {
     this.qaMode = false;
+    this.activeSlotId = slotId;
     this.state = this.createWorldState(classId, true, heroName);
     this.autosaveTimer = 0;
     pushNotice(
@@ -647,7 +815,123 @@ export class GameEngine implements GameActions {
     }
   }
 
+  public startNewGame(classId: HeroClassId, heroName?: string): void {
+    const slotId = this.findFirstFreeSlotId();
+    this.createCharacterInSlot(slotId, classId, heroName);
+  }
+
+  public selectCharacterSlot(slotId: string): boolean {
+    const slot = this.roster[slotId];
+    if (!slot?.payload?.player) return false;
+    this.activeSlotId = slotId;
+    return this.loadSingleHeroPayload(slot.payload);
+  }
+
+  public deleteCharacterSlot(slotId: string): boolean {
+    if (!this.roster[slotId]) return false;
+    delete this.roster[slotId];
+    const remainingIds = Object.keys(this.roster);
+    this.activeSlotId = remainingIds[0] ?? null;
+
+    if (remainingIds.length === 0) {
+      try {
+        getStorageAdapter().removeItem(SAVE_STORAGE_KEY);
+      } catch {
+        // Ignore
+      }
+      if (this.accountState.status === 'authenticated') {
+        this.cloudSaveEnvelope = null;
+        this.accountState.hasCloudSave = false;
+        this.accountState.cloudSaveSummary = null;
+        this.accountState.cloudSyncedAt = null;
+        void apiDeleteCloudSave();
+      }
+    } else {
+      const nextLead = this.roster[remainingIds[0]];
+      const bundle: SavePayload = {
+        ...nextLead.payload,
+        sharedStash: [...this.sharedStash],
+        roster: { ...this.roster },
+      };
+      try {
+        getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(bundle));
+      } catch {
+        // Ignore
+      }
+      if (this.accountState.status === 'authenticated') {
+        void apiPushSave(bundle, nextLead.powerScore, false).then((res) => {
+          if (res.ok) {
+            this.cloudSaveEnvelope = {
+              payload: bundle,
+              summary: res.summary ?? this.accountState.cloudSaveSummary!,
+              updatedAt: res.updatedAt ?? Date.now(),
+            };
+            this.accountState.cloudSaveSummary = res.summary ?? this.accountState.cloudSaveSummary;
+            this.accountState.cloudSyncedAt = res.updatedAt ?? Date.now();
+            this.syncAccountIntoState();
+          }
+        });
+      }
+    }
+
+    this.syncAccountIntoState();
+    return true;
+  }
+
+  public returnToCharacterSelect(): void {
+    if (this.state.started && !this.qaMode) {
+      this.saveGame();
+      if (this.accountState.status === 'authenticated') {
+        void this.syncCloudSaveNow(false);
+      }
+    }
+    this.state.started = false;
+    this.state.activeModal = 'none';
+    this.syncAccountIntoState();
+  }
+
+  public depositToStash(itemId: string): boolean {
+    const player = this.state.player;
+    const idx = player.inventory.findIndex((it) => it.id === itemId);
+    if (idx === -1) return false;
+    if (this.sharedStash.length >= SHARED_STASH_CAPACITY) {
+      pushNotice(this.state, `账号共享仓库已满（上限 ${SHARED_STASH_CAPACITY} 格）！`, 'danger');
+      return false;
+    }
+    const [item] = player.inventory.splice(idx, 1);
+    this.sharedStash.push(item);
+    this.state.sharedStash = [...this.sharedStash];
+    pushSound(this.state, 'loot_coin');
+    pushNotice(this.state, `已将「${item.name}」存入账号共享仓库，本账号下所有角色均可取用！`, 'gold');
+    this.saveGame();
+    return true;
+  }
+
+  public withdrawFromStash(itemId: string): boolean {
+    const player = this.state.player;
+    const idx = this.sharedStash.findIndex((it) => it.id === itemId);
+    if (idx === -1) return false;
+    if (player.inventory.length >= INVENTORY_CAPACITY) {
+      pushNotice(this.state, '随身背包已满，请先清理背包空间再取出装备！', 'danger');
+      return false;
+    }
+    const [item] = this.sharedStash.splice(idx, 1);
+    player.inventory.push(item);
+    this.state.sharedStash = [...this.sharedStash];
+    pushSound(this.state, 'enhance_ok');
+    pushNotice(this.state, `已从共享仓库取出「${item.name}」放入背包！`, 'info');
+    this.saveGame();
+    return true;
+  }
+
   public continueSavedGame(): boolean {
+    if (this.activeSlotId && this.roster[this.activeSlotId]) {
+      return this.selectCharacterSlot(this.activeSlotId);
+    }
+    const firstSlotId = Object.keys(this.roster)[0];
+    if (firstSlotId) {
+      return this.selectCharacterSlot(firstSlotId);
+    }
     try {
       this.qaMode = false;
       let parsed: Partial<SavePayload> | null = null;
@@ -658,6 +942,19 @@ export class GameEngine implements GameActions {
         if (!raw) return false;
         parsed = JSON.parse(raw) as Partial<SavePayload>;
       }
+      if (!parsed || parsed.version !== 1 || !parsed.player) {
+        return false;
+      }
+      this.hydrateVaultFromPayload(parsed);
+      return this.loadSingleHeroPayload(parsed);
+    } catch {
+      return false;
+    }
+  }
+
+  private loadSingleHeroPayload(parsed: Partial<SavePayload>): boolean {
+    try {
+      this.qaMode = false;
       if (!parsed || parsed.version !== 1 || !parsed.player) {
         return false;
       }
@@ -812,6 +1109,9 @@ export class GameEngine implements GameActions {
       clearTimeout(this.cloudSyncTimer);
       this.cloudSyncTimer = null;
     }
+    this.roster = {};
+    this.sharedStash = [];
+    this.activeSlotId = null;
     if (this.accountState.status === 'authenticated') {
       this.cloudSaveEnvelope = null;
       this.accountState.hasCloudSave = false;
