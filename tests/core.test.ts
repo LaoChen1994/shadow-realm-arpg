@@ -1711,3 +1711,34 @@ describe('V3-M3: MU 3-Tier Wing Forging & Demon Square 5-Wave Survival', () => {
     expect(st.loots.some((l) => l.kind === 'gem' && l.gemKind === 'shadow_rune')).toBe(true);
   });
 });
+
+describe('V4-M1: Skill Tree Build Code Export & Import', () => {
+  it('exports and re-imports valid class build codes while rejecting mismatched class codes', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('summoner', '流派大师');
+    const st = engine.getState();
+    st.player.unspentSkillPoints = 6;
+    expect(engine.upgradeSkillNode('s_legion_1')).toBe(true);
+    expect(engine.upgradeSkillNode('s_legion_1')).toBe(true);
+    expect(engine.upgradeSkillNode('s_legion_2')).toBe(true);
+
+    const code = engine.exportSkillBuildCode();
+    expect(code).toBe('SRB1:summoner:s_legion_1=2,s_legion_2=1');
+
+    // Reset and re-import on fresh Summoner
+    const fresh = new GameEngine();
+    fresh.startNewGame('summoner', '抄作业玩家');
+    fresh.getState().player.unspentSkillPoints = 5;
+    const okRes = fresh.importSkillBuildCode(code);
+    expect(okRes.ok).toBe(true);
+    expect(fresh.getState().player.skillTree.s_legion_1).toBe(2);
+    expect(fresh.getState().player.skillTree.s_legion_2).toBe(1);
+    expect(fresh.getState().player.unspentSkillPoints).toBe(2);
+
+    // Reject importing Summoner build code on Warrior
+    const war = new GameEngine();
+    war.startNewGame('warrior', '狂战');
+    const badRes = war.importSkillBuildCode(code);
+    expect(badRes.ok).toBe(false);
+  });
+});

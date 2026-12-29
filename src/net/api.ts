@@ -1,7 +1,9 @@
 import type {
   CloudSaveSummary,
+  EquipmentItem,
   LeaderboardEntry,
   LeaderboardInspectProfile,
+  MarketListing,
   SavePayload,
 } from '../shared/types.ts';
 
@@ -191,4 +193,88 @@ export async function apiInspectLeaderboardHero(
     return null;
   }
   return res.data.profile;
+}
+
+export async function apiFetchMarket(): Promise<{ listings: MarketListing[]; pendingGold: number }> {
+  const res = await apiFetch<{ ok: boolean; listings?: MarketListing[]; pendingGold?: number }>(
+    '/api/market',
+    { method: 'GET' },
+  );
+  if (!res.ok || !res.data?.ok) {
+    return { listings: [], pendingGold: 0 };
+  }
+  return {
+    listings: Array.isArray(res.data.listings) ? res.data.listings : [],
+    pendingGold: typeof res.data.pendingGold === 'number' ? res.data.pendingGold : 0,
+  };
+}
+
+export async function apiCreateMarketListing(
+  item: EquipmentItem,
+  price: number,
+  heroName: string,
+): Promise<{ ok: boolean; listing?: MarketListing; error?: string }> {
+  const res = await apiFetch<{ ok: boolean; listing?: MarketListing; error?: string }>(
+    '/api/market/list',
+    {
+      method: 'POST',
+      body: JSON.stringify({ item, price, heroName }),
+    },
+  );
+  if (res.networkError) {
+    return { ok: false, error: '未连接云端后端服务器，无法使用全服拍卖行' };
+  }
+  if (!res.ok || !res.data?.ok || !res.data.listing) {
+    return { ok: false, error: res.data?.error || '上架失败，请稍后重试' };
+  }
+  return { ok: true, listing: res.data.listing };
+}
+
+export async function apiBuyMarketListing(
+  listingId: string,
+): Promise<{ ok: boolean; listing?: MarketListing; error?: string }> {
+  const res = await apiFetch<{ ok: boolean; listing?: MarketListing; error?: string }>(
+    '/api/market/buy',
+    {
+      method: 'POST',
+      body: JSON.stringify({ listingId }),
+    },
+  );
+  if (res.networkError) {
+    return { ok: false, error: '未连接云端后端服务器' };
+  }
+  if (!res.ok || !res.data?.ok || !res.data.listing) {
+    return { ok: false, error: res.data?.error || '购买失败，可能已被抢购' };
+  }
+  return { ok: true, listing: res.data.listing };
+}
+
+export async function apiCancelMarketListing(
+  listingId: string,
+): Promise<{ ok: boolean; listing?: MarketListing; error?: string }> {
+  const res = await apiFetch<{ ok: boolean; listing?: MarketListing; error?: string }>(
+    '/api/market/cancel',
+    {
+      method: 'POST',
+      body: JSON.stringify({ listingId }),
+    },
+  );
+  if (res.networkError) {
+    return { ok: false, error: '未连接云端后端服务器' };
+  }
+  if (!res.ok || !res.data?.ok || !res.data.listing) {
+    return { ok: false, error: res.data?.error || '下架失败' };
+  }
+  return { ok: true, listing: res.data.listing };
+}
+
+export async function apiClaimMarketGold(): Promise<{ ok: boolean; amount: number; error?: string }> {
+  const res = await apiFetch<{ ok: boolean; amount?: number; error?: string }>(
+    '/api/market/claim-gold',
+    { method: 'POST' },
+  );
+  if (res.networkError || !res.ok || !res.data?.ok) {
+    return { ok: false, amount: 0, error: res.data?.error || '领取收益失败' };
+  }
+  return { ok: true, amount: res.data.amount ?? 0 };
 }

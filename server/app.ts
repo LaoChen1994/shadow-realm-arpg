@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import type { SavePayload } from '../src/shared/types.ts';
+import type { EquipmentItem, SavePayload } from '../src/shared/types.ts';
 import { GameDatabase } from './db.ts';
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -256,6 +256,87 @@ export function createGameServer(options: { dataDir: string; distDir?: string })
           ok: true,
           profile,
         });
+        return;
+      }
+
+      if (pathname === '/api/market' && method === 'GET') {
+        const session = db.resolveSession(getBearerToken(req));
+        const { listings, pendingGold } = db.getMarket(session?.userId ?? null);
+        sendJson(res, 200, { ok: true, listings, pendingGold });
+        return;
+      }
+
+      if (pathname === '/api/market/list' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录圣域通行证后再上架装备' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const item = body.item as Partial<EquipmentItem> | undefined;
+        const price = typeof body.price === 'number' ? body.price : 0;
+        const heroName = typeof body.heroName === 'string' ? body.heroName : session.username;
+        if (!item || !item.id || !item.name || !item.slot || !item.baseStat) {
+          sendJson(res, 400, { ok: false, error: '装备数据格式无效' });
+          return;
+        }
+        const result = db.createMarketListing(
+          session.userId,
+          session.username,
+          heroName,
+          item as EquipmentItem,
+          price,
+        );
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 201, { ok: true, listing: result.listing });
+        return;
+      }
+
+      if (pathname === '/api/market/buy' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录圣域通行证后再购买装备' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const listingId = typeof body.listingId === 'string' ? body.listingId : '';
+        const result = db.buyMarketListing(session.userId, listingId);
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 200, { ok: true, listing: result.listing });
+        return;
+      }
+
+      if (pathname === '/api/market/cancel' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录圣域通行证' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const listingId = typeof body.listingId === 'string' ? body.listingId : '';
+        const result = db.cancelMarketListing(session.userId, listingId);
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 200, { ok: true, listing: result.listing });
+        return;
+      }
+
+      if (pathname === '/api/market/claim-gold' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录圣域通行证' });
+          return;
+        }
+        const amount = db.claimMarketGold(session.userId);
+        sendJson(res, 200, { ok: true, amount });
         return;
       }
 

@@ -260,4 +260,97 @@ describe('Shadow Realm Backend Account & Cloud Save Server', () => {
     const missingRes = await fetch(`${srv.baseUrl}/api/leaderboard/no_such_hero/inspect`);
     expect(missingRes.status).toBe(404);
   });
+
+  it('runs full Auction House lifecycle: list, prevent self-buy, buy by 2nd player, prevent double-buy, claim gold proceeds', async () => {
+    const srv = await startTestServer();
+
+    const regSeller = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'seller_pro', password: 'password123' }),
+    });
+    const seller = (await regSeller.json()) as { token: string };
+
+    const regBuyer = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'buyer_rich', password: 'password123' }),
+    });
+    const buyer = (await regBuyer.json()) as { token: string };
+
+    const item = {
+      id: 'ah_leg_sword_1',
+      name: '拍卖传奇斩龙刃',
+      slot: 'weapon',
+      rarity: 'legendary',
+      level: 15,
+      enhanceLevel: 5,
+      baseStat: { stat: 'atk', label: '攻击力', value: 190 },
+      affixes: [{ stat: 'critRate', label: '暴击率', value: 12, isPercent: true }],
+      powerScore: 1120,
+      sellPrice: 600,
+      iconKey: 'weapon_legendary',
+    };
+
+    // 1. Seller lists item for 2500 gold
+    const listRes = await fetch(`${srv.baseUrl}/api/market/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${seller.token}` },
+      body: JSON.stringify({ item, price: 2500, heroName: '赤月铁商' }),
+    });
+    expect(listRes.status).toBe(201);
+    const listJson = (await listRes.json()) as { ok: boolean; listing: { id: string; price: number } };
+    expect(listJson.ok).toBe(true);
+    const listingId = listJson.listing.id;
+
+    // 2. Seller cannot buy own listing
+    const selfBuy = await fetch(`${srv.baseUrl}/api/market/buy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${seller.token}` },
+      body: JSON.stringify({ listingId }),
+    });
+    expect(selfBuy.status).toBe(400);
+
+    // 3. Buyer purchases listing atomically
+    const buyRes = await fetch(`${srv.baseUrl}/api/market/buy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyer.token}` },
+      body: JSON.stringify({ listingId }),
+    });
+    expect(buyRes.status).toBe(200);
+    const buyJson = (await buyRes.json()) as { ok: boolean; listing: { item: { name: string } } };
+    expect(buyJson.listing.item.name).toBe('拍卖传奇斩龙刃');
+
+    // 4. Double-buy rejected cleanly
+    const dupBuy = await fetch(`${srv.baseUrl}/api/market/buy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${buyer.token}` },
+      body: JSON.stringify({ listingId }),
+    });
+    expect(dupBuy.status).toBe(400);
+
+    // 5. Seller checks mailbox & claims 2500 gold
+    const mktRes = await fetch(`${srv.baseUrl}/api/market`, {
+      headers: { Authorization: `Bearer ${seller.token}` },
+    });
+    const mktJson = (await mktRes.json()) as { ok: boolean; pendingGold: number; listings: unknown[] };
+    expect(mktJson.pendingGold).toBe(2500);
+    expect(mktJson.listings.length).toBe(0);
+
+    const claimRes = await fetch(`${srv.baseUrl}/api/market/claim-gold`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${seller.token}` },
+    });
+    const claimJson = (await claimRes.json()) as { ok: boolean; amount: number };
+    expect(claimJson.ok).toBe(true);
+    expect(claimJson.amount).toBe(2500);
+
+    // Second claim yields 0
+    const claimAgain = await fetch(`${srv.baseUrl}/api/market/claim-gold`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${seller.token}` },
+    });
+    const claimAgainJson = (await claimAgain.json()) as { amount: number };
+    expect(claimAgainJson.amount).toBe(0);
+  });
 });

@@ -48,6 +48,7 @@ import type {
   ItemSetId,
   LeaderboardEntry,
   LeaderboardInspectProfile,
+  MarketListing,
   PlayerSettings,
   PlayerState,
   PrimaryAttrKey,
@@ -67,8 +68,13 @@ import type {
   ZoneId,
 } from '../shared/types.ts';
 import {
+  apiBuyMarketListing,
+  apiCancelMarketListing,
+  apiClaimMarketGold,
+  apiCreateMarketListing,
   apiDeleteCloudSave,
   apiFetchLeaderboard,
+  apiFetchMarket,
   apiFetchMe,
   apiInspectLeaderboardHero,
   apiLogin,
@@ -327,6 +333,8 @@ export class GameEngine implements GameActions {
   private accountState: AccountState = createDefaultAccountState();
   private leaderboardCache: LeaderboardEntry[] = [];
   private inspectedHero: LeaderboardInspectProfile | null = null;
+  private marketListingsCache: MarketListing[] = [];
+  private marketPendingGoldCache = 0;
   private roster: Record<string, StoredCharacterSlot> = {};
   private sharedStash: EquipmentItem[] = [];
   private activeSlotId: string | null = null;
@@ -375,6 +383,8 @@ export class GameEngine implements GameActions {
       account: { ...this.accountState },
       leaderboard: [...this.leaderboardCache],
       inspectedHero: this.inspectedHero,
+      marketListings: [...this.marketListingsCache],
+      marketPendingGold: this.marketPendingGoldCache,
       activeSlotId: this.activeSlotId,
       characterSlots: this.computeCharacterSlotSummaries(),
       sharedStash: [...this.sharedStash],
@@ -529,6 +539,8 @@ export class GameEngine implements GameActions {
     this.state.account = { ...this.accountState };
     this.state.leaderboard = [...this.leaderboardCache];
     this.state.inspectedHero = this.inspectedHero;
+    this.state.marketListings = [...this.marketListingsCache];
+    this.state.marketPendingGold = this.marketPendingGoldCache;
     this.state.activeSlotId = this.activeSlotId;
     this.state.characterSlots = this.computeCharacterSlotSummaries();
     this.state.sharedStash = [...this.sharedStash];
@@ -781,6 +793,116 @@ export class GameEngine implements GameActions {
   public clearInspectedHero(): void {
     this.inspectedHero = null;
     this.syncAccountIntoState();
+  }
+
+  public async refreshMarket(): Promise<void> {
+    const res = await apiFetchMarket();
+    this.marketListingsCache = res.listings;
+    this.marketPendingGoldCache = res.pendingGold;
+    this.syncAccountIntoState();
+  }
+
+  public async listItemOnMarket(
+    itemId: string,
+    price: number,
+  ): Promise<{ ok: boolean; message: string }> {
+    if (this.accountState.status !== 'authenticated') {
+      return { ok: false, message: '请先登录圣域通行证后再使用全服拍卖行！' };
+    }
+    const player = this.state.player;
+    const idx = player.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) {
+      return { ok: false, message: '未在随身背包中找到该装备。' };
+    }
+    const item = player.inventory[idx];
+    if (item.locked) {
+      return { ok: false, message: '该装备已锁定，请先解锁后再上架寄售。' };
+    }
+    const res = await apiCreateMarketListing(item, price, player.name);
+    if (!res.ok || !res.listing) {
+      return { ok: false, message: res.error ?? '上架失败，请稍后重试。' };
+    }
+    player.inventory.splice(idx, 1);
+    pushSound(this.state, 'loot_coin');
+    pushNotice(
+      this.state,
+      `已将「${item.name}」以 ${res.listing.price.toLocaleString()} 金币上架至全服拍卖行！`,
+      'gold',
+    );
+    this.saveGame();
+    await this.syncCloudSaveNow(false);
+    await this.refreshMarket();
+    return { ok: true, message: `「${item.name}」已成功上架寄售（一口价 ${res.listing.price.toLocaleString()} 金）！` };
+  }
+
+  public async buyMarketListing(listingId: string): Promise<{ ok: boolean; message: string }> {
+    if (this.accountState.status !== 'authenticated') {
+      return { ok: false, message: '请先登录圣域通行证后再购买拍卖行装备！' };
+    }
+    const player = this.state.player;
+    const target = this.marketListingsCache.find((l) => l.id === listingId);
+    if (!target) {
+      await this.refreshMarket();
+      return { ok: false, message: '该商品信息已变更，已自动刷新拍卖行。' };
+    }
+    if (player.inventory.length >= INVENTORY_CAPACITY) {
+      return { ok: false, message: '随身背包已满，请先腾出空格再购买！' };
+    }
+    if (player.gold < target.price) {
+      return { ok: false, message: `金币不足！购买该装备需要 ${target.price.toLocaleString()} 金币。` };
+    }
+    const res = await apiBuyMarketListing(listingId);
+    if (!res.ok || !res.listing) {
+      await this.refreshMarket();
+      return { ok: false, message: res.error ?? '购买失败，可能已被其他勇者拍走。' };
+    }
+    player.gold -= res.listing.price;
+    player.inventory.push(res.listing.item);
+    pushSound(this.state, res.listing.item.rarity === 'legendary' ? 'loot_legendary' : 'loot_rare');
+    pushNotice(
+      this.state,
+      `成交！花费 ${res.listing.price.toLocaleString()} 金币购得「${res.listing.item.name}」并已放入背包！`,
+      'legendary',
+    );
+    this.saveGame();
+    await this.syncCloudSaveNow(false);
+    await this.refreshMarket();
+    return { ok: true, message: `成功购入「${res.listing.item.name}」，已放入随身背包！` };
+  }
+
+  public async cancelMarketListing(listingId: string): Promise<{ ok: boolean; message: string }> {
+    const player = this.state.player;
+    if (player.inventory.length >= INVENTORY_CAPACITY) {
+      return { ok: false, message: '随身背包已满，请先留出 1 个空格再下架取回！' };
+    }
+    const res = await apiCancelMarketListing(listingId);
+    if (!res.ok || !res.listing) {
+      await this.refreshMarket();
+      return { ok: false, message: res.error ?? '下架失败，该装备可能已售出。' };
+    }
+    player.inventory.push(res.listing.item);
+    pushSound(this.state, 'loot_coin');
+    this.saveGame();
+    await this.syncCloudSaveNow(false);
+    await this.refreshMarket();
+    return { ok: true, message: `已下架「${res.listing.item.name}」并退回至随身背包。` };
+  }
+
+  public async claimMarketGold(): Promise<{ ok: boolean; amount: number; message: string }> {
+    const res = await apiClaimMarketGold();
+    if (!res.ok || res.amount <= 0) {
+      await this.refreshMarket();
+      return { ok: false, amount: 0, message: res.error ?? '当前暂无可领取的拍卖收益。' };
+    }
+    this.state.player.gold += res.amount;
+    this.marketPendingGoldCache = 0;
+    this.syncAccountIntoState();
+    pushSound(this.state, 'loot_coin');
+    pushNotice(this.state, `成功领取全服拍卖行售出收益 +${res.amount.toLocaleString()} 金币！`, 'gold');
+    this.saveGame();
+    await this.syncCloudSaveNow(false);
+    await this.refreshMarket();
+    return { ok: true, amount: res.amount, message: `成功领取拍卖收益 +${res.amount.toLocaleString()} 金币！` };
   }
 
   public saveGame(): void {
@@ -1926,6 +2048,78 @@ export class GameEngine implements GameActions {
     );
     this.saveGame();
     return true;
+  }
+
+  public exportSkillBuildCode(): string {
+    const player = this.state.player;
+    const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === player.classId);
+    const parts: string[] = [];
+    for (const node of classNodes) {
+      const rank = player.skillTree[node.id] ?? 0;
+      if (rank > 0) {
+        parts.push(`${node.id}=${rank}`);
+      }
+    }
+    return `SRB1:${player.classId}:${parts.join(',')}`;
+  }
+
+  public importSkillBuildCode(rawCode: string): { ok: boolean; message: string } {
+    const trimmed = rawCode.trim();
+    const match = trimmed.match(/^SRB1:(warrior|mage|summoner):([a-zA-Z0-9_=,]*)$/);
+    if (!match) {
+      return { ok: false, message: '流派码格式无效！示例：SRB1:summoner:s_legion_1=3,s_legion_2=2' };
+    }
+    const targetClass = match[1] as HeroClassId;
+    const player = this.state.player;
+    if (targetClass !== player.classId) {
+      return {
+        ok: false,
+        message: `该流派码适用于「${HERO_CLASSES[targetClass].name}」，与当前职业不符！`,
+      };
+    }
+
+    const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === player.classId);
+    const nodeMap = new Map(classNodes.map((n) => [n.id, n]));
+    const requested = new Map<string, number>();
+    const rawEntries = match[2] ? match[2].split(',').filter(Boolean) : [];
+    for (const entry of rawEntries) {
+      const [id, rankStr] = entry.split('=');
+      const node = nodeMap.get(id);
+      const rank = Number(rankStr);
+      if (node && Number.isInteger(rank) && rank > 0) {
+        requested.set(id, Math.min(node.maxRank, rank));
+      }
+    }
+
+    // Refund currently invested points and re-apply in tier order (1 -> 2 -> 3)
+    let totalPool = player.unspentSkillPoints;
+    for (const node of classNodes) {
+      totalPool += player.skillTree[node.id] ?? 0;
+    }
+
+    const nextTree: Record<string, number> = {};
+    let appliedPoints = 0;
+    const orderedNodes = [...classNodes].sort((a, b) => a.tier - b.tier);
+    for (const node of orderedNodes) {
+      const want = requested.get(node.id) ?? 0;
+      if (want <= 0 || totalPool <= 0) continue;
+      if (node.requires && (nextTree[node.requires] ?? 0) < 1) continue;
+      const spend = Math.min(want, node.maxRank, totalPool);
+      if (spend > 0) {
+        nextTree[node.id] = spend;
+        totalPool -= spend;
+        appliedPoints += spend;
+      }
+    }
+
+    player.skillTree = nextTree;
+    player.unspentSkillPoints = totalPool;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'enhance_ok');
+    const msg = `流派码导入成功！已套用 ${appliedPoints} 点技能配置（剩余可用 ${totalPool} 点）。`;
+    pushNotice(this.state, msg, 'gold');
+    this.saveGame();
+    return { ok: true, message: msg };
   }
 
   public openStoryDialog(): void {

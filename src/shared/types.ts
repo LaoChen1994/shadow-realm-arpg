@@ -566,7 +566,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market';
 
 export interface CloudSaveSummary {
   heroName: string;
@@ -634,6 +634,16 @@ export interface LeaderboardInspectProfile {
   updatedAt: number;
 }
 
+export interface MarketListing {
+  id: string;
+  sellerUserId: string;
+  sellerUsername: string;
+  sellerHeroName: string;
+  item: EquipmentItem;
+  price: number;
+  createdAt: number;
+}
+
 export interface WorldState {
   started: boolean;
   time: number;
@@ -645,6 +655,8 @@ export interface WorldState {
   account: AccountState;
   leaderboard: LeaderboardEntry[];
   inspectedHero: LeaderboardInspectProfile | null;
+  marketListings: MarketListing[];
+  marketPendingGold: number;
   activeSlotId: string | null;
   characterSlots: CharacterSlotSummary[];
   sharedStash: EquipmentItem[];
@@ -724,6 +736,8 @@ export interface GameActions {
   resetTalents: () => boolean;
   upgradeSkillNode: (nodeId: string) => boolean;
   resetSkillTree: () => boolean;
+  exportSkillBuildCode: () => string;
+  importSkillBuildCode: (code: string) => { ok: boolean; message: string };
   openStoryDialog: () => void;
   advanceStory: () => boolean;
   equipTitle: (titleId: TitleId | null) => boolean;
@@ -741,6 +755,11 @@ export interface GameActions {
   refreshLeaderboard: () => Promise<LeaderboardEntry[]>;
   inspectLeaderboardHero: (username: string) => Promise<LeaderboardInspectProfile | null>;
   clearInspectedHero: () => void;
+  refreshMarket: () => Promise<void>;
+  listItemOnMarket: (itemId: string, price: number) => Promise<{ ok: boolean; message: string }>;
+  buyMarketListing: (listingId: string) => Promise<{ ok: boolean; message: string }>;
+  cancelMarketListing: (listingId: string) => Promise<{ ok: boolean; message: string }>;
+  claimMarketGold: () => Promise<{ ok: boolean; amount: number; message: string }>;
   selectCharacterSlot: (slotId: string) => boolean;
   createCharacterInSlot: (slotId: string, classId: HeroClassId, heroName?: string) => void;
   deleteCharacterSlot: (slotId: string) => boolean;

@@ -127,6 +127,11 @@ function bootstrap(): void {
       sound.unlock();
       return engine.resetSkillTree();
     },
+    exportSkillBuildCode: () => engine.exportSkillBuildCode(),
+    importSkillBuildCode: (code) => {
+      sound.unlock();
+      return engine.importSkillBuildCode(code);
+    },
     openStoryDialog: () => {
       sound.unlock();
       engine.openStoryDialog();
@@ -171,6 +176,23 @@ function bootstrap(): void {
     refreshLeaderboard: () => engine.refreshLeaderboard(),
     inspectLeaderboardHero: (username) => engine.inspectLeaderboardHero(username),
     clearInspectedHero: () => engine.clearInspectedHero(),
+    refreshMarket: () => engine.refreshMarket(),
+    listItemOnMarket: (itemId, price) => {
+      sound.unlock();
+      return engine.listItemOnMarket(itemId, price);
+    },
+    buyMarketListing: (listingId) => {
+      sound.unlock();
+      return engine.buyMarketListing(listingId);
+    },
+    cancelMarketListing: (listingId) => {
+      sound.unlock();
+      return engine.cancelMarketListing(listingId);
+    },
+    claimMarketGold: () => {
+      sound.unlock();
+      return engine.claimMarketGold();
+    },
     selectCharacterSlot: (slotId) => {
       sound.unlock();
       return engine.selectCharacterSlot(slotId);
@@ -302,6 +324,15 @@ function bootstrap(): void {
       engine.openModal(next);
       if (next === 'leaderboard') {
         void engine.refreshLeaderboard();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (key === 'p') {
+      const next = state.activeModal === 'market' ? 'none' : 'market';
+      engine.openModal(next);
+      if (next === 'market') {
+        void engine.refreshMarket();
       }
       e.preventDefault();
       return;
