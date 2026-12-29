@@ -1873,7 +1873,7 @@ export class ModalView {
 
             ${
               state.rift.active
-                ? `<button type="button" class="gothic-btn gothic-btn-sm" data-action="exit-rift-modal">离开当前秘境返回庇护镇</button>`
+                ? `<button type="button" class="gothic-btn gothic-btn-sm" data-action="exit-rift-modal">离开当前秘境返回勇者庇护城</button>`
                 : ''
             }
           </div>

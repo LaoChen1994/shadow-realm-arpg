@@ -859,7 +859,7 @@ export const SHRINE_META: Record<
 
 export const INITIAL_INTERACTABLES: Omit<WorldInteractable, 'opened' | 'respawnTimer'>[] = [
   // Darkwood
-  { id: 'chest_dw_1', kind: 'chest', zone: 'darkwood', name: '暗林秘境宝箱', x: 2560, y: 420, radius: 24, respawnDelay: 45 },
+  { id: 'chest_dw_1', kind: 'chest', zone: 'darkwood', name: '翡翠古林宝箱', x: 2560, y: 420, radius: 24, respawnDelay: 45 },
   { id: 'chest_dw_2', kind: 'chest', zone: 'darkwood', name: '古树藏宝箱', x: 3320, y: 1280, radius: 24, respawnDelay: 50 },
   { id: 'shrine_dw_1', kind: 'shrine', shrineKind: 'frenzy', zone: 'darkwood', name: '狂暴神坛', x: 2680, y: 1020, radius: 26, respawnDelay: 55 },
   // Bonegrave

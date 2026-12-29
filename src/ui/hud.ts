@@ -241,7 +241,7 @@ export class HudView {
           <div class="hero-zone-bar">
             <span class="hero-zone-name">
               <span class="zone-status-dot is-safe" data-el="zone-dot"></span>
-              <span data-el="zone-name">庇护镇</span>
+              <span data-el="zone-name">勇者庇护城</span>
             </span>
             <span class="hero-zone-danger is-safe" data-el="zone-danger">安全区</span>
           </div>
@@ -325,7 +325,7 @@ export class HudView {
           </div>
           <div class="rift-result-actions">
             <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-el="rift-next-btn">挑战下一层</button>
-            <button type="button" class="gothic-btn gothic-btn-sm" data-action="rift-result-exit">返回庇护镇</button>
+            <button type="button" class="gothic-btn gothic-btn-sm" data-action="rift-result-exit">返回勇者庇护城</button>
           </div>
         </div>
 
@@ -367,7 +367,7 @@ export class HudView {
       </div>
 
       <div class="hud-bottom-center">
-        <div class="respawn-pill is-hidden" data-el="respawn-pill">已在庇护镇重整旗鼓，生命与法力已完全恢复</div>
+        <div class="respawn-pill is-hidden" data-el="respawn-pill">已在勇者庇护城重整旗鼓，生命与法力已完全恢复</div>
 
         <button type="button" class="npc-prompt-btn is-hidden" data-el="npc-prompt">
           <span class="npc-keycap">F</span>
@@ -435,7 +435,7 @@ export class HudView {
                 <span>秘境</span>
                 <span class="util-key">R</span>
               </button>
-              <button type="button" class="util-btn" data-action="town" title="传送回庇护镇 [T]">
+              <button type="button" class="util-btn" data-action="town" title="传送回勇者庇护城 [T]">
                 <span>回城</span>
                 <span class="util-key">T</span>
               </button>
@@ -1026,7 +1026,7 @@ export class HudView {
         this.riftRankSealEl.textContent = '×';
         this.riftRankSealEl.className = 'rift-rank-seal rank-F';
         this.riftResultTitleEl.textContent = `第 ${rift.tier} 层 挑战超时`;
-        this.riftResultSubEl.textContent = '限时已到，可重试本层或返回庇护镇强化装备';
+        this.riftResultSubEl.textContent = '限时已到，可重试本层或返回勇者庇护城强化装备';
         this.riftNextBtn.textContent = `重试第 ${rift.tier} 层`;
       }
     } else {
