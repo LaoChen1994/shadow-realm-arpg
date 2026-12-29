@@ -2,6 +2,8 @@ import type {
   EliteModifier,
   EnemyTemplate,
   EquipSlot,
+  GemDefinition,
+  GemKind,
   HeroClassConfig,
   HeroClassId,
   ItemRarity,
@@ -31,6 +33,67 @@ export const HP_POTION_COST = 35;
 export const MP_POTION_COST = 30;
 
 export const RARITY_ORDER: ItemRarity[] = ['common', 'magic', 'rare', 'epic', 'legendary'];
+
+export const GEM_ORDER: GemKind[] = ['ruby', 'sapphire', 'emerald', 'shadow_rune'];
+
+export const DEFAULT_PLAYER_GEMS: Record<GemKind, number> = {
+  ruby: 1,
+  sapphire: 0,
+  emerald: 1,
+  shadow_rune: 0,
+};
+
+export const GEM_DEFINITIONS: Record<GemKind, GemDefinition> = {
+  ruby: {
+    id: 'ruby',
+    name: '赤炎红宝石',
+    glyph: '炎',
+    color: '#ff5d52',
+    glow: 'rgba(255, 93, 82, 0.55)',
+    desc: '攻击力 +24，暴击伤害 +18%',
+    bonuses: [
+      { stat: 'atk', label: '攻击力', value: 24, isPercent: false },
+      { stat: 'critDmg', label: '暴击伤害', value: 18, isPercent: true },
+    ],
+  },
+  sapphire: {
+    id: 'sapphire',
+    name: '秘法蓝宝石',
+    glyph: '蓝',
+    color: '#53aaff',
+    glow: 'rgba(83, 170, 255, 0.55)',
+    desc: '冷却缩减 +6%，法力上限 +120',
+    bonuses: [
+      { stat: 'cdr', label: '冷却缩减', value: 6, isPercent: true },
+      { stat: 'maxMp', label: '法力上限', value: 120, isPercent: false },
+    ],
+  },
+  emerald: {
+    id: 'emerald',
+    name: '噬魂翡翠',
+    glyph: '翠',
+    color: '#48e692',
+    glow: 'rgba(72, 230, 146, 0.55)',
+    desc: '生命上限 +220，生命偷取 +3%',
+    bonuses: [
+      { stat: 'maxHp', label: '生命上限', value: 220, isPercent: false },
+      { stat: 'lifeSteal', label: '生命偷取', value: 3, isPercent: true },
+    ],
+  },
+  shadow_rune: {
+    id: 'shadow_rune',
+    name: '冥界暗影符文',
+    glyph: '冥',
+    color: '#ce7dff',
+    glow: 'rgba(206, 125, 255, 0.62)',
+    desc: '攻击力 +18，暴击率 +5%，移动速度 +14',
+    bonuses: [
+      { stat: 'atk', label: '攻击力', value: 18, isPercent: false },
+      { stat: 'critRate', label: '暴击率', value: 5, isPercent: true },
+      { stat: 'moveSpeed', label: '移动速度', value: 14, isPercent: false },
+    ],
+  },
+};
 
 export const RARITY_META: Record<
   ItemRarity,

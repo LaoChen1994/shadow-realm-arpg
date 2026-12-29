@@ -1,6 +1,8 @@
 import {
+  DEFAULT_PLAYER_GEMS,
   DEFAULT_PLAYER_SETTINGS,
   EQUIP_SLOTS,
+  GEM_DEFINITIONS,
   HERO_CLASSES,
   HP_POTION_COST,
   INITIAL_NPCS,
@@ -36,6 +38,7 @@ import type {
   EquipSlot,
   EquipmentItem,
   GameActions,
+  GemKind,
   GroundLoot,
   HeroClassId,
   InputState,
@@ -86,6 +89,7 @@ import {
   updateCombatSystems,
 } from './combat.ts';
 import {
+  calculateItemPower,
   computePlayerStats,
   enhanceItem,
   generateEquipment,
@@ -274,6 +278,7 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     unspentSkillPoints: 2,
     equipment,
     inventory: [],
+    gems: { ...DEFAULT_PLAYER_GEMS },
     skillCooldowns,
     basicAttackCd: 0,
     hitFlash: 0,
@@ -1029,6 +1034,9 @@ export class GameEngine implements GameActions {
         settings: savedSettings,
         equipment: savedPlayer.equipment ?? {},
         inventory: Array.isArray(savedPlayer.inventory) ? savedPlayer.inventory : [],
+        gems: savedPlayer.gems
+          ? { ...DEFAULT_PLAYER_GEMS, ...savedPlayer.gems }
+          : { ruby: 0, sapphire: 0, emerald: 0, shadow_rune: 0 },
         skillCooldowns: rebuiltCooldowns,
         unlockedWaypoints: unlocked,
         activeBuffs: savedBuffs,
@@ -1266,6 +1274,18 @@ export class GameEngine implements GameActions {
       this.state.loots.splice(idx, 1);
       pushSound(this.state, 'loot_coin');
       spawnFloatingText(this.state, loot.x, loot.y - 12, `+${qty} 法力药水`, '#66b8ff', 0.95);
+      return;
+    }
+
+    if (loot.kind === 'gem' && loot.gemKind) {
+      const gem = loot.gemKind;
+      const gDef = GEM_DEFINITIONS[gem];
+      player.gems[gem] = (player.gems[gem] ?? 0) + 1;
+      this.state.loots.splice(idx, 1);
+      pushSound(this.state, gem === 'shadow_rune' ? 'loot_legendary' : 'loot_rare');
+      spawnFloatingText(this.state, loot.x, loot.y - 16, `+1 ${gDef.name}`, gDef.color, 1.15);
+      pushNotice(this.state, `拾取符文宝石「${gDef.name}」（${gDef.desc}），可前往铁匠铺镶嵌！`, 'gold');
+      this.saveGame();
       return;
     }
 
@@ -1571,6 +1591,74 @@ export class GameEngine implements GameActions {
     pushSound(this.state, 'enhance_ok');
     const msg = `重铸完成！「${reforged.name}」词条已刷新（战力 ${reforged.powerScore}）`;
     pushNotice(this.state, msg, 'gold');
+    this.saveGame();
+    return { ok: true, message: msg };
+  }
+
+  public socketGem(
+    slot: EquipSlot,
+    socketIndex: number,
+    gem: GemKind,
+  ): { ok: boolean; message: string } {
+    const player = this.state.player;
+    const item = player.equipment[slot];
+    if (!item) {
+      return { ok: false, message: '该部位尚未穿戴装备。' };
+    }
+    if (!Array.isArray(item.sockets) || socketIndex < 0 || socketIndex >= item.sockets.length) {
+      return { ok: false, message: '该装备没有可用的符文宝石镶嵌孔。' };
+    }
+    if ((player.gems[gem] ?? 0) <= 0) {
+      return { ok: false, message: `背包内「${GEM_DEFINITIONS[gem].name}」数量不足。` };
+    }
+    const prevGem = item.sockets[socketIndex];
+    if (prevGem) {
+      player.gems[prevGem] = (player.gems[prevGem] ?? 0) + 1;
+    }
+    player.gems[gem] -= 1;
+    const nextSockets = [...item.sockets];
+    nextSockets[socketIndex] = gem;
+    const updated: EquipmentItem = {
+      ...item,
+      sockets: nextSockets,
+      powerScore: 0,
+    };
+    updated.powerScore = calculateItemPower(updated);
+    player.equipment[slot] = updated;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'enhance_ok');
+    const gDef = GEM_DEFINITIONS[gem];
+    const msg = `镶嵌成功！「${updated.name}」已镶入 ${gDef.name}（${gDef.desc}）`;
+    pushNotice(this.state, msg, 'gold');
+    this.saveGame();
+    return { ok: true, message: msg };
+  }
+
+  public unsocketGem(slot: EquipSlot, socketIndex: number): { ok: boolean; message: string } {
+    const player = this.state.player;
+    const item = player.equipment[slot];
+    if (!item || !Array.isArray(item.sockets)) {
+      return { ok: false, message: '该装备没有可拆卸的宝石。' };
+    }
+    const existing = item.sockets[socketIndex];
+    if (!existing) {
+      return { ok: false, message: '该孔位目前为空。' };
+    }
+    player.gems[existing] = (player.gems[existing] ?? 0) + 1;
+    const nextSockets = [...item.sockets];
+    nextSockets[socketIndex] = null;
+    const updated: EquipmentItem = {
+      ...item,
+      sockets: nextSockets,
+      powerScore: 0,
+    };
+    updated.powerScore = calculateItemPower(updated);
+    player.equipment[slot] = updated;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'loot_coin');
+    const gDef = GEM_DEFINITIONS[existing];
+    const msg = `已无损拆下「${gDef.name}」并放回宝石袋。`;
+    pushNotice(this.state, msg, 'info');
     this.saveGame();
     return { ok: true, message: msg };
   }
@@ -2687,9 +2775,9 @@ export class GameEngine implements GameActions {
         loot.x += ((player.x - loot.x) / Math.max(1, dist)) * pull;
         loot.y += ((player.y - loot.y) / Math.max(1, dist)) * pull;
       } else if (
-        (loot.kind === 'hp_potion' || loot.kind === 'mp_potion') &&
+        (loot.kind === 'hp_potion' || loot.kind === 'mp_potion' || loot.kind === 'gem') &&
         loot.age > 0.3 &&
-        dist <= 46
+        dist <= 56
       ) {
         this.pickupLootById(loot.id);
       }

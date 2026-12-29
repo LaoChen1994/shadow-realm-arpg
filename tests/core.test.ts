@@ -1600,3 +1600,54 @@ describe('V3-M1: Multi-Character Slots & 24-Slot Account Shared Stash', () => {
     expect(reloaded.getState().characterSlots[0].slotId).toBe('slot_2');
   });
 });
+
+describe('V3-M2: Rune Gem Drops & Equipment Socketing', () => {
+  it('rolls sockets on rare/epic/legendary gear, drops gems from bosses, and sockets/unsockets cleanly', () => {
+    const rng = makeSeededRng(4242);
+    const common = generateEquipment(5, 'common', 'weapon', rng);
+    const rare = generateEquipment(8, 'rare', 'weapon', rng);
+    const leg = generateEquipment(14, 'legendary', 'weapon', rng);
+
+    expect(common.sockets).toBeUndefined();
+    expect(rare.sockets?.length).toBe(1);
+    expect(leg.sockets?.length).toBe(2);
+
+    // Boss drops always include at least 1 Rune Gem
+    const boss = spawnEnemyFromTemplate('abyss_lord', 3840, 3860);
+    const bossDrops = rollMonsterDrops(boss, makeSeededRng(77));
+    const gemDrop = bossDrops.find((d) => d.kind === 'gem' && d.gemKind);
+    expect(gemDrop).toBeTruthy();
+
+    // Socketing boosts item powerScore & player stats; unsocketing returns gem losslessly
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '宝石工匠');
+    const st = engine.getState();
+    st.player.equipment.weapon = leg;
+    st.player.gems.ruby = 2;
+    st.player.gems.shadow_rune = 1;
+    const basePower = leg.powerScore;
+    const baseAtk = computePlayerStats(st.player).atk;
+
+    const sock1 = engine.socketGem('weapon', 0, 'ruby');
+    expect(sock1.ok).toBe(true);
+    expect(st.player.gems.ruby).toBe(1);
+    expect(st.player.equipment.weapon!.powerScore).toBeGreaterThan(basePower);
+    expect(st.player.stats.atk).toBeGreaterThan(baseAtk);
+
+    const sock2 = engine.socketGem('weapon', 1, 'shadow_rune');
+    expect(sock2.ok).toBe(true);
+    expect(st.player.gems.shadow_rune).toBe(0);
+
+    // Reforge preserves socketed gems!
+    st.player.gold = 5000;
+    const reforgeRes = engine.reforgeEquipped('weapon');
+    expect(reforgeRes.ok).toBe(true);
+    expect(st.player.equipment.weapon!.sockets).toEqual(['ruby', 'shadow_rune']);
+
+    // Unsocket returns gem to pouch cleanly
+    const unsock = engine.unsocketGem('weapon', 0);
+    expect(unsock.ok).toBe(true);
+    expect(st.player.gems.ruby).toBe(2);
+    expect(st.player.equipment.weapon!.sockets).toEqual([null, 'shadow_rune']);
+  });
+});

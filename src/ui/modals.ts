@@ -1,6 +1,8 @@
 import {
   ENEMY_TEMPLATES,
   EQUIP_SLOTS,
+  GEM_DEFINITIONS,
+  GEM_ORDER,
   getReforgeCost,
   HERO_CLASSES,
   HP_POTION_COST,
@@ -35,6 +37,7 @@ import type {
   EquipmentItem,
   EquipSlot,
   GameActions,
+  GemKind,
   HeroClassId,
   ItemAffix,
   PlayerSettings,
@@ -290,8 +293,10 @@ export class ModalView {
           const it = player.equipment[s];
           if (!it) return '-';
           const affSig = it.affixes.map((a) => `${a.stat}:${a.value}`).join(';');
-          return `${it.id}:${it.enhanceLevel}:${it.powerScore}:${affSig}`;
+          const sockSig = (it.sockets ?? []).map((g) => g ?? '_').join('.');
+          return `${it.id}:${it.enhanceLevel}:${it.powerScore}:${affSig}:${sockSig}`;
         }).join(',');
+        const gemSig = GEM_ORDER.map((g) => player.gems?.[g] ?? 0).join(',');
         let cCommon = 0;
         let cMagic = 0;
         let cRare = 0;
@@ -300,7 +305,7 @@ export class ModalView {
           else if (it.rarity === 'magic') cMagic++;
           else if (it.rarity === 'rare') cRare++;
         }
-        return `bs|${player.gold}|${eqSig}|${cCommon},${cMagic},${cRare}|${this.selectedBlacksmithSlot}|${this.feedbackSeq}`;
+        return `bs|${player.gold}|${eqSig}|${gemSig}|${cCommon},${cMagic},${cRare}|${this.selectedBlacksmithSlot}|${this.feedbackSeq}`;
       }
       case 'merchant': {
         const bagSig = player.inventory.map((i) => `${i.id}:${i.sellPrice}:${i.locked ? 1 : 0}`).join(',');
@@ -1042,6 +1047,23 @@ export class ModalView {
         </div>
 
         ${item.legendaryEffect ? `<div class="legendary-box">${escapeHtml(item.legendaryEffect)}</div>` : ''}
+        ${
+          Array.isArray(item.sockets) && item.sockets.length > 0
+            ? `
+              <div class="item-sockets-strip">
+                ${item.sockets
+                  .map((g, idx) => {
+                    if (!g) {
+                      return `<span class="socket-pill is-empty">○ 空符文孔 #${idx + 1}</span>`;
+                    }
+                    const def = GEM_DEFINITIONS[g];
+                    return `<span class="socket-pill is-filled" style="color:${def.color}; border-color:${def.color}">◆ ${escapeHtml(def.name)}</span>`;
+                  })
+                  .join('')}
+              </div>
+            `
+            : ''
+        }
         ${setBoxHtml}
         ${compareMiniHtml}
         ${actionsHtml}
@@ -1507,7 +1529,7 @@ export class ModalView {
           <div class="forge-reforge-box">
             <div class="forge-reforge-info">
               <div class="forge-reforge-title">神兵洗练 · 费用 <span class="tabular-nums" style="color:${canReforge ? '#f5d04c' : '#ff6b72'}">${reforgeCost.toLocaleString()} 金币</span></div>
-              <div class="forge-reforge-note">重新随机附加词条，保留强化等级与传奇特效</div>
+              <div class="forge-reforge-note">重新随机附加词条，保留强化等级、镶嵌宝石与传奇特效</div>
             </div>
             <button
               type="button"
@@ -1518,6 +1540,59 @@ export class ModalView {
             >
               洗练词条
             </button>
+          </div>
+
+          <div class="forge-sockets-box">
+            <div class="forge-sockets-head">
+              <span class="forge-reforge-title">符文宝石镶嵌（无损拆卸）</span>
+              <div class="gem-pouch-pills tabular-nums">
+                ${GEM_ORDER.map((gk) => {
+                  const gd = GEM_DEFINITIONS[gk];
+                  const cnt = player.gems?.[gk] ?? 0;
+                  return `<span class="gem-pouch-pill" style="color:${gd.color}; border-color:${cnt > 0 ? gd.color : 'rgba(140,109,63,0.3)'}" title="${escapeHtml(gd.name)}：${escapeHtml(gd.desc)}">${gd.glyph}×${cnt}</span>`;
+                }).join('')}
+              </div>
+            </div>
+            ${
+              Array.isArray(targetItem.sockets) && targetItem.sockets.length > 0
+                ? `
+                  <div class="forge-socket-rows">
+                    ${targetItem.sockets
+                      .map((curGem, sIdx) => {
+                        if (curGem) {
+                          const gd = GEM_DEFINITIONS[curGem];
+                          return `
+                            <div class="forge-socket-row is-filled">
+                              <span class="socket-gem-badge" style="color:${gd.color}; border-color:${gd.color}">${gd.glyph}</span>
+                              <div class="socket-gem-meta">
+                                <div class="socket-gem-name" style="color:${gd.color}">孔位 #${sIdx + 1} · ${escapeHtml(gd.name)}</div>
+                                <div class="socket-gem-desc">${escapeHtml(gd.desc)}</div>
+                              </div>
+                              <button type="button" class="gothic-btn gothic-btn-sm" data-action="bs-unsocket" data-slot="${targetItem.slot}" data-socket-idx="${sIdx}">拆卸</button>
+                            </div>
+                          `;
+                        }
+                        return `
+                          <div class="forge-socket-row is-empty">
+                            <span class="socket-gem-badge is-empty">○</span>
+                            <div class="socket-gem-meta">
+                              <div class="socket-gem-name">空镶嵌孔 #${sIdx + 1}</div>
+                              <div class="socket-gem-btns">
+                                ${GEM_ORDER.map((gk) => {
+                                  const gd = GEM_DEFINITIONS[gk];
+                                  const cnt = player.gems?.[gk] ?? 0;
+                                  return `<button type="button" class="gem-insert-btn" style="color:${gd.color}; border-color:${cnt > 0 ? gd.color : 'rgba(140,109,63,0.3)'}" data-action="bs-socket" data-slot="${targetItem.slot}" data-socket-idx="${sIdx}" data-gem="${gk}" ${cnt <= 0 ? 'disabled' : ''} title="${escapeHtml(gd.desc)}">+${gd.glyph}${gd.name.slice(0, 2)}</button>`;
+                                }).join('')}
+                              </div>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+                `
+                : `<div class="forge-reforge-note">普通/魔法装备无镶嵌孔；穿戴 稀有 / 史诗 / 传奇 装备即可获得 1–2 个符文宝石孔位。</div>`
+            }
           </div>
         </div>
       `;
@@ -3129,6 +3204,27 @@ export class ModalView {
         const slot = actionEl.dataset.slot as EquipSlot | undefined;
         if (slot) {
           const res = this.actions.reforgeEquipped(slot);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'bs-socket': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        const sIdx = Number(actionEl.dataset.socketIdx ?? -1);
+        const gem = actionEl.dataset.gem as GemKind | undefined;
+        if (slot && sIdx >= 0 && gem) {
+          const res = this.actions.socketGem(slot, sIdx, gem);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'bs-unsocket': {
+        const slot = actionEl.dataset.slot as EquipSlot | undefined;
+        const sIdx = Number(actionEl.dataset.socketIdx ?? -1);
+        if (slot && sIdx >= 0) {
+          const res = this.actions.unsocketGem(slot, sIdx);
           this.setFeedback(res.ok, res.message);
         }
         break;

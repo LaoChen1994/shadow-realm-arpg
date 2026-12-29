@@ -1149,6 +1149,12 @@ export class Vfx3DSystem {
     if (loot.kind === 'gold') return 'gold';
     if (loot.kind === 'hp_potion') return 'hp_potion';
     if (loot.kind === 'mp_potion') return 'mp_potion';
+    if (loot.kind === 'gem') {
+      if (loot.gemKind === 'shadow_rune') return 'epic';
+      if (loot.gemKind === 'emerald') return 'set';
+      if (loot.gemKind === 'sapphire') return 'magic';
+      return 'legendary';
+    }
     if (loot.item?.setId) return 'set';
     const rarity: ItemRarity = loot.item?.rarity ?? 'common';
     return rarity;

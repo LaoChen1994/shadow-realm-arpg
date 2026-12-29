@@ -95,6 +95,14 @@ function bootstrap(): void {
       sound.unlock();
       return engine.reforgeEquipped(slot);
     },
+    socketGem: (slot, socketIndex, gem) => {
+      sound.unlock();
+      return engine.socketGem(slot, socketIndex, gem);
+    },
+    unsocketGem: (slot, socketIndex) => {
+      sound.unlock();
+      return engine.unsocketGem(slot, socketIndex);
+    },
     buyPotion: (kind, qty) => {
       sound.unlock();
       return engine.buyPotion(kind, qty);

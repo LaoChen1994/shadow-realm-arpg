@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   ELITE_MODIFIER_META,
+  GEM_DEFINITIONS,
   INITIAL_CAMPS,
   ITEM_SETS,
   QUEST_DEFINITIONS,
@@ -1009,6 +1010,25 @@ export class Overlay2D {
           isEpic,
           isSet,
           priority,
+        });
+      } else if (loot.kind === 'gem' && loot.gemKind) {
+        const gDef = GEM_DEFINITIONS[loot.gemKind];
+        const text = `◆ ${gDef.name}`;
+        ctx.font = `bold 12px ${FONT_FAMILY}`;
+        const tw = ctx.measureText(text).width;
+        boxes.push({
+          x: sx,
+          y: sy,
+          w: tw + 14,
+          h: 20,
+          text,
+          color: gDef.color,
+          bg: 'rgba(14, 10, 20, 0.88)',
+          border: gDef.color,
+          isLegendary: loot.gemKind === 'shadow_rune',
+          isEpic: true,
+          isSet: false,
+          priority: 3,
         });
       } else if (loot.kind === 'hp_potion' || loot.kind === 'mp_potion') {
         const text = loot.kind === 'hp_potion' ? '生命药水' : '法力药水';
