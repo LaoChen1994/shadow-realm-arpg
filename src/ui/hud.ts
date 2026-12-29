@@ -120,6 +120,9 @@ export class HudView {
   private readonly zoneDotEl: HTMLElement;
   private readonly zoneNameEl: HTMLElement;
   private readonly zoneDangerEl: HTMLElement;
+  private readonly cloudDotEl: HTMLElement;
+  private readonly cloudLabelEl: HTMLElement;
+  private readonly cloudSyncBtn: HTMLButtonElement;
   private readonly storyTrackerEl: HTMLElement;
   private readonly storyBodyEl: HTMLElement;
   private readonly questTrackerEl: HTMLElement;
@@ -241,6 +244,16 @@ export class HudView {
               <span data-el="zone-name">庇护镇</span>
             </span>
             <span class="hero-zone-danger is-safe" data-el="zone-danger">安全区</span>
+          </div>
+          <div class="hero-account-bar">
+            <span class="hero-cloud-status" title="账号云存档实时同步状态">
+              <span class="cloud-status-dot is-guest" data-el="cloud-dot"></span>
+              <span data-el="cloud-label">游客本地存档</span>
+            </span>
+            <div class="hero-account-actions">
+              <button type="button" class="hero-mini-btn is-hidden" data-el="cloud-sync-btn" title="立即将当前进度同步到云端服务器">同步</button>
+              <button type="button" class="hero-mini-btn is-gold" data-role="open-leaderboard" title="查看全服圣域英雄排行榜 [L]">榜单</button>
+            </div>
           </div>
         </div>
 
@@ -467,6 +480,9 @@ export class HudView {
     this.zoneDotEl = this.mustQuery('[data-el="zone-dot"]');
     this.zoneNameEl = this.mustQuery('[data-el="zone-name"]');
     this.zoneDangerEl = this.mustQuery('[data-el="zone-danger"]');
+    this.cloudDotEl = this.mustQuery('[data-el="cloud-dot"]');
+    this.cloudLabelEl = this.mustQuery('[data-el="cloud-label"]');
+    this.cloudSyncBtn = this.mustQuery('[data-el="cloud-sync-btn"]') as HTMLButtonElement;
     this.storyTrackerEl = this.mustQuery('[data-el="story-tracker"]');
     this.storyBodyEl = this.mustQuery('[data-el="story-body"]');
     this.questTrackerEl = this.mustQuery('[data-el="quest-tracker"]');
@@ -583,6 +599,17 @@ export class HudView {
     this.mustQuery('[data-role="open-settings"]').addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.actions.openModal('settings');
+    });
+
+    this.mustQuery('[data-role="open-leaderboard"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.actions.openModal('leaderboard');
+      void this.actions.refreshLeaderboard();
+    });
+
+    this.cloudSyncBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      void this.actions.syncCloudSaveNow();
     });
 
     this.mustQuery('[data-role="hero-badge"]').addEventListener('click', () => {
@@ -727,6 +754,25 @@ export class HudView {
       this.zoneDangerEl.textContent = zoneCfg.safeZone
         ? '安全区'
         : `推荐 Lv.${zoneCfg.minLevel}-${zoneCfg.maxLevel}`;
+    }
+
+    // Cloud account status strip
+    const acct = state.account;
+    if (acct.status === 'authenticated' && acct.username) {
+      this.cloudDotEl.className = `cloud-status-dot ${acct.cloudSyncing ? 'is-syncing' : 'is-online'}`;
+      this.cloudLabelEl.textContent = acct.cloudSyncing
+        ? `同步中 · ${acct.username}`
+        : `云端 · ${acct.username}`;
+      this.cloudSyncBtn.classList.remove('is-hidden');
+      this.cloudSyncBtn.disabled = acct.cloudSyncing;
+    } else if (acct.status === 'offline') {
+      this.cloudDotEl.className = 'cloud-status-dot is-offline';
+      this.cloudLabelEl.textContent = '离线本地存档';
+      this.cloudSyncBtn.classList.add('is-hidden');
+    } else {
+      this.cloudDotEl.className = 'cloud-status-dot is-guest';
+      this.cloudLabelEl.textContent = '游客本地存档';
+      this.cloudSyncBtn.classList.add('is-hidden');
     }
 
     // 2. Story tracker + Quest tracker OR Greater Rift HUD

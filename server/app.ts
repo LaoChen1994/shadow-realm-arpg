@@ -1,0 +1,273 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import type { SavePayload } from '../src/shared/types.ts';
+import { GameDatabase } from './db.ts';
+
+const MAX_BODY_BYTES = 512 * 1024;
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(payload);
+}
+
+function getBearerToken(req: http.IncomingMessage): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return await new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        if (!text) {
+          resolve({});
+          return;
+        }
+        const parsed = JSON.parse(text);
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+          reject(new Error('INVALID_JSON'));
+          return;
+        }
+        resolve(parsed as Record<string, unknown>);
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStaticFile(res: http.ServerResponse, distDir: string, pathname: string): boolean {
+  if (!fs.existsSync(distDir)) return false;
+  const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const resolved = path.resolve(distDir, relPath);
+  if (!resolved.startsWith(path.resolve(distDir))) {
+    return false;
+  }
+  const targetFile = fs.existsSync(resolved) && fs.statSync(resolved).isFile()
+    ? resolved
+    : path.join(distDir, 'index.html');
+
+  if (!fs.existsSync(targetFile)) return false;
+  const ext = path.extname(targetFile).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+  });
+  fs.createReadStream(targetFile).pipe(res);
+  return true;
+}
+
+export function createGameServer(options: { dataDir: string; distDir?: string }): {
+  server: http.Server;
+  db: GameDatabase;
+} {
+  const db = new GameDatabase(options.dataDir);
+  const distDir = options.distDir ?? path.resolve(process.cwd(), 'dist');
+
+  const server = http.createServer(async (req, res) => {
+    const method = (req.method || 'GET').toUpperCase();
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const pathname = urlObj.pathname;
+
+    // Allow same-origin & local Vite dev CORS cleanly
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    try {
+      if (pathname === '/api/health' && method === 'GET') {
+        sendJson(res, 200, {
+          ok: true,
+          service: 'shadow-realm-arpg-server',
+          usersCount: db.getUsersCount(),
+        });
+        return;
+      }
+
+      if (pathname === '/api/auth/register' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const username = typeof body.username === 'string' ? body.username : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        const result = db.registerUser(username, password);
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 201, {
+          ok: true,
+          token: result.token,
+          user: result.user,
+          save: null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/auth/login' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const username = typeof body.username === 'string' ? body.username : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        const result = db.loginUser(username, password);
+        if (!result.ok) {
+          sendJson(res, 401, { ok: false, error: result.error });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          token: result.token,
+          user: result.user,
+          save: result.save
+            ? { payload: result.save.payload, summary: result.save.summary, updatedAt: result.save.updatedAt }
+            : null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/auth/logout' && method === 'POST') {
+        db.logoutSession(getBearerToken(req));
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/auth/me' && method === 'GET') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '登录态已过期，请重新登录' });
+          return;
+        }
+        const save = db.getSave(session.userId);
+        sendJson(res, 200, {
+          ok: true,
+          user: { id: session.userId, username: session.username },
+          save: save
+            ? { payload: save.payload, summary: save.summary, updatedAt: save.updatedAt }
+            : null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/save' && method === 'GET') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录账号' });
+          return;
+        }
+        const save = db.getSave(session.userId);
+        sendJson(res, 200, {
+          ok: true,
+          save: save
+            ? { payload: save.payload, summary: save.summary, updatedAt: save.updatedAt }
+            : null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/save' && method === 'PUT') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录账号再同步云存档' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const payload = body.payload as Partial<SavePayload> | undefined;
+        const powerScore = typeof body.powerScore === 'number' ? body.powerScore : 0;
+        if (!payload || payload.version !== 1 || !payload.player || typeof payload.player !== 'object') {
+          sendJson(res, 400, { ok: false, error: '存档数据格式无效' });
+          return;
+        }
+        const stored = db.putSave(
+          session.userId,
+          session.username,
+          payload as SavePayload,
+          powerScore,
+        );
+        sendJson(res, 200, {
+          ok: true,
+          updatedAt: stored.updatedAt,
+          summary: stored.summary,
+        });
+        return;
+      }
+
+      if (pathname === '/api/save' && method === 'DELETE') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录账号' });
+          return;
+        }
+        db.deleteSave(session.userId);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (pathname === '/api/leaderboard' && method === 'GET') {
+        sendJson(res, 200, {
+          ok: true,
+          entries: db.getLeaderboard(20),
+        });
+        return;
+      }
+
+      if (pathname.startsWith('/api/')) {
+        sendJson(res, 404, { ok: false, error: '接口不存在' });
+        return;
+      }
+
+      // Serve built frontend bundle when running production full-stack server
+      if (method === 'GET' && serveStaticFile(res, distDir, pathname)) {
+        return;
+      }
+
+      sendJson(res, 404, { ok: false, error: '资源未找到' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'SERVER_ERROR';
+      if (msg === 'PAYLOAD_TOO_LARGE') {
+        sendJson(res, 413, { ok: false, error: '请求体过大' });
+        return;
+      }
+      if (msg === 'INVALID_JSON') {
+        sendJson(res, 400, { ok: false, error: '请求 JSON 格式错误' });
+        return;
+      }
+      sendJson(res, 500, { ok: false, error: '服务器内部错误' });
+    }
+  });
+
+  return { server, db };
+}

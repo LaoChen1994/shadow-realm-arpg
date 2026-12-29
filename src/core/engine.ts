@@ -27,6 +27,7 @@ import {
   getZoneAt,
 } from '../shared/config.ts';
 import type {
+  AccountState,
   ActiveModal,
   EnemyEntity,
   EquipSlot,
@@ -37,6 +38,7 @@ import type {
   InputState,
   ItemRarity,
   ItemSetId,
+  LeaderboardEntry,
   PlayerSettings,
   PlayerState,
   PrimaryAttrKey,
@@ -53,6 +55,16 @@ import type {
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
+import {
+  apiDeleteCloudSave,
+  apiFetchLeaderboard,
+  apiFetchMe,
+  apiLogin,
+  apiLogout,
+  apiPushSave,
+  apiRegister,
+  type CloudSaveEnvelope,
+} from '../net/api.ts';
 import {
   damagePlayer,
   executeSkill,
@@ -174,6 +186,19 @@ function createInitialStory(): StoryState {
   };
 }
 
+function createDefaultAccountState(): AccountState {
+  return {
+    status: 'guest',
+    username: null,
+    userId: null,
+    cloudSyncedAt: null,
+    cloudSyncing: false,
+    hasCloudSave: false,
+    cloudSaveSummary: null,
+    lastAuthError: null,
+  };
+}
+
 function createInitialQuests(): QuestProgress[] {
   return QUEST_DEFINITIONS.map((def) => ({
     id: def.id,
@@ -280,6 +305,10 @@ export class GameEngine implements GameActions {
   private autoMpPotionCd = 0;
   private titleCheckTimer = 0;
   private qaMode = false;
+  private accountState: AccountState = createDefaultAccountState();
+  private leaderboardCache: LeaderboardEntry[] = [];
+  private cloudSaveEnvelope: CloudSaveEnvelope | null = null;
+  private cloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private overworldSnapshot: {
     enemies: EnemyEntity[];
     loots: GroundLoot[];
@@ -319,6 +348,8 @@ export class GameEngine implements GameActions {
       currentZone,
       rift: createInactiveRift(),
       story: createInitialStory(),
+      account: { ...this.accountState },
+      leaderboard: [...this.leaderboardCache],
       player,
       enemies,
       summons: [],
@@ -363,34 +394,234 @@ export class GameEngine implements GameActions {
     return copy;
   }
 
+  private syncAccountIntoState(): void {
+    this.state.account = { ...this.accountState };
+    this.state.leaderboard = [...this.leaderboardCache];
+  }
+
+  private buildSavePayload(): SavePayload {
+    const {
+      stats: _stats,
+      hitFlash: _hitFlash,
+      attackAnim: _attackAnim,
+      whirlwindTimer: _whirlwindTimer,
+      invulnTimer: _invulnTimer,
+      vx: _vx,
+      vy: _vy,
+      ...persistedPlayer
+    } = this.state.player;
+
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      player: persistedPlayer,
+      quests: this.state.quests,
+      story: this.state.story,
+    };
+  }
+
+  private applyCloudSaveEnvelope(envelope: CloudSaveEnvelope | null): void {
+    this.cloudSaveEnvelope = envelope;
+    this.accountState.hasCloudSave = Boolean(envelope);
+    this.accountState.cloudSaveSummary = envelope?.summary ? { ...envelope.summary } : null;
+    this.accountState.cloudSyncedAt = envelope?.updatedAt ?? null;
+    if (envelope?.payload) {
+      try {
+        getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(envelope.payload));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    this.syncAccountIntoState();
+  }
+
+  private scheduleCloudSync(): void {
+    if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
+      return;
+    }
+    if (this.cloudSyncTimer) {
+      clearTimeout(this.cloudSyncTimer);
+    }
+    this.cloudSyncTimer = setTimeout(() => {
+      this.cloudSyncTimer = null;
+      void this.syncCloudSaveNow(false);
+    }, 900);
+  }
+
+  public flushCloudSaveKeepalive(): void {
+    if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
+      return;
+    }
+    if (this.cloudSyncTimer) {
+      clearTimeout(this.cloudSyncTimer);
+      this.cloudSyncTimer = null;
+    }
+    const payload = this.buildSavePayload();
+    void apiPushSave(payload, this.state.player.stats.powerScore, true);
+  }
+
+  public async bootstrapAccountSession(): Promise<void> {
+    const res = await apiFetchMe();
+    if (!res.reachable) {
+      this.accountState = {
+        ...createDefaultAccountState(),
+        status: 'offline',
+      };
+      this.syncAccountIntoState();
+      return;
+    }
+    if (res.authenticated && res.user) {
+      this.accountState = {
+        status: 'authenticated',
+        username: res.user.username,
+        userId: res.user.id,
+        cloudSyncedAt: res.save?.updatedAt ?? null,
+        cloudSyncing: false,
+        hasCloudSave: Boolean(res.save),
+        cloudSaveSummary: res.save?.summary ?? null,
+        lastAuthError: null,
+      };
+      this.applyCloudSaveEnvelope(res.save ?? null);
+    } else {
+      this.accountState = createDefaultAccountState();
+      this.syncAccountIntoState();
+    }
+    void this.refreshLeaderboard();
+  }
+
+  public async registerAccount(
+    username: string,
+    password: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await apiRegister(username, password);
+    if (!res.ok || !res.user) {
+      this.accountState.lastAuthError = res.error ?? '注册失败';
+      this.syncAccountIntoState();
+      return { ok: false, error: this.accountState.lastAuthError };
+    }
+    this.accountState = {
+      status: 'authenticated',
+      username: res.user.username,
+      userId: res.user.id,
+      cloudSyncedAt: null,
+      cloudSyncing: false,
+      hasCloudSave: false,
+      cloudSaveSummary: null,
+      lastAuthError: null,
+    };
+    this.applyCloudSaveEnvelope(res.save ?? null);
+    if (this.state.started && !this.qaMode) {
+      await this.syncCloudSaveNow(false);
+    }
+    void this.refreshLeaderboard();
+    return { ok: true };
+  }
+
+  public async loginAccount(
+    username: string,
+    password: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await apiLogin(username, password);
+    if (!res.ok || !res.user) {
+      this.accountState.lastAuthError = res.error ?? '登录失败';
+      this.syncAccountIntoState();
+      return { ok: false, error: this.accountState.lastAuthError };
+    }
+    this.accountState = {
+      status: 'authenticated',
+      username: res.user.username,
+      userId: res.user.id,
+      cloudSyncedAt: res.save?.updatedAt ?? null,
+      cloudSyncing: false,
+      hasCloudSave: Boolean(res.save),
+      cloudSaveSummary: res.save?.summary ?? null,
+      lastAuthError: null,
+    };
+    this.applyCloudSaveEnvelope(res.save ?? null);
+    void this.refreshLeaderboard();
+    return { ok: true };
+  }
+
+  public async logoutAccount(): Promise<void> {
+    if (this.state.started && !this.qaMode && this.accountState.status === 'authenticated') {
+      await this.syncCloudSaveNow(false);
+    }
+    if (this.cloudSyncTimer) {
+      clearTimeout(this.cloudSyncTimer);
+      this.cloudSyncTimer = null;
+    }
+    await apiLogout();
+    this.cloudSaveEnvelope = null;
+    this.accountState = createDefaultAccountState();
+    this.syncAccountIntoState();
+  }
+
+  public async syncCloudSaveNow(notify = true): Promise<boolean> {
+    if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
+      return false;
+    }
+    if (this.cloudSyncTimer) {
+      clearTimeout(this.cloudSyncTimer);
+      this.cloudSyncTimer = null;
+    }
+    const payload = this.buildSavePayload();
+    this.accountState.cloudSyncing = true;
+    this.syncAccountIntoState();
+
+    const res = await apiPushSave(payload, this.state.player.stats.powerScore, false);
+    this.accountState.cloudSyncing = false;
+    if (res.ok) {
+      this.cloudSaveEnvelope = {
+        payload,
+        summary: res.summary ?? {
+          heroName: this.state.player.name,
+          classId: this.state.player.classId,
+          level: this.state.player.level,
+          powerScore: this.state.player.stats.powerScore,
+          highestRiftTier: this.state.player.highestRiftTier,
+          kills: this.state.player.kills,
+          updatedAt: res.updatedAt ?? Date.now(),
+        },
+        updatedAt: res.updatedAt ?? Date.now(),
+      };
+      this.accountState.cloudSyncedAt = this.cloudSaveEnvelope.updatedAt;
+      this.accountState.hasCloudSave = true;
+      this.accountState.cloudSaveSummary = { ...this.cloudSaveEnvelope.summary };
+      this.syncAccountIntoState();
+      if (notify) {
+        pushNotice(this.state, '云端存档同步成功！数据已安全保存至服务器。', 'gold');
+      }
+      return true;
+    }
+    this.syncAccountIntoState();
+    if (notify) {
+      pushNotice(this.state, '云端同步失败，已保留本地存档，请检查后端服务状态。', 'danger');
+    }
+    return false;
+  }
+
+  public async refreshLeaderboard(): Promise<LeaderboardEntry[]> {
+    const entries = await apiFetchLeaderboard();
+    this.leaderboardCache = entries;
+    this.syncAccountIntoState();
+    return entries;
+  }
+
   public saveGame(): void {
     if (!this.state.started || this.qaMode) return;
     try {
-      const {
-        stats: _stats,
-        hitFlash: _hitFlash,
-        attackAnim: _attackAnim,
-        whirlwindTimer: _whirlwindTimer,
-        invulnTimer: _invulnTimer,
-        vx: _vx,
-        vy: _vy,
-        ...persistedPlayer
-      } = this.state.player;
-
-      const payload: SavePayload = {
-        version: 1,
-        savedAt: Date.now(),
-        player: persistedPlayer,
-        quests: this.state.quests,
-        story: this.state.story,
-      };
+      const payload = this.buildSavePayload();
       getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      this.scheduleCloudSync();
     } catch {
       // Ignore storage quota or serialization errors safely
     }
   }
 
   public hasSavedGame(): boolean {
+    if (this.accountState.status === 'authenticated' && this.cloudSaveEnvelope?.payload) {
+      return true;
+    }
     try {
       const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
       if (!raw) return false;
@@ -407,19 +638,27 @@ export class GameEngine implements GameActions {
     this.autosaveTimer = 0;
     pushNotice(
       this.state,
-      `欢迎来到遗忘圣域！向东踏入幽暗密林讨伐怪物，或拜访悬赏官·凯恩查看任务。`,
+      `欢迎来到遗忘圣域！向东踏入翡翠古林讨伐怪物，或拜访悬赏官·凯恩查看任务。`,
       'info',
     );
     this.saveGame();
+    if (this.accountState.status === 'authenticated') {
+      void this.syncCloudSaveNow(false);
+    }
   }
 
   public continueSavedGame(): boolean {
     try {
       this.qaMode = false;
-      const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
-      if (!raw) return false;
-      const parsed = JSON.parse(raw) as Partial<SavePayload>;
-      if (parsed.version !== 1 || !parsed.player) {
+      let parsed: Partial<SavePayload> | null = null;
+      if (this.accountState.status === 'authenticated' && this.cloudSaveEnvelope?.payload) {
+        parsed = this.cloudSaveEnvelope.payload;
+      } else {
+        const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
+        if (!raw) return false;
+        parsed = JSON.parse(raw) as Partial<SavePayload>;
+      }
+      if (!parsed || parsed.version !== 1 || !parsed.player) {
         return false;
       }
 
@@ -568,6 +807,17 @@ export class GameEngine implements GameActions {
       getStorageAdapter().removeItem(SAVE_STORAGE_KEY);
     } catch {
       // Ignore
+    }
+    if (this.cloudSyncTimer) {
+      clearTimeout(this.cloudSyncTimer);
+      this.cloudSyncTimer = null;
+    }
+    if (this.accountState.status === 'authenticated') {
+      this.cloudSaveEnvelope = null;
+      this.accountState.hasCloudSave = false;
+      this.accountState.cloudSaveSummary = null;
+      this.accountState.cloudSyncedAt = null;
+      void apiDeleteCloudSave();
     }
     this.state = this.createWorldState('warrior', false);
     this.autosaveTimer = 0;
