@@ -2311,7 +2311,7 @@ export class GameEngine implements GameActions {
           this.state.rift.failed = true;
           pushNotice(
             this.state,
-            `深渊秘境第 ${this.state.rift.tier} 层挑战超时！可随时退出返回庇护镇。`,
+            `深渊秘境第 ${this.state.rift.tier} 层挑战超时！可随时退出返回勇者庇护城。`,
             'danger',
           );
         } else if (
@@ -2421,7 +2421,7 @@ export class GameEngine implements GameActions {
         player.invulnTimer = 2.0;
         this.exitRift();
         this.state.respawnBannerTimer = 3.5;
-        pushNotice(this.state, '你在深渊秘境中重伤倒下，灵魂已安全传回庇护镇并完全恢复！', 'danger');
+        pushNotice(this.state, '你在深渊秘境中重伤倒下，灵魂已安全传回勇者庇护城并完全恢复！', 'danger');
       } else {
         player.x = SANCTUARY_SPAWN_X;
         player.y = SANCTUARY_SPAWN_Y;
@@ -2451,7 +2451,7 @@ export class GameEngine implements GameActions {
           fromPlayer: true,
         });
         pushSound(this.state, 'teleport');
-        pushNotice(this.state, '你已重伤倒下，灵魂被圣光传送回庇护镇并完全恢复！', 'danger');
+        pushNotice(this.state, '你已重伤倒下，灵魂被圣光传送回勇者庇护城并完全恢复！', 'danger');
       }
     }
 
