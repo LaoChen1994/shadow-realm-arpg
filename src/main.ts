@@ -103,6 +103,14 @@ function bootstrap(): void {
       sound.unlock();
       return engine.unsocketGem(slot, socketIndex);
     },
+    extractLegendaryPower: (itemId) => {
+      sound.unlock();
+      return engine.extractLegendaryPower(itemId);
+    },
+    toggleKanaiPower: (effect) => {
+      sound.unlock();
+      return engine.toggleKanaiPower(effect);
+    },
     buyPotion: (kind, qty) => {
       sound.unlock();
       return engine.buyPotion(kind, qty);

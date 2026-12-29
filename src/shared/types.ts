@@ -135,6 +135,7 @@ export interface PlayerSettings {
   autoMpPotionThreshold: number; // 0 = off, or 30 / 50 (%)
   autoSalvageRarity: 'none' | 'common' | 'magic';
   compactDamageText: boolean;
+  enableBloom?: boolean;
 }
 
 export interface CombatDecal {
@@ -314,6 +315,8 @@ export interface PlayerState {
   gems: Record<GemKind, number>;
   wingTier: WingTier;
   wingMaterials: WingMaterialBag;
+  extractedPowers: string[];
+  equippedPowers: string[];
   skillCooldowns: Record<string, number>;
   basicAttackCd: number;
   hitFlash: number;
@@ -730,6 +733,8 @@ export interface GameActions {
   reforgeEquipped: (slot: EquipSlot) => { ok: boolean; message: string };
   socketGem: (slot: EquipSlot, socketIndex: number, gem: GemKind) => { ok: boolean; message: string };
   unsocketGem: (slot: EquipSlot, socketIndex: number) => { ok: boolean; message: string };
+  extractLegendaryPower: (itemId: string) => { ok: boolean; message: string };
+  toggleKanaiPower: (effect: string) => { ok: boolean; message: string };
   buyPotion: (kind: 'hp' | 'mp', qty: number) => boolean;
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
   upgradeTalent: (talentId: TalentId) => boolean;

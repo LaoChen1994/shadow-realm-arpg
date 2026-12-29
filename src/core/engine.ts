@@ -8,8 +8,10 @@ import {
   HP_POTION_COST,
   INITIAL_NPCS,
   INVENTORY_CAPACITY,
+  KANAI_EXTRACT_COST,
   MAX_CHARACTER_SLOTS,
   MAX_ENHANCE_LEVEL,
+  MAX_KANAI_POWERS,
   MP_POTION_COST,
   QUEST_DEFINITIONS,
   RARITY_META,
@@ -293,6 +295,8 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     gems: { ...DEFAULT_PLAYER_GEMS },
     wingTier: 0,
     wingMaterials: { ...DEFAULT_WING_MATERIALS },
+    extractedPowers: [],
+    equippedPowers: [],
     skillCooldowns,
     basicAttackCd: 0,
     hitFlash: 0,
@@ -1136,6 +1140,7 @@ export class GameEngine implements GameActions {
         skillTree: savedSkillTree,
         activeTitle: savedActiveTitle,
         wingTier: (savedPlayer.wingTier ?? 0) as WingTier,
+        equippedPowers: Array.isArray(savedPlayer.equippedPowers) ? savedPlayer.equippedPowers : [],
       });
 
       const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)
@@ -1175,6 +1180,12 @@ export class GameEngine implements GameActions {
               mayaGems: Math.max(0, Math.round(savedPlayer.wingMaterials.mayaGems || 0)),
             }
           : { ...DEFAULT_WING_MATERIALS },
+        extractedPowers: Array.isArray(savedPlayer.extractedPowers)
+          ? [...new Set(savedPlayer.extractedPowers)]
+          : [],
+        equippedPowers: Array.isArray(savedPlayer.equippedPowers)
+          ? savedPlayer.equippedPowers.slice(0, MAX_KANAI_POWERS)
+          : [],
         skillCooldowns: rebuiltCooldowns,
         unlockedWaypoints: unlocked,
         activeBuffs: savedBuffs,
@@ -1799,6 +1810,68 @@ export class GameEngine implements GameActions {
     pushNotice(this.state, msg, 'info');
     this.saveGame();
     return { ok: true, message: msg };
+  }
+
+  public extractLegendaryPower(itemId: string): { ok: boolean; message: string } {
+    const player = this.state.player;
+    const idx = player.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) {
+      return { ok: false, message: '未在随身背包中找到该传奇装备。' };
+    }
+    const item = player.inventory[idx];
+    if (item.locked) {
+      return { ok: false, message: '该传奇装备已锁定，请先解锁后再投入远古魔盒萃取。' };
+    }
+    if (item.rarity !== 'legendary' || !item.legendaryEffect) {
+      return { ok: false, message: '仅拥有传奇特效的暗金装备可进行远古魔盒萃取！' };
+    }
+    if (player.extractedPowers.includes(item.legendaryEffect)) {
+      return { ok: false, message: '该传奇威能已在你的魔盒威能库中，无需重复萃取！' };
+    }
+    if (player.gold < KANAI_EXTRACT_COST) {
+      return { ok: false, message: `金币不足！萃取传奇威能需要 ${KANAI_EXTRACT_COST} 金币。` };
+    }
+
+    player.gold -= KANAI_EXTRACT_COST;
+    const effect = item.legendaryEffect;
+    player.inventory.splice(idx, 1);
+    player.extractedPowers.push(effect);
+    if (player.equippedPowers.length < MAX_KANAI_POWERS) {
+      player.equippedPowers.push(effect);
+    }
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'level_up');
+    spawnParticles(this.state, player.x, player.y, '#c77dff', 30, 165, 5);
+    const msg = `远古魔盒萃取成功！已永久收录威能：${effect}`;
+    pushNotice(this.state, msg, 'legendary');
+    this.saveGame();
+    return { ok: true, message: msg };
+  }
+
+  public toggleKanaiPower(effect: string): { ok: boolean; message: string } {
+    const player = this.state.player;
+    if (!player.extractedPowers.includes(effect)) {
+      return { ok: false, message: '尚未萃取该传奇威能。' };
+    }
+    const eqIdx = player.equippedPowers.indexOf(effect);
+    if (eqIdx !== -1) {
+      player.equippedPowers.splice(eqIdx, 1);
+      this.recomputePlayerStats(false);
+      pushSound(this.state, 'loot_coin');
+      this.saveGame();
+      return { ok: true, message: '已卸下该魔盒威能槽位。' };
+    }
+    if (player.equippedPowers.length >= MAX_KANAI_POWERS) {
+      return {
+        ok: false,
+        message: `远古魔盒最多同时激活 ${MAX_KANAI_POWERS} 条传奇威能，请先卸下一条再切换！`,
+      };
+    }
+    player.equippedPowers.push(effect);
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'enhance_ok');
+    this.saveGame();
+    return { ok: true, message: '已激活魔盒威能！战斗中无需穿戴原装备即可生效。' };
   }
 
   private activateInteractable(inter: WorldInteractable): boolean {

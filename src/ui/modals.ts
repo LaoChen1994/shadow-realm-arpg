@@ -11,8 +11,10 @@ import {
   INVENTORY_CAPACITY,
   ITEM_SET_ORDER,
   ITEM_SETS,
+  KANAI_EXTRACT_COST,
   MAX_CHARACTER_SLOTS,
   MAX_ENHANCE_LEVEL,
+  MAX_KANAI_POWERS,
   MAX_LEVEL,
   MP_POTION_COST,
   QUEST_DEFINITIONS,
@@ -152,6 +154,7 @@ export class ModalView {
   private selectedInvId: string | null = null;
   private selectedEquipSlot: EquipSlot = 'weapon';
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
+  private blacksmithTab: 'forge' | 'cube' = 'forge';
   private selectedRiftTier = 1;
   private characterTab: 'stats' | 'talents' | 'titles' | 'wings' = 'stats';
   private marketTab: 'browse' | 'sell' | 'mine' = 'browse';
@@ -303,6 +306,7 @@ export class ModalView {
           return `${it.id}:${it.enhanceLevel}:${it.powerScore}:${affSig}:${sockSig}`;
         }).join(',');
         const gemSig = GEM_ORDER.map((g) => player.gems?.[g] ?? 0).join(',');
+        const cubeSig = `${player.extractedPowers?.length ?? 0}:${(player.equippedPowers ?? []).join('|')}`;
         let cCommon = 0;
         let cMagic = 0;
         let cRare = 0;
@@ -311,7 +315,7 @@ export class ModalView {
           else if (it.rarity === 'magic') cMagic++;
           else if (it.rarity === 'rare') cRare++;
         }
-        return `bs|${player.gold}|${eqSig}|${gemSig}|${cCommon},${cMagic},${cRare}|${this.selectedBlacksmithSlot}|${this.feedbackSeq}`;
+        return `bs|${this.blacksmithTab}|${player.gold}|${eqSig}|${gemSig}|${cubeSig}|${cCommon},${cMagic},${cRare}|${this.selectedBlacksmithSlot}|${this.feedbackSeq}`;
       }
       case 'merchant': {
         const bagSig = player.inventory.map((i) => `${i.id}:${i.sellPrice}:${i.locked ? 1 : 0}`).join(',');
@@ -345,7 +349,7 @@ export class ModalView {
       }
       case 'settings': {
         const st = player.settings;
-        return `settings|${st.autoHpPotionThreshold}|${st.autoMpPotionThreshold}|${st.autoSalvageRarity}|${st.compactDamageText ? 1 : 0}`;
+        return `settings|${st.autoHpPotionThreshold}|${st.autoMpPotionThreshold}|${st.autoSalvageRarity}|${st.compactDamageText ? 1 : 0}|${st.enableBloom ? 1 : 0}`;
       }
       case 'skilltree': {
         const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === player.classId);
@@ -1695,42 +1699,138 @@ export class ModalView {
       (i) => i.rarity === 'common' || i.rarity === 'magic' || i.rarity === 'rare',
     ).length;
 
+    const isCubeTab = this.blacksmithTab === 'cube';
+    const extractableLegendaries = player.inventory.filter(
+      (i) => i.rarity === 'legendary' && Boolean(i.legendaryEffect) && !i.locked,
+    );
+    const extractedPowers = player.extractedPowers ?? [];
+    const equippedPowers = player.equippedPowers ?? [];
+
+    const cubeBodyHtml = `
+      <div class="cube-layout">
+        <div class="cube-panel">
+          <div class="section-heading">
+            <span>投入背包传奇装备萃取威能</span>
+            <span class="tabular-nums" style="color:#ffd866">费用 ${KANAI_EXTRACT_COST} 金/次</span>
+          </div>
+          <div style="font-size:11px; color:var(--text-secondary); margin-bottom:8px">
+            消耗一件未锁定的传奇暗金装备，永久提取其传奇特效存入远古魔盒（最多同时激活 ${MAX_KANAI_POWERS} 条，每条额外 +115 战力与 +5% 技能伤害）。
+          </div>
+          <div class="cube-list">
+            ${
+              extractableLegendaries.length > 0
+                ? extractableLegendaries
+                    .map((it) => {
+                      const already = extractedPowers.includes(it.legendaryEffect ?? '');
+                      const canAfford = player.gold >= KANAI_EXTRACT_COST;
+                      return `
+                        <div class="cube-item-card rarity-legendary">
+                          <div class="cube-item-meta">
+                            <div class="rarity-text-legendary" style="font-weight:700">${escapeHtml(it.name)}</div>
+                            <div class="cube-effect-text">${escapeHtml(it.legendaryEffect ?? '')}</div>
+                          </div>
+                          <button
+                            type="button"
+                            class="gothic-btn gothic-btn-sm gothic-btn-primary"
+                            data-action="cube-extract"
+                            data-item-id="${escapeHtml(it.id)}"
+                            ${already || !canAfford ? 'disabled' : ''}
+                          >
+                            ${already ? '已收录' : `萃取 (${KANAI_EXTRACT_COST}金)`}
+                          </button>
+                        </div>
+                      `;
+                    })
+                    .join('')
+                : `<div class="market-empty">随身背包暂无未锁定的可萃取传奇装备。</div>`
+            }
+          </div>
+        </div>
+
+        <div class="cube-panel">
+          <div class="section-heading">
+            <span>远古魔盒威能库 (${extractedPowers.length})</span>
+            <span class="rarity-badge" style="color:#d499ff">已激活 ${equippedPowers.length}/${MAX_KANAI_POWERS}</span>
+          </div>
+          <div class="cube-list">
+            ${
+              extractedPowers.length > 0
+                ? extractedPowers
+                    .map((eff) => {
+                      const active = equippedPowers.includes(eff);
+                      return `
+                        <div class="cube-power-card ${active ? 'is-active' : ''}">
+                          <div class="cube-effect-text" style="color:${active ? '#ffe7a6' : 'var(--text-primary)'}">${escapeHtml(eff)}</div>
+                          <button
+                            type="button"
+                            class="gothic-btn gothic-btn-sm ${active ? '' : 'gothic-btn-gold'}"
+                            data-action="cube-toggle"
+                            data-effect="${escapeHtml(eff)}"
+                          >
+                            ${active ? '卸下' : '激活威能'}
+                          </button>
+                        </div>
+                      `;
+                    })
+                    .join('')
+                : `<div class="market-empty">尚未萃取任何传奇威能，从左侧投入多余的暗金装备即可永久解锁！</div>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
     return this.wrapModal(
-      '铁匠·赫拉德 — 神兵锻造与回收',
+      '铁匠·赫拉德 — 神兵锻造与远古魔盒',
       `<span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>`,
       `
         ${npc ? `<div class="npc-greeting-bar">“${escapeHtml(npc.greeting)}”</div>` : ''}
-        ${this.renderFeedbackBanner()}
-        <div class="bs-layout">
-          <div>
-            <div class="section-heading"><span>选择要强化的已穿戴装备</span></div>
-            <div class="equipped-list">${slotCards}</div>
-          </div>
-
-          <div>
-            <div class="section-heading"><span>铁匠熔炉</span></div>
-            ${forgeHtml}
-
-            <div class="salvage-box">
-              <div class="section-heading" style="margin-bottom:4px">
-                <span>一键装备回收（换取金币）</span>
-                <span class="tabular-nums">背包 ${player.inventory.length}/${INVENTORY_CAPACITY}</span>
-              </div>
-              <div style="font-size:11px; color:var(--text-muted)">仅回收背包内未穿戴的低阶装备，史诗与传奇暗金绝对安全保留。</div>
-              <div class="salvage-btns">
-                <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common" ${commonCount === 0 ? 'disabled' : ''}>
-                  回收所有普通装备 (${commonCount})
-                </button>
-                <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic" ${magicCount === 0 ? 'disabled' : ''}>
-                  回收普通+魔法装备 (${magicCount})
-                </button>
-                <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="rare" ${rareCount === 0 ? 'disabled' : ''}>
-                  回收普通+魔法+稀有装备 (${rareCount})
-                </button>
-              </div>
-            </div>
-          </div>
+        <div class="char-tabs">
+          <button type="button" class="char-tab-btn ${!isCubeTab ? 'is-active' : ''}" data-action="bs-tab" data-tab="forge">
+            <span>神兵强化 · 洗练 · 宝石镶嵌</span>
+          </button>
+          <button type="button" class="char-tab-btn ${isCubeTab ? 'is-active' : ''}" data-action="bs-tab" data-tab="cube">
+            <span>远古魔盒 · 传奇威能萃取</span>
+            <span class="tabular-nums" style="font-size:11px; color:#d499ff">(${equippedPowers.length}/${MAX_KANAI_POWERS})</span>
+          </button>
         </div>
+        ${this.renderFeedbackBanner()}
+        ${
+          isCubeTab
+            ? cubeBodyHtml
+            : `
+              <div class="bs-layout">
+                <div>
+                  <div class="section-heading"><span>选择要强化的已穿戴装备</span></div>
+                  <div class="equipped-list">${slotCards}</div>
+                </div>
+
+                <div>
+                  <div class="section-heading"><span>铁匠熔炉</span></div>
+                  ${forgeHtml}
+
+                  <div class="salvage-box">
+                    <div class="section-heading" style="margin-bottom:4px">
+                      <span>一键装备回收（换取金币）</span>
+                      <span class="tabular-nums">背包 ${player.inventory.length}/${INVENTORY_CAPACITY}</span>
+                    </div>
+                    <div style="font-size:11px; color:var(--text-muted)">仅回收背包内未穿戴的低阶装备，史诗与传奇暗金绝对安全保留。</div>
+                    <div class="salvage-btns">
+                      <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common" ${commonCount === 0 ? 'disabled' : ''}>
+                        回收所有普通装备 (${commonCount})
+                      </button>
+                      <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic" ${magicCount === 0 ? 'disabled' : ''}>
+                        回收普通+魔法装备 (${magicCount})
+                      </button>
+                      <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="rare" ${rareCount === 0 ? 'disabled' : ''}>
+                        回收普通+魔法+稀有装备 (${rareCount})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `
+        }
       `,
     );
   }
@@ -2339,6 +2439,20 @@ export class ModalView {
               data-action="toggle-compact-dmg"
             >
               ${st.compactDamageText ? '已开启' : '已关闭'}
+            </button>
+          </div>
+
+          <div class="setting-row setting-row-inline">
+            <div>
+              <div class="setting-title">电影级 WebGL 辉光特效 (UnrealBloom)</div>
+              <div class="setting-desc">开启 Three.js HDR 后期泛光，让圣翼、法术、熔岩与传奇光柱呈现真实辉光（核显/低配可关闭保持满帧）</div>
+            </div>
+            <button
+              type="button"
+              class="setting-toggle-btn ${st.enableBloom ? 'is-on' : ''}"
+              data-action="toggle-bloom"
+            >
+              ${st.enableBloom ? '已开启' : '已关闭'}
             </button>
           </div>
         </div>
@@ -3553,6 +3667,34 @@ export class ModalView {
         break;
       }
 
+      case 'bs-tab': {
+        const tab = actionEl.dataset.tab as 'forge' | 'cube' | undefined;
+        if (tab && tab !== this.blacksmithTab) {
+          this.blacksmithTab = tab;
+          this.feedback = null;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'cube-extract': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          const res = this.actions.extractLegendaryPower(id);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'cube-toggle': {
+        const eff = actionEl.dataset.effect;
+        if (eff) {
+          const res = this.actions.toggleKanaiPower(eff);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
       case 'buy-potion': {
         const kind = actionEl.dataset.kind as 'hp' | 'mp' | undefined;
         const qty = Number(actionEl.dataset.qty ?? 1);
@@ -3648,6 +3790,16 @@ export class ModalView {
         if (this.lastState) {
           this.actions.updateSettings({
             compactDamageText: !this.lastState.player.settings.compactDamageText,
+          });
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'toggle-bloom': {
+        if (this.lastState) {
+          this.actions.updateSettings({
+            enableBloom: !this.lastState.player.settings.enableBloom,
           });
           this.forceRefresh();
         }

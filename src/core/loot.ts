@@ -238,6 +238,7 @@ export function computePlayerStats(
     skillTree?: Record<string, number>;
     activeTitle?: TitleId | null;
     wingTier?: WingTier;
+    equippedPowers?: string[];
   },
 ): ComputedStats {
   const cls = HERO_CLASSES[player.classId];
@@ -602,6 +603,13 @@ export function computePlayerStats(
     wingPowerBonus = wingDef.tier * 165;
     hasWingSpeed = true;
     if (wingDef.cdr > 0) hasWingCdr = true;
+  }
+
+  // Apply active Kanai's Cube extracted legendary powers
+  const activeCubeCount = Array.isArray(player.equippedPowers) ? player.equippedPowers.length : 0;
+  if (activeCubeCount > 0) {
+    skillDmgBonus += activeCubeCount * 5;
+    legendaryBonus += activeCubeCount * 115;
   }
 
   if (hasHaste) {

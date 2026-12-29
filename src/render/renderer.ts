@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../shared/config.ts';
 import type { HeroClassId, SummonEntity, Vec2, WorldState } from '../shared/types.ts';
 import { Environment3D } from './environment3d.ts';
@@ -64,6 +68,9 @@ export class GameRenderer {
   private readonly ndc = new THREE.Vector2();
   private readonly hitPoint = new THREE.Vector3();
 
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
 
@@ -112,9 +119,39 @@ export class GameRenderer {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(width, height);
+    }
+
     if (this.overlay) {
       this.overlay.resize(width, height, dpr);
     }
+  }
+
+  private ensureBloomComposer(): EffectComposer {
+    if (this.composer) return this.composer;
+    const composer = new EffectComposer(this.renderer);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    composer.setPixelRatio(dpr);
+    composer.setSize(this.viewportW, this.viewportH);
+    const renderPass = new RenderPass(this.scene, this.camera);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(this.viewportW, this.viewportH),
+      0.46,
+      0.38,
+      0.82,
+    );
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
+    this.composer = composer;
+    this.bloomPass = bloomPass;
+    return composer;
   }
 
   public getCamera(): { x: number; y: number } {
@@ -165,8 +202,12 @@ export class GameRenderer {
     // 4. Update isometric Diablo camera
     this.updateCamera(state, time);
 
-    // 5. Render Three.js WebGL 3D world
-    this.renderer.render(this.scene, this.camera);
+    // 5. Render Three.js WebGL 3D world (optional cinematic UnrealBloomPass)
+    if (state.player.settings?.enableBloom) {
+      this.ensureBloomComposer().render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // 6. Render crisp 3D-projected 2D labels, HP bars, titles, crit text & compass
     if (this.overlay) {

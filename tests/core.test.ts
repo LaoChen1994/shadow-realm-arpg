@@ -43,6 +43,7 @@ import {
   damageEnemy,
   damagePlayer,
   grantExpAndCheckLevelUp,
+  hasLegendaryEffect,
   spawnCombatDecal,
   spawnEnemyProjectile,
   spawnFloatingText,
@@ -1740,5 +1741,43 @@ describe('V4-M1: Skill Tree Build Code Export & Import', () => {
     war.startNewGame('warrior', '狂战');
     const badRes = war.importSkillBuildCode(code);
     expect(badRes.ok).toBe(false);
+  });
+});
+
+describe('V4-M2: Kanai Cube Legendary Power Extraction', () => {
+  it('extracts legendary powers permanently, enforces max 2 active slots, and activates combat checks', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage', '魔盒大法');
+    const st = engine.getState();
+    st.player.gold = 3000;
+
+    const leg1 = generateEquipment(12, 'legendary', 'weapon', makeSeededRng(111));
+    leg1.legendaryEffect = '【传奇特效】击杀怪物时所有技能冷却缩短 0.6 秒';
+    const leg2 = generateEquipment(12, 'legendary', 'ring', makeSeededRng(222));
+    leg2.legendaryEffect = '【传奇特效】暴击时回复 5% 最大法力并额外追加伤害';
+    const leg3 = generateEquipment(12, 'legendary', 'amulet', makeSeededRng(333));
+    leg3.legendaryEffect = '【传奇特效】对精英与首领伤害提升 20%';
+    st.player.inventory.push(leg1, leg2, leg3);
+
+    const powerBefore = st.player.stats.powerScore;
+    expect(engine.extractLegendaryPower(leg1.id).ok).toBe(true);
+    expect(st.player.extractedPowers).toContain(leg1.legendaryEffect);
+    expect(st.player.equippedPowers).toContain(leg1.legendaryEffect);
+    expect(hasLegendaryEffect(st.player, '冷却缩短')).toBe(true);
+    expect(st.player.stats.powerScore).toBeGreaterThan(powerBefore);
+
+    expect(engine.extractLegendaryPower(leg2.id).ok).toBe(true);
+    expect(st.player.equippedPowers.length).toBe(2);
+
+    // 3rd extracted power goes to library (not auto-equipped because 2 slots full)
+    expect(engine.extractLegendaryPower(leg3.id).ok).toBe(true);
+    expect(st.player.extractedPowers.length).toBe(3);
+    expect(st.player.equippedPowers.length).toBe(2);
+    expect(engine.toggleKanaiPower(leg3.legendaryEffect).ok).toBe(false);
+
+    // Unequip 1st, then equip 3rd
+    expect(engine.toggleKanaiPower(leg1.legendaryEffect).ok).toBe(true);
+    expect(engine.toggleKanaiPower(leg3.legendaryEffect).ok).toBe(true);
+    expect(hasLegendaryEffect(st.player, '精英与首领')).toBe(true);
   });
 });

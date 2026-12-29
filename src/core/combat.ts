@@ -178,9 +178,16 @@ export function spawnCombatDecal(
 }
 
 export function hasLegendaryEffect(
-  player: Pick<PlayerState, 'equipment'>,
+  player: Pick<PlayerState, 'equipment'> & { equippedPowers?: string[] },
   keyword: string,
 ): boolean {
+  if (Array.isArray(player.equippedPowers)) {
+    for (const power of player.equippedPowers) {
+      if (power && power.includes(keyword)) {
+        return true;
+      }
+    }
+  }
   for (const slot of EQUIP_SLOTS) {
     const item = player.equipment[slot];
     if (item?.legendaryEffect && item.legendaryEffect.includes(keyword)) {
