@@ -14,6 +14,7 @@ import type {
   EnemyEntity,
   FloatingText,
   NpcEntity,
+  OnlineHeroPresence,
   PlayerState,
   SummonEntity,
   WaypointEntity,
@@ -212,6 +213,14 @@ export class Overlay2D {
     // 5. Player overhead honor title & mini HP bar when injured
     if (state.started) {
       this.drawPlayerOverhead(ctx, state.player, state.time, camera, width, height);
+    }
+
+    // 5.5 Remote Online Heroes in same zone (MMO live town presence)
+    if (state.started && !state.rift.active && Array.isArray(state.onlineHeroes)) {
+      for (const remote of state.onlineHeroes) {
+        if (remote.zone !== state.currentZone) continue;
+        this.drawRemoteHeroOverhead(ctx, remote, camera, width, height);
+      }
     }
 
     // 6. Diegetic Golden Quest / Boss Compass Arrow around Hero
@@ -669,6 +678,62 @@ export class Overlay2D {
       }
     }
 
+    ctx.restore();
+  }
+
+  private drawRemoteHeroOverhead(
+    ctx: CanvasRenderingContext2D,
+    remote: OnlineHeroPresence,
+    camera: THREE.PerspectiveCamera,
+    width: number,
+    height: number,
+  ): void {
+    const ok = this.project(
+      remote.x,
+      remote.y,
+      2.85,
+      camera,
+      width,
+      height,
+    );
+    if (!ok) return;
+    const { sx, sy } = this.projOut;
+    if (sx < -120 || sx > width + 120 || sy < -60 || sy > height + 60) return;
+
+    const classTag =
+      remote.classId === 'warrior' ? '战' : remote.classId === 'mage' ? '法' : '召';
+    const label = `[${classTag}] ${remote.heroName} · Lv.${remote.level}`;
+    ctx.save();
+    ctx.font = `700 11.5px ${FONT_FAMILY}`;
+    const tw = ctx.measureText(label).width;
+    const pillW = tw + 16;
+    const pillH = 20;
+
+    ctx.beginPath();
+    ctx.roundRect(sx - pillW * 0.5, sy - pillH * 0.5, pillW, pillH, 10);
+    ctx.fillStyle = 'rgba(10, 18, 28, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(102, 232, 255, 0.78)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#9ef4ff';
+    ctx.fillText(label, sx, sy + 0.5);
+
+    if (remote.activeTitle) {
+      const titleDef = TITLE_DEFINITIONS.find((t) => t.id === remote.activeTitle);
+      if (titleDef) {
+        const tText = `《${titleDef.name}》`;
+        ctx.font = `700 10.5px ${FONT_FAMILY}`;
+        ctx.strokeStyle = 'rgba(5, 4, 10, 0.92)';
+        ctx.lineWidth = 2.6;
+        ctx.strokeText(tText, sx, sy - 16);
+        ctx.fillStyle = titleDef.color;
+        ctx.fillText(tText, sx, sy - 16);
+      }
+    }
     ctx.restore();
   }
 

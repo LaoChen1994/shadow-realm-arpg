@@ -647,6 +647,30 @@ export interface MarketListing {
   createdAt: number;
 }
 
+export interface OnlineHeroPresence {
+  sessionId: string;
+  username: string | null;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  wingTier: WingTier;
+  activeTitle: TitleId | null;
+  zone: ZoneId;
+  x: number;
+  y: number;
+  facing: number;
+  updatedAt: number;
+}
+
+export interface WorldChatMessage {
+  id: string;
+  kind: 'chat' | 'broadcast';
+  senderName: string;
+  classId?: HeroClassId;
+  text: string;
+  createdAt: number;
+}
+
 export interface WorldState {
   started: boolean;
   time: number;
@@ -660,6 +684,9 @@ export interface WorldState {
   inspectedHero: LeaderboardInspectProfile | null;
   marketListings: MarketListing[];
   marketPendingGold: number;
+  onlineHeroes: OnlineHeroPresence[];
+  onlineCount: number;
+  worldChat: WorldChatMessage[];
   activeSlotId: string | null;
   characterSlots: CharacterSlotSummary[];
   sharedStash: EquipmentItem[];
@@ -765,6 +792,7 @@ export interface GameActions {
   buyMarketListing: (listingId: string) => Promise<{ ok: boolean; message: string }>;
   cancelMarketListing: (listingId: string) => Promise<{ ok: boolean; message: string }>;
   claimMarketGold: () => Promise<{ ok: boolean; amount: number; message: string }>;
+  sendWorldChat: (text: string) => Promise<boolean>;
   selectCharacterSlot: (slotId: string) => boolean;
   createCharacterInSlot: (slotId: string, classId: HeroClassId, heroName?: string) => void;
   deleteCharacterSlot: (slotId: string) => boolean;

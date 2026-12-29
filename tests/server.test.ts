@@ -353,4 +353,63 @@ describe('Shadow Realm Backend Account & Cloud Save Server', () => {
     const claimAgainJson = (await claimAgain.json()) as { amount: number };
     expect(claimAgainJson.amount).toBe(0);
   });
+
+  it('tracks live online heroes in Sanctuary and relays world chat & global broadcasts', async () => {
+    const srv = await startTestServer();
+
+    const hb1 = await fetch(`${srv.baseUrl}/api/world/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 'ses_alpha',
+        heroName: '赤月战神',
+        classId: 'warrior',
+        level: 18,
+        wingTier: 3,
+        zone: 'sanctuary',
+        x: 720,
+        y: 800,
+        facing: 1.5,
+      }),
+    });
+    expect(hb1.status).toBe(200);
+
+    const hb2 = await fetch(`${srv.baseUrl}/api/world/heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 'ses_beta',
+        heroName: '冥界君王',
+        classId: 'summoner',
+        level: 15,
+        wingTier: 2,
+        zone: 'sanctuary',
+        x: 820,
+        y: 810,
+        facing: -1.5,
+      }),
+    });
+    const hb2Json = (await hb2.json()) as {
+      ok: boolean;
+      onlineCount: number;
+      players: Array<{ sessionId: string; heroName: string; wingTier: number }>;
+    };
+    expect(hb2Json.ok).toBe(true);
+    expect(hb2Json.onlineCount).toBe(2);
+    expect(hb2Json.players.map((p) => p.heroName).sort()).toEqual(['冥界君王', '赤月战神']);
+
+    const chatRes = await fetch(`${srv.baseUrl}/api/world/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'chat',
+        senderName: '赤月战神',
+        classId: 'warrior',
+        text: '勇者庇护城集合冲秘境！',
+      }),
+    });
+    expect(chatRes.status).toBe(201);
+    const chatJson = (await chatRes.json()) as { ok: boolean; messages: Array<{ text: string }> };
+    expect(chatJson.messages.some((m) => m.text === '勇者庇护城集合冲秘境！')).toBe(true);
+  });
 });
