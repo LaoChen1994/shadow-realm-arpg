@@ -1,4 +1,5 @@
 import {
+  DEFAULT_PLAYER_SETTINGS,
   EQUIP_SLOTS,
   HERO_CLASSES,
   HP_POTION_COST,
@@ -13,6 +14,7 @@ import {
   SHRINE_META,
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
+  TITLE_DEFINITIONS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
@@ -32,6 +34,7 @@ import type {
   InputState,
   ItemRarity,
   ItemSetId,
+  PlayerSettings,
   PlayerState,
   PrimaryAttrKey,
   QaSceneId,
@@ -40,6 +43,7 @@ import type {
   SavePayload,
   SoundEvent,
   TalentId,
+  TitleId,
   WaypointEntity,
   WorldInteractable,
   WorldState,
@@ -242,6 +246,9 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     killStreakTimer: 0,
     bestKillStreak: 0,
     highestRiftTier: 0,
+    unlockedTitles: [],
+    activeTitle: null,
+    settings: { ...DEFAULT_PLAYER_SETTINGS },
   };
 }
 
@@ -255,6 +262,9 @@ export class GameEngine implements GameActions {
   private state: WorldState;
   private muted: boolean;
   private autosaveTimer = 0;
+  private autoHpPotionCd = 0;
+  private autoMpPotionCd = 0;
+  private titleCheckTimer = 0;
   private qaMode = false;
   private overworldSnapshot: {
     enemies: EnemyEntity[];
@@ -410,6 +420,16 @@ export class GameEngine implements GameActions {
         savedPlayer.talents && typeof savedPlayer.talents === 'object'
           ? { ...savedPlayer.talents }
           : {};
+      const savedTitles: TitleId[] = Array.isArray(savedPlayer.unlockedTitles)
+        ? [...savedPlayer.unlockedTitles]
+        : [];
+      const savedActiveTitle: TitleId | null =
+        savedPlayer.activeTitle && savedTitles.includes(savedPlayer.activeTitle)
+          ? savedPlayer.activeTitle
+          : null;
+      const savedSettings: PlayerSettings = savedPlayer.settings
+        ? { ...DEFAULT_PLAYER_SETTINGS, ...savedPlayer.settings }
+        : { ...DEFAULT_PLAYER_SETTINGS };
       const stats = computePlayerStats({
         classId: savedPlayer.classId,
         level: savedPlayer.level,
@@ -417,6 +437,7 @@ export class GameEngine implements GameActions {
         equipment: savedPlayer.equipment ?? {},
         activeBuffs: savedBuffs,
         talents: savedTalents,
+        activeTitle: savedActiveTitle,
       });
 
       const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)
@@ -430,6 +451,9 @@ export class GameEngine implements GameActions {
           typeof savedPlayer.unspentTalentPoints === 'number'
             ? savedPlayer.unspentTalentPoints
             : Math.max(1, savedPlayer.level),
+        unlockedTitles: savedTitles,
+        activeTitle: savedActiveTitle,
+        settings: savedSettings,
         equipment: savedPlayer.equipment ?? {},
         inventory: Array.isArray(savedPlayer.inventory) ? savedPlayer.inventory : [],
         skillCooldowns: savedPlayer.skillCooldowns ?? {},
@@ -644,11 +668,34 @@ export class GameEngine implements GameActions {
     }
 
     if (loot.kind === 'equipment' && loot.item) {
+      const item = loot.item;
+      const autoRarity = player.settings.autoSalvageRarity;
+      if (
+        autoRarity !== 'none' &&
+        !item.setId &&
+        !item.locked &&
+        RARITY_ORDER.indexOf(item.rarity) <= RARITY_ORDER.indexOf(autoRarity)
+      ) {
+        player.gold += item.sellPrice;
+        this.state.loots.splice(idx, 1);
+        pushSound(this.state, 'loot_coin');
+        spawnFloatingText(
+          this.state,
+          loot.x,
+          loot.y - 16,
+          `+${item.sellPrice}金 (自动回收)`,
+          '#ffd859',
+          1.05,
+        );
+        this.checkTitleUnlocks();
+        this.saveGame();
+        return;
+      }
+
       if (player.inventory.length >= INVENTORY_CAPACITY) {
         pushNotice(this.state, '背包已满！请先回铁匠铺一键回收低阶装备。', 'danger');
         return;
       }
-      const item = loot.item;
       player.inventory.push(item);
       this.state.loots.splice(idx, 1);
 
@@ -792,10 +839,50 @@ export class GameEngine implements GameActions {
     const player = this.state.player;
     const idx = player.inventory.findIndex((it) => it.id === itemId);
     if (idx === -1) return;
+    if (player.inventory[idx].locked) {
+      pushNotice(this.state, '该装备已锁定，请先解锁后再出售。', 'danger');
+      return;
+    }
     const [removed] = player.inventory.splice(idx, 1);
     player.gold += removed.sellPrice;
     pushSound(this.state, 'loot_coin');
     pushNotice(this.state, `出售「${removed.name}」获得 ${removed.sellPrice} 金币`, 'gold');
+    this.checkTitleUnlocks();
+    this.saveGame();
+  }
+
+  public toggleLockItem(itemId: string): boolean {
+    const player = this.state.player;
+    const invItem = player.inventory.find((it) => it.id === itemId);
+    if (invItem) {
+      invItem.locked = !invItem.locked;
+      this.saveGame();
+      return Boolean(invItem.locked);
+    }
+
+    for (const slot of EQUIP_SLOTS) {
+      const eq = player.equipment[slot];
+      if (eq && eq.id === itemId) {
+        eq.locked = !eq.locked;
+        this.saveGame();
+        return Boolean(eq.locked);
+      }
+    }
+
+    return false;
+  }
+
+  public sortInventory(): void {
+    const player = this.state.player;
+    player.inventory.sort((a, b) => {
+      const lockDiff = Number(Boolean(b.locked)) - Number(Boolean(a.locked));
+      if (lockDiff !== 0) return lockDiff;
+      const rarityDiff = RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity);
+      if (rarityDiff !== 0) return rarityDiff;
+      const setDiff = Number(Boolean(b.setId)) - Number(Boolean(a.setId));
+      if (setDiff !== 0) return setDiff;
+      return b.powerScore - a.powerScore;
+    });
     this.saveGame();
   }
 
@@ -809,7 +896,7 @@ export class GameEngine implements GameActions {
     const kept: EquipmentItem[] = [];
 
     for (const item of player.inventory) {
-      if (RARITY_ORDER.indexOf(item.rarity) <= threshold) {
+      if (!item.locked && RARITY_ORDER.indexOf(item.rarity) <= threshold) {
         count += 1;
         gold += item.sellPrice;
       } else {
@@ -822,6 +909,7 @@ export class GameEngine implements GameActions {
       player.gold += gold;
       pushSound(this.state, 'loot_coin');
       pushNotice(this.state, `一键回收 ${count} 件装备，获得 ${gold} 金币！`, 'gold');
+      this.checkTitleUnlocks();
       this.saveGame();
     }
 
@@ -1067,6 +1155,77 @@ export class GameEngine implements GameActions {
     return true;
   }
 
+  public equipTitle(titleId: TitleId | null): boolean {
+    const player = this.state.player;
+    if (titleId === null) {
+      player.activeTitle = null;
+      this.recomputePlayerStats(false);
+      this.saveGame();
+      return true;
+    }
+
+    if (!player.unlockedTitles.includes(titleId)) {
+      return false;
+    }
+
+    const prevMaxHp = player.stats.maxHp;
+    player.activeTitle = titleId;
+    player.stats = computePlayerStats(player);
+    const hpGain = Math.max(0, player.stats.maxHp - prevMaxHp);
+    player.hp = Math.min(player.stats.maxHp, player.hp + hpGain);
+    player.mp = Math.min(player.stats.maxMp, player.mp);
+
+    const def = TITLE_DEFINITIONS.find((t) => t.id === titleId);
+    if (def) {
+      pushNotice(this.state, `已佩戴称号【${def.name}】（${def.bonusText}）`, 'gold');
+    }
+    this.saveGame();
+    return true;
+  }
+
+  public updateSettings(patch: Partial<PlayerSettings>): void {
+    const player = this.state.player;
+    player.settings = {
+      ...player.settings,
+      ...patch,
+    };
+    this.recomputePlayerStats(false);
+    this.saveGame();
+  }
+
+  private checkTitleUnlocks(): void {
+    const player = this.state.player;
+    const checks: Array<{ id: TitleId; met: boolean }> = [
+      { id: 'novice_hunter', met: player.kills >= 10 },
+      { id: 'slaughter_king', met: player.bestKillStreak >= 20 },
+      { id: 'boss_slayer', met: player.bossKills >= 1 },
+      { id: 'legend_collector', met: player.legendaryDrops >= 3 },
+      { id: 'rift_conqueror', met: player.highestRiftTier >= 3 },
+      { id: 'rich_tycoon', met: player.gold >= 3000 },
+    ];
+
+    let unlockedAny = false;
+    for (const check of checks) {
+      if (!check.met || player.unlockedTitles.includes(check.id)) continue;
+      player.unlockedTitles.push(check.id);
+      unlockedAny = true;
+
+      const def = TITLE_DEFINITIONS.find((t) => t.id === check.id);
+      if (player.activeTitle === null) {
+        player.activeTitle = check.id;
+        this.recomputePlayerStats(false);
+      }
+      pushSound(this.state, 'quest_complete');
+      if (def) {
+        pushNotice(this.state, `解锁传奇称号【${def.name}】！`, 'gold');
+      }
+    }
+
+    if (unlockedAny) {
+      this.saveGame();
+    }
+  }
+
   public claimQuest(questId: string): boolean {
     const quest = this.state.quests.find((q) => q.id === questId);
     const def = QUEST_DEFINITIONS.find((d) => d.id === questId);
@@ -1113,6 +1272,7 @@ export class GameEngine implements GameActions {
     }
 
     pushSound(this.state, 'quest_complete');
+    this.checkTitleUnlocks();
     this.saveGame();
     return true;
   }
@@ -1601,6 +1761,39 @@ export class GameEngine implements GameActions {
         player.killStreak = 0;
         player.killStreakTimer = 0;
       }
+    }
+
+    // Auto-Potion Engine (respects thresholds & 0.8s cooldown)
+    if (this.autoHpPotionCd > 0) this.autoHpPotionCd = Math.max(0, this.autoHpPotionCd - clampedDt);
+    if (this.autoMpPotionCd > 0) this.autoMpPotionCd = Math.max(0, this.autoMpPotionCd - clampedDt);
+    if (player.hp > 0 && (this.state.rift.active || !ZONES[this.state.currentZone].safeZone)) {
+      const hpPct = (player.hp / Math.max(1, player.stats.maxHp)) * 100;
+      if (
+        player.settings.autoHpPotionThreshold > 0 &&
+        player.hpPotions > 0 &&
+        this.autoHpPotionCd <= 0 &&
+        hpPct <= player.settings.autoHpPotionThreshold
+      ) {
+        this.useHpPotion();
+        this.autoHpPotionCd = 0.8;
+      }
+      const mpPct = (player.mp / Math.max(1, player.stats.maxMp)) * 100;
+      if (
+        player.settings.autoMpPotionThreshold > 0 &&
+        player.mpPotions > 0 &&
+        this.autoMpPotionCd <= 0 &&
+        mpPct <= player.settings.autoMpPotionThreshold
+      ) {
+        this.useMpPotion();
+        this.autoMpPotionCd = 0.8;
+      }
+    }
+
+    // Periodic achievement title unlock checks
+    this.titleCheckTimer += clampedDt;
+    if (this.titleCheckTimer >= 0.45) {
+      this.titleCheckTimer = 0;
+      this.checkTitleUnlocks();
     }
 
     // Player movement & combat controls when no modal blocks input
@@ -2193,6 +2386,19 @@ export class GameEngine implements GameActions {
         this.state.player.inventory = bagSpecs.map(([r, s, lv, setId]) =>
           generateEquipment(lv, r, s, rng, setId),
         );
+        if (this.state.player.inventory[0]) {
+          this.state.player.inventory[0].locked = true;
+        }
+        this.state.player.unlockedTitles = [
+          'novice_hunter',
+          'slaughter_king',
+          'boss_slayer',
+          'legend_collector',
+        ];
+        this.state.player.activeTitle = 'boss_slayer';
+        this.state.player.stats = computePlayerStats(this.state.player);
+        this.state.player.hp = this.state.player.stats.maxHp;
+        this.state.player.mp = this.state.player.stats.maxMp;
         this.state.activeModal = 'inventory';
         this.state.currentZone = 'sanctuary';
         this.state.zoneBanner = null;
@@ -2230,6 +2436,13 @@ export class GameEngine implements GameActions {
           iron_bastion: 3,
         };
         this.state.player.unspentTalentPoints = 3;
+        this.state.player.unlockedTitles = [
+          'novice_hunter',
+          'slaughter_king',
+          'boss_slayer',
+          'legend_collector',
+        ];
+        this.state.player.activeTitle = 'boss_slayer';
         this.state.player.stats = computePlayerStats(this.state.player);
         this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.78);
         this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.65);
@@ -2293,6 +2506,15 @@ export class GameEngine implements GameActions {
           amulet: { rarity: 'legendary', enhance: 4 },
           ring: { rarity: 'legendary', enhance: 4 },
         });
+        this.state.player.unlockedTitles = [
+          'novice_hunter',
+          'slaughter_king',
+          'boss_slayer',
+          'legend_collector',
+          'rift_conqueror',
+        ];
+        this.state.player.activeTitle = 'rift_conqueror';
+        this.state.player.stats = computePlayerStats(this.state.player);
         this.state.player.hp = Math.round(this.state.player.stats.maxHp * 0.82);
         this.state.player.mp = Math.round(this.state.player.stats.maxMp * 0.74);
         this.state.player.killStreak = 24;

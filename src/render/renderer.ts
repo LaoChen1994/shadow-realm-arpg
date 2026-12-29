@@ -5,6 +5,7 @@ import {
   RARITY_META,
   RIFT_ARENA,
   SHRINE_META,
+  TITLE_DEFINITIONS,
   ZONE_ORDER,
   ZONES,
 } from '../shared/config.ts';
@@ -3511,7 +3512,8 @@ export class GameRenderer {
     }
 
     // Compact HP bar above hero when injured
-    if (player.hp < player.stats.maxHp) {
+    const showHpBar = player.hp < player.stats.maxHp;
+    if (showHpBar) {
       const bw = 46;
       const bh = 5;
       const by = -55;
@@ -3520,6 +3522,70 @@ export class GameRenderer {
       ctx.fillRect(-bw * 0.5 - 1, by - 1, bw + 2, bh + 2);
       ctx.fillStyle = '#e03c42';
       ctx.fillRect(-bw * 0.5, by, bw * hpRatio, bh);
+    }
+
+    // Overhead Hero Honor Title Banner (Legend of Mir / Diablo prestige badge)
+    if (player.activeTitle) {
+      const titleDef = TITLE_DEFINITIONS.find((t) => t.id === player.activeTitle);
+      if (titleDef) {
+        const titleFloat = Math.sin(time * 2.4) * 1.4;
+        const titleY = (showHpBar ? -71 : -63) + titleFloat;
+        const pulse = 0.82 + 0.18 * Math.sin(time * 3.6);
+        const titleText = `《${titleDef.name}》`;
+
+        ctx.save();
+        ctx.font = 'bold 11.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+        const tw = ctx.measureText(titleText).width;
+        const pillW = tw + 22;
+        const pillH = 19;
+
+        // Subtle colored prestige glow behind banner
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const glowGrad = ctx.createRadialGradient(0, titleY, 2, 0, titleY, pillW * 0.62);
+        glowGrad.addColorStop(0, `${titleDef.color}48`);
+        glowGrad.addColorStop(0.6, `${titleDef.color}16`);
+        glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = glowGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, titleY, pillW * 0.64, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Dark translucent honor ribbon pill
+        drawRoundedRectPath(ctx, -pillW * 0.5, titleY - pillH * 0.5, pillW, pillH, 9);
+        ctx.fillStyle = 'rgba(9, 8, 16, 0.78)';
+        ctx.fill();
+        ctx.strokeStyle = `${titleDef.color}bb`;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Flanking ornamental metallic diamond accents
+        ctx.fillStyle = titleDef.color;
+        for (const side of [-1, 1]) {
+          const dx = side * (pillW * 0.5 + 1);
+          ctx.beginPath();
+          ctx.moveTo(dx, titleY - 3.2);
+          ctx.lineTo(dx + side * 3.5, titleY);
+          ctx.lineTo(dx, titleY + 3.2);
+          ctx.lineTo(dx - side * 2.2, titleY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Crisp dark-outlined glowing honor title text
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(5, 4, 10, 0.96)';
+        ctx.lineWidth = 3.2;
+        ctx.strokeText(titleText, 0, titleY + 0.5);
+
+        ctx.fillStyle = titleDef.color;
+        ctx.fillText(titleText, 0, titleY + 0.5);
+        ctx.restore();
+      }
     }
 
     ctx.restore();

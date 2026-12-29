@@ -81,6 +81,8 @@ function bootstrap(): void {
       sound.unlock();
       engine.sellItem(itemId);
     },
+    toggleLockItem: (itemId) => engine.toggleLockItem(itemId),
+    sortInventory: () => engine.sortInventory(),
     salvageLowRarity: (maxRarity) => {
       sound.unlock();
       return engine.salvageLowRarity(maxRarity);
@@ -109,6 +111,11 @@ function bootstrap(): void {
       sound.unlock();
       return engine.resetTalents();
     },
+    equipTitle: (titleId) => {
+      sound.unlock();
+      return engine.equipTitle(titleId);
+    },
+    updateSettings: (patch) => engine.updateSettings(patch),
     claimQuest: (questId) => {
       sound.unlock();
       return engine.claimQuest(questId);
@@ -215,6 +222,11 @@ function bootstrap(): void {
     }
     if (key === 'r') {
       engine.openModal(state.activeModal === 'rift' ? 'none' : 'rift');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'o') {
+      engine.openModal(state.activeModal === 'settings' ? 'none' : 'settings');
       e.preventDefault();
       return;
     }

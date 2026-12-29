@@ -43,6 +43,7 @@ import {
   grantExpAndCheckLevelUp,
   spawnCombatDecal,
   spawnEnemyProjectile,
+  spawnFloatingText,
 } from '../src/core/combat.ts';
 import { GameEngine } from '../src/core/engine.ts';
 
@@ -600,6 +601,9 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(cwSet?.count).toBeGreaterThanOrEqual(3);
         expect(cwSet?.has2pc).toBe(true);
         expect(st.player.inventory.some((i) => i.setId === 'crimson_warlord')).toBe(true);
+        expect(st.player.inventory.some((i) => i.locked === true)).toBe(true);
+        expect(st.player.unlockedTitles.length).toBeGreaterThanOrEqual(4);
+        expect(st.player.activeTitle).toBe('boss_slayer');
       }
 
       if (scene === 'boss') {
@@ -628,6 +632,7 @@ describe('Save/Load Persistence & All 6 QA Scenes', () => {
         expect(guardian).toBeDefined();
         expect(guardian!.hp / guardian!.maxHp).toBeGreaterThan(0.5);
         expect(guardian!.hp / guardian!.maxHp).toBeLessThan(0.66);
+        expect(st.player.activeTitle).toBe('rift_conqueror');
       }
     }
   });
@@ -1185,5 +1190,180 @@ describe('M6: Talent Tree, Combat Juice (Decals & Hitstop) & Boss Fan Barrage', 
     const angles = enemyProjs.map((p) => Math.atan2(p.vy, p.vx)).sort((a, b) => a - b);
     expect(angles[1] - angles[0]).toBeGreaterThan(0.3);
     expect(angles[2] - angles[1]).toBeGreaterThan(0.3);
+  });
+});
+
+describe('M7: Auto-Potions, Auto-Salvage, Item Lock, Inventory Sort & Achievement Titles', () => {
+  it('triggers auto HP/MP potions at configured thresholds with cooldown protection', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage');
+    const st = engine.getState();
+
+    // Move to Darkwood (non-safe zone)
+    st.player.x = 2200;
+    st.player.y = 760;
+    st.currentZone = 'darkwood';
+    st.enemies = [];
+
+    engine.updateSettings({ autoHpPotionThreshold: 50, autoMpPotionThreshold: 40 });
+    st.player.hpPotions = 3;
+    st.player.mpPotions = 3;
+    st.player.hp = Math.round(st.player.stats.maxHp * 0.35);
+    st.player.mp = Math.round(st.player.stats.maxMp * 0.2);
+
+    engine.update(0.05, IDLE_INPUT);
+    expect(st.player.hpPotions).toBe(2);
+    expect(st.player.mpPotions).toBe(2);
+
+    // Immediate next frame should NOT spam a second potion due to 0.8s cooldown
+    st.player.hp = Math.round(st.player.stats.maxHp * 0.2);
+    engine.update(0.05, IDLE_INPUT);
+    expect(st.player.hpPotions).toBe(2);
+
+    // Disabling threshold (0) prevents auto-drink
+    engine.updateSettings({ autoHpPotionThreshold: 0 });
+    for (let i = 0; i < 20; i += 1) {
+      engine.update(0.05, IDLE_INPUT);
+    }
+    expect(st.player.hpPotions).toBe(2);
+  });
+
+  it('auto-salvages low-rarity non-set drops on pickup while preserving set, locked, and higher-rarity gear', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+    engine.updateSettings({ autoSalvageRarity: 'magic' });
+
+    const magicItem = generateEquipment(5, 'magic', 'boots', makeSeededRng(11));
+    const rareItem = generateEquipment(5, 'rare', 'helmet', makeSeededRng(12));
+    const setMagic = generateEquipment(5, 'magic', 'gloves', makeSeededRng(13), 'crimson_warlord');
+    const lockedCommon = generateEquipment(5, 'common', 'weapon', makeSeededRng(14));
+    lockedCommon.locked = true;
+
+    const goldStart = st.player.gold;
+    st.loots.push(
+      { id: 'l_magic', x: st.player.x, y: st.player.y, vx: 0, vy: 0, age: 1, kind: 'equipment', item: magicItem },
+      { id: 'l_rare', x: st.player.x, y: st.player.y, vx: 0, vy: 0, age: 1, kind: 'equipment', item: rareItem },
+      { id: 'l_set', x: st.player.x, y: st.player.y, vx: 0, vy: 0, age: 1, kind: 'equipment', item: setMagic },
+      { id: 'l_locked', x: st.player.x, y: st.player.y, vx: 0, vy: 0, age: 1, kind: 'equipment', item: lockedCommon },
+    );
+
+    engine.pickupLootById('l_magic');
+    engine.pickupLootById('l_rare');
+    engine.pickupLootById('l_set');
+    engine.pickupLootById('l_locked');
+
+    expect(st.player.gold).toBe(goldStart + magicItem.sellPrice);
+    expect(st.player.inventory.some((i) => i.id === magicItem.id)).toBe(false);
+    expect(st.player.inventory.some((i) => i.id === rareItem.id)).toBe(true);
+    expect(st.player.inventory.some((i) => i.id === setMagic.id)).toBe(true);
+    expect(st.player.inventory.some((i) => i.id === lockedCommon.id)).toBe(true);
+  });
+
+  it('locks items against sell/salvage, preserves lock on reforge, sorts inventory, and filters compact floating texts', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('ranger');
+    const st = engine.getState();
+
+    const commonLocked = generateEquipment(6, 'common', 'boots', makeSeededRng(21));
+    const commonOpen = generateEquipment(6, 'common', 'gloves', makeSeededRng(22));
+    const epicPlain = generateEquipment(8, 'epic', 'helmet', makeSeededRng(23));
+    epicPlain.setId = undefined;
+    const epicSet = generateEquipment(8, 'epic', 'armor', makeSeededRng(24), 'shadow_stalker');
+    const legOpen = generateEquipment(10, 'legendary', 'weapon', makeSeededRng(25));
+
+    st.player.inventory = [commonOpen, epicPlain, commonLocked, legOpen, epicSet];
+
+    // Toggle lock on commonLocked
+    expect(engine.toggleLockItem(commonLocked.id)).toBe(true);
+    expect(commonLocked.locked).toBe(true);
+
+    // Reforge preserves locked flag
+    const reforged = reforgeItemAffixes(commonLocked, makeSeededRng(99));
+    expect(reforged.locked).toBe(true);
+
+    // sellItem refuses locked item
+    const goldBeforeSell = st.player.gold;
+    engine.sellItem(commonLocked.id);
+    expect(st.player.gold).toBe(goldBeforeSell);
+    expect(st.player.inventory.some((i) => i.id === commonLocked.id)).toBe(true);
+
+    // salvageLowRarity skips locked item but salvages unlocked common
+    const salv = engine.salvageLowRarity('common');
+    expect(salv.count).toBe(1);
+    expect(st.player.inventory.some((i) => i.id === commonLocked.id)).toBe(true);
+    expect(st.player.inventory.some((i) => i.id === commonOpen.id)).toBe(false);
+
+    // sortInventory orders: locked -> rarity desc -> setId -> powerScore desc
+    engine.sortInventory();
+    expect(st.player.inventory[0].id).toBe(commonLocked.id);
+    expect(st.player.inventory[1].id).toBe(legOpen.id);
+    expect(st.player.inventory[2].id).toBe(epicSet.id);
+    expect(st.player.inventory[3].id).toBe(epicPlain.id);
+
+    // Compact damage text suppresses minor white damage & tiny gold, keeps crits & level-ups
+    engine.updateSettings({ compactDamageText: true });
+    st.floatingTexts = [];
+    spawnFloatingText(st, 100, 100, '42', '#ffffff', 1.0);
+    spawnFloatingText(st, 100, 100, '+12 金币', '#ffd859', 0.95);
+    spawnFloatingText(st, 100, 100, '暴击 420', '#ffd447', 1.3);
+    spawnFloatingText(st, 100, 100, '+50 金币', '#ffd859', 0.95);
+    expect(st.floatingTexts.length).toBe(2);
+    expect(st.floatingTexts.some((t) => t.text === '暴击 420')).toBe(true);
+    expect(st.floatingTexts.some((t) => t.text === '+50 金币')).toBe(true);
+  });
+
+  it('auto-unlocks achievement titles and applies permanent stat bonuses on equipTitle', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior');
+    const st = engine.getState();
+
+    expect(st.player.unlockedTitles).toEqual([]);
+    expect(st.player.activeTitle).toBeNull();
+    expect(engine.equipTitle('rift_conqueror')).toBe(false);
+
+    const baseStats = { ...st.player.stats };
+
+    // Satisfy all 6 title conditions
+    st.player.kills = 12;
+    st.player.bestKillStreak = 22;
+    st.player.bossKills = 1;
+    st.player.legendaryDrops = 3;
+    st.player.highestRiftTier = 3;
+    st.player.gold = 3500;
+
+    // Advance update past 0.45s title check cadence
+    for (let i = 0; i < 12; i += 1) {
+      engine.update(0.05, IDLE_INPUT);
+    }
+
+    expect(st.player.unlockedTitles).toEqual(
+      expect.arrayContaining([
+        'novice_hunter',
+        'slaughter_king',
+        'boss_slayer',
+        'legend_collector',
+        'rift_conqueror',
+        'rich_tycoon',
+      ]),
+    );
+    // First unlocked title auto-equipped
+    expect(st.player.activeTitle).toBe('novice_hunter');
+
+    // Equip rift_conqueror -> boosts atk (+8%), def (+8%), skillDmgBonus (+8)
+    expect(engine.equipTitle('rift_conqueror')).toBe(true);
+    expect(st.player.stats.atk).toBeGreaterThan(baseStats.atk);
+    expect(st.player.stats.def).toBeGreaterThan(baseStats.def);
+    expect(st.player.stats.skillDmgBonus).toBe(baseStats.skillDmgBonus + 8);
+
+    // Equip rich_tycoon -> boosts def (+8%) and cdr (+5)
+    expect(engine.equipTitle('rich_tycoon')).toBe(true);
+    expect(st.player.stats.cdr).toBeGreaterThanOrEqual(baseStats.cdr + 5);
+
+    // Unequip title restores base stats
+    expect(engine.equipTitle(null)).toBe(true);
+    expect(st.player.activeTitle).toBeNull();
+    expect(st.player.stats.atk).toBe(baseStats.atk);
+    expect(st.player.stats.skillDmgBonus).toBe(baseStats.skillDmgBonus);
   });
 });

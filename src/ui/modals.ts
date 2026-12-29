@@ -19,6 +19,7 @@ import {
   SLOT_META,
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
+  TITLE_DEFINITIONS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONE_ORDER,
@@ -31,8 +32,10 @@ import type {
   GameActions,
   HeroClassId,
   ItemAffix,
+  PlayerSettings,
   PrimaryAttrKey,
   TalentId,
+  TitleId,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
@@ -73,6 +76,11 @@ const SVG_POTION_MP_LG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="
   <path d="M9 3h6v2l-1 1v2.2l4.4 5.4A4.5 4.5 0 0 1 14.9 21H9.1a4.5 4.5 0 0 1-3.5-7.4L10 8.2V6L9 5V3Z" fill="#102a63" stroke="#9ac9ff" stroke-width="1.4"/>
   <path d="M7.3 14.2c1.8-.9 3.6.7 5.4 0 1.4-.5 2.7-.6 4 0a3.3 3.3 0 0 1-1.9 5.5H9.2a3.3 3.3 0 0 1-1.9-5.5Z" fill="#4ea2ff"/>
   <rect x="9.5" y="2" width="5" height="2" rx="0.8" fill="#d8b26a"/>
+</svg>`;
+
+const SVG_LOCK_MINI = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <rect x="5" y="11" width="14" height="10" rx="2"/>
+  <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
 </svg>`;
 
 function escapeHtml(text: string): string {
@@ -124,7 +132,7 @@ export class ModalView {
   private selectedEquipSlot: EquipSlot = 'weapon';
   private selectedBlacksmithSlot: EquipSlot = 'weapon';
   private selectedRiftTier = 1;
-  private characterTab: 'stats' | 'talents' = 'stats';
+  private characterTab: 'stats' | 'talents' | 'titles' = 'stats';
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
   private feedbackSeq = 0;
@@ -222,7 +230,9 @@ export class ModalView {
           const it = player.equipment[s];
           return it ? `${it.id}:${it.enhanceLevel}:${it.setId ?? ''}` : '-';
         }).join(',');
-        const bagSig = player.inventory.map((i) => `${i.id}:${i.enhanceLevel}:${i.setId ?? ''}`).join(',');
+        const bagSig = player.inventory
+          .map((i) => `${i.id}:${i.enhanceLevel}:${i.setId ?? ''}:${i.locked ? 1 : 0}`)
+          .join(',');
         const setSig = player.stats.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
         return `inv|${player.gold}|${player.stats.powerScore}|${eqSig}|${bagSig}|${setSig}|${this.selectedInvSource}:${this.selectedInvId ?? ''}:${this.selectedEquipSlot}|${this.feedbackSeq}`;
       }
@@ -230,7 +240,8 @@ export class ModalView {
         const s = player.stats;
         const setSig = s.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
         const talSig = TALENT_DEFINITIONS.map((t) => player.talents[t.id] ?? 0).join(',');
-        return `char|${this.characterTab}|${player.level}|${player.gold}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${player.unspentTalentPoints}|${talSig}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}|${this.feedbackSeq}`;
+        const titleSig = `${player.activeTitle ?? ''}|${player.unlockedTitles.join(',')}`;
+        return `char|${this.characterTab}|${player.level}|${player.gold}|${player.exp}|${player.expToNext}|${player.attrs.str},${player.attrs.agi},${player.attrs.int},${player.attrs.vit}|${player.unspentAttrPoints}|${player.unspentTalentPoints}|${talSig}|${titleSig}|${s.atk},${s.def},${s.maxHp},${s.maxMp},${s.critRate.toFixed(1)},${s.critDmg.toFixed(0)},${s.lifeSteal.toFixed(1)},${Math.round(s.moveSpeed)},${s.atkSpeed.toFixed(1)},${s.cdr.toFixed(1)},${s.powerScore}|${player.kills},${player.bossKills},${player.legendaryDrops},${player.bestKillStreak},${player.highestRiftTier}|${setSig}|${this.confirmReset ? 1 : 0}|${this.feedbackSeq}`;
       }
       case 'blacksmith': {
         const eqSig = EQUIP_SLOTS.map((s) => {
@@ -250,7 +261,7 @@ export class ModalView {
         return `bs|${player.gold}|${eqSig}|${cCommon},${cMagic},${cRare}|${this.selectedBlacksmithSlot}|${this.feedbackSeq}`;
       }
       case 'merchant': {
-        const bagSig = player.inventory.map((i) => `${i.id}:${i.sellPrice}`).join(',');
+        const bagSig = player.inventory.map((i) => `${i.id}:${i.sellPrice}:${i.locked ? 1 : 0}`).join(',');
         return `merc|${player.gold}|${player.hpPotions}|${player.mpPotions}|${bagSig}|${this.feedbackSeq}`;
       }
       case 'bounty': {
@@ -276,6 +287,10 @@ export class ModalView {
       case 'rift': {
         const setSig = player.stats.activeSets.map((a) => `${a.setId}:${a.count}`).join(',');
         return `rift|${player.highestRiftTier}|${player.level}|${player.stats.powerScore}|${state.rift.active ? 1 : 0}:${state.rift.tier}|${this.selectedRiftTier}|${setSig}`;
+      }
+      case 'settings': {
+        const st = player.settings;
+        return `settings|${st.autoHpPotionThreshold}|${st.autoMpPotionThreshold}|${st.autoSalvageRarity}|${st.compactDamageText ? 1 : 0}`;
       }
     }
   }
@@ -312,6 +327,9 @@ export class ModalView {
         break;
       case 'rift':
         this.root.innerHTML = this.renderRiftModal(state);
+        break;
+      case 'settings':
+        this.root.innerHTML = this.renderSettingsModal(state);
         break;
     }
   }
@@ -517,10 +535,11 @@ export class ModalView {
           class="bag-cell is-filled rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}"
           data-action="select-bag"
           data-item-id="${escapeHtml(item.id)}"
-          title="${escapeHtml(item.name)}${item.setId ? `【${ITEM_SETS[item.setId].name}】` : ''} (双击直接穿戴)"
+          title="${escapeHtml(item.name)}${item.setId ? `【${ITEM_SETS[item.setId].name}】` : ''}${item.locked ? ' [已锁定]' : ''} (双击直接穿戴)"
         >
           ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
           ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
+          ${item.locked ? `<span class="bag-lock-badge ${item.enhanceLevel > 0 ? 'has-enhance' : ''}" title="已锁定">${SVG_LOCK_MINI}</span>` : ''}
           ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
           <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
           <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
@@ -559,6 +578,9 @@ export class ModalView {
             <div class="bag-toolbar">
               <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-upgrade" data-action="equip-best" ${bestUpgrades.length === 0 ? 'disabled' : ''}>
                 一键换强装${bestUpgrades.length > 0 ? ` (${bestUpgrades.length})` : ''}
+              </button>
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="sort-bag" ${player.inventory.length < 2 ? 'disabled' : ''}>
+                一键整理
               </button>
               <button type="button" class="gothic-btn gothic-btn-sm" data-action="salvage" data-rarity="common">一键回收白装</button>
               <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="salvage" data-rarity="magic">回收白+蓝装</button>
@@ -669,7 +691,20 @@ export class ModalView {
       : `
         <div class="inspector-actions">
           <button type="button" class="gothic-btn gothic-btn-primary" data-action="equip-item" data-item-id="${escapeHtml(item.id)}">穿戴装备</button>
-          <button type="button" class="gothic-btn" data-action="sell-item" data-item-id="${escapeHtml(item.id)}">出售 (+${item.sellPrice}金)</button>
+          <button
+            type="button"
+            class="gothic-btn ${item.locked ? 'gothic-btn-locked' : ''}"
+            data-action="toggle-lock"
+            data-item-id="${escapeHtml(item.id)}"
+            title="${item.locked ? '点击解除锁定' : '锁定装备以防误售与回收'}"
+          >${SVG_LOCK_MINI} ${item.locked ? '已锁定' : '锁定'}</button>
+          <button
+            type="button"
+            class="gothic-btn"
+            data-action="sell-item"
+            data-item-id="${escapeHtml(item.id)}"
+            ${item.locked ? 'disabled title="已锁定，无法出售"' : ''}
+          >出售 +${item.sellPrice}金</button>
         </div>
       `;
 
@@ -833,6 +868,15 @@ export class ModalView {
             <span>职业天赋专精</span>
             ${player.unspentTalentPoints > 0 ? `<span class="char-tab-pill tabular-nums">+${player.unspentTalentPoints}</span>` : ''}
           </button>
+          <button
+            type="button"
+            class="char-tab-btn ${this.characterTab === 'titles' ? 'is-active' : ''}"
+            data-action="char-tab"
+            data-tab="titles"
+          >
+            <span>荣誉称号</span>
+            <span class="tabular-nums" style="font-size:11px; opacity:0.8">(${player.unlockedTitles.length}/${TITLE_DEFINITIONS.length})</span>
+          </button>
         </div>
 
         ${this.renderFeedbackBanner()}
@@ -840,7 +884,9 @@ export class ModalView {
         ${
           this.characterTab === 'talents'
             ? this.renderTalentTab(state)
-            : `
+            : this.characterTab === 'titles'
+              ? this.renderTitlesTab(state)
+              : `
               <div class="char-banner">
                 <div class="char-banner-id">
                   <div class="class-seal" style="color:${classCfg.accentColor}">${CLASS_GLYPHS[player.classId]}</div>
@@ -970,7 +1016,7 @@ export class ModalView {
             可用天赋点：${player.unspentTalentPoints}
           </div>
           <span style="font-size:12px; color:var(--text-secondary)" class="tabular-nums">
-            已投入 ${totalSpent} 点 · 每升 2 级自动获得 1 点专精天赋
+            已投入 ${totalSpent} 点 · 每升 1 级自动获得 1 点专精天赋
           </span>
         </div>
         <button
@@ -984,6 +1030,46 @@ export class ModalView {
       </div>
 
       <div class="talent-grid">${cardsHtml}</div>
+    `;
+  }
+
+  private renderTitlesTab(state: WorldState): string {
+    const { player } = state;
+    const cardsHtml = TITLE_DEFINITIONS.map((def) => {
+      const unlocked = player.unlockedTitles.includes(def.id);
+      const equipped = player.activeTitle === def.id;
+
+      let statusBadge = `<span class="rarity-badge" style="color:var(--text-muted)">未解锁</span>`;
+      if (equipped) {
+        statusBadge = `<span class="rarity-badge" style="color:var(--gold-bright)">已佩戴</span>`;
+      } else if (unlocked) {
+        statusBadge = `<span class="rarity-badge" style="color:var(--jade)">已解锁</span>`;
+      }
+
+      const actionBtn = !unlocked
+        ? `<button type="button" class="gothic-btn gothic-btn-sm" disabled>尚未解锁</button>`
+        : equipped
+          ? `<button type="button" class="gothic-btn gothic-btn-sm" data-action="equip-title" data-title-id="">卸下称号</button>`
+          : `<button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold" data-action="equip-title" data-title-id="${def.id}">佩戴称号</button>`;
+
+      return `
+        <div class="title-ach-card ${unlocked ? '' : 'is-locked'} ${equipped ? 'is-equipped' : ''}">
+          <div class="title-ach-head">
+            <span class="title-ach-name" style="color:${def.color}">「${escapeHtml(def.name)}」</span>
+            ${statusBadge}
+          </div>
+          <div class="title-ach-cond">解锁条件：${escapeHtml(def.conditionText)}</div>
+          <div class="title-ach-bonus">永久属性加成：${escapeHtml(def.bonusText)}</div>
+          <div class="title-ach-footer">${actionBtn}</div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="titles-intro">
+        达成圣域冒险成就即可永久解锁荣誉称号！佩戴称号将在左上角名牌展示，并立即激活对应永久属性加成。
+      </div>
+      <div class="titles-grid">${cardsHtml}</div>
     `;
   }
 
@@ -1203,8 +1289,14 @@ export class ModalView {
                     <div class="equip-slot-name rarity-text-${item.rarity}">${escapeHtml(item.name)}</div>
                     <div class="equip-slot-label tabular-nums">Lv.${item.level} · 战力 ${item.powerScore}</div>
                   </div>
-                  <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-gold tabular-nums" data-action="sell-item" data-item-id="${escapeHtml(item.id)}">
-                    +${item.sellPrice}金
+                  <button
+                    type="button"
+                    class="gothic-btn gothic-btn-sm gothic-btn-gold tabular-nums"
+                    data-action="sell-item"
+                    data-item-id="${escapeHtml(item.id)}"
+                    ${item.locked ? 'disabled title="已锁定，无法出售"' : ''}
+                  >
+                    ${item.locked ? '已锁定' : `+${item.sellPrice}金`}
                   </button>
                 </div>
               `;
@@ -1628,6 +1720,119 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 9. Smart Assist / QoL Settings Modal
+   * ------------------------------------------------------------------------ */
+  private renderSettingsModal(state: WorldState): string {
+    const st = state.player.settings;
+
+    const hpOptions: Array<{ val: number; label: string }> = [
+      { val: 0, label: '关闭 (0%)' },
+      { val: 35, label: '35%' },
+      { val: 40, label: '40%' },
+      { val: 55, label: '55%' },
+      { val: 70, label: '70%' },
+    ];
+
+    const mpOptions: Array<{ val: number; label: string }> = [
+      { val: 0, label: '关闭 (0%)' },
+      { val: 30, label: '30%' },
+      { val: 50, label: '50%' },
+    ];
+
+    const salvageOptions: Array<{ val: PlayerSettings['autoSalvageRarity']; label: string }> = [
+      { val: 'none', label: '不自动回收' },
+      { val: 'common', label: '自动回收普通(白)' },
+      { val: 'magic', label: '自动回收普通+魔法(白+蓝)' },
+    ];
+
+    return this.wrapModal(
+      '传奇智能辅助与偏好设置',
+      `<span class="rarity-badge" style="color:var(--jade)">实时生效 · 自动保存</span>`,
+      `
+        <div class="settings-list">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">自动喝生命药水</div>
+              <div class="setting-desc">生命值低于所选比例且背包持有生命药水时自动触发保护喝药</div>
+            </div>
+            <div class="setting-pills tabular-nums">
+              ${hpOptions
+                .map(
+                  (opt) => `
+                    <button
+                      type="button"
+                      class="setting-pill-btn ${st.autoHpPotionThreshold === opt.val ? 'is-selected' : ''}"
+                      data-action="set-hp-thresh"
+                      data-val="${opt.val}"
+                    >${opt.label}</button>
+                  `,
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">自动喝法力药水</div>
+              <div class="setting-desc">法力值低于所选比例且持有法力药水时自动补充蓝量，保证技能不断档</div>
+            </div>
+            <div class="setting-pills tabular-nums">
+              ${mpOptions
+                .map(
+                  (opt) => `
+                    <button
+                      type="button"
+                      class="setting-pill-btn ${st.autoMpPotionThreshold === opt.val ? 'is-selected' : ''}"
+                      data-action="set-mp-thresh"
+                      data-val="${opt.val}"
+                    >${opt.label}</button>
+                  `,
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">拾取自动回收低阶装备</div>
+              <div class="setting-desc">拾取装备时自动将低品质装备折算为金币入账（套装与锁定装备绝不回收）</div>
+            </div>
+            <div class="setting-pills">
+              ${salvageOptions
+                .map(
+                  (opt) => `
+                    <button
+                      type="button"
+                      class="setting-pill-btn ${st.autoSalvageRarity === opt.val ? 'is-selected' : ''}"
+                      data-action="set-auto-salvage"
+                      data-val="${opt.val}"
+                    >${opt.label}</button>
+                  `,
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="setting-row setting-row-inline">
+            <div>
+              <div class="setting-title">精简战斗飘字</div>
+              <div class="setting-desc">仅显示暴击、经验与传奇提示，刷怪满屏清怪时画面更清晰</div>
+            </div>
+            <button
+              type="button"
+              class="setting-toggle-btn ${st.compactDamageText ? 'is-on' : ''}"
+              data-action="toggle-compact-dmg"
+            >
+              ${st.compactDamageText ? '已开启' : '已关闭'}
+            </button>
+          </div>
+        </div>
+      `,
+      'modal-window-md',
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -1783,6 +1988,21 @@ export class ModalView {
         break;
       }
 
+      case 'toggle-lock': {
+        const id = actionEl.dataset.itemId;
+        if (id) {
+          const locked = this.actions.toggleLockItem(id);
+          this.setFeedback(true, locked ? '已锁定该装备，不会误售或被一键回收。' : '已解除该装备锁定。');
+        }
+        break;
+      }
+
+      case 'sort-bag': {
+        this.actions.sortInventory();
+        this.setFeedback(true, '背包已按稀有度与战力自动整理完成！');
+        break;
+      }
+
       case 'salvage': {
         const maxRarity = actionEl.dataset.rarity as 'common' | 'magic' | 'rare' | undefined;
         if (maxRarity) {
@@ -1807,11 +2027,26 @@ export class ModalView {
       }
 
       case 'char-tab': {
-        const tab = actionEl.dataset.tab as 'stats' | 'talents' | undefined;
+        const tab = actionEl.dataset.tab as 'stats' | 'talents' | 'titles' | undefined;
         if (tab && tab !== this.characterTab) {
           this.characterTab = tab;
           this.feedback = null;
           this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'equip-title': {
+        const raw = actionEl.dataset.titleId ?? '';
+        const titleId = raw ? (raw as TitleId) : null;
+        const ok = this.actions.equipTitle(titleId);
+        if (ok) {
+          if (titleId) {
+            const def = TITLE_DEFINITIONS.find((t) => t.id === titleId);
+            this.setFeedback(true, `已佩戴称号「${def?.name ?? ''}」，永久加成已生效！`);
+          } else {
+            this.setFeedback(true, '已卸下当前荣誉称号。');
+          }
         }
         break;
       }
@@ -1941,6 +2176,39 @@ export class ModalView {
       case 'exit-rift-modal': {
         this.actions.exitRift();
         this.actions.closeModal();
+        break;
+      }
+
+      case 'set-hp-thresh': {
+        const val = Number(actionEl.dataset.val ?? 0);
+        this.actions.updateSettings({ autoHpPotionThreshold: val });
+        this.forceRefresh();
+        break;
+      }
+
+      case 'set-mp-thresh': {
+        const val = Number(actionEl.dataset.val ?? 0);
+        this.actions.updateSettings({ autoMpPotionThreshold: val });
+        this.forceRefresh();
+        break;
+      }
+
+      case 'set-auto-salvage': {
+        const val = actionEl.dataset.val as PlayerSettings['autoSalvageRarity'] | undefined;
+        if (val) {
+          this.actions.updateSettings({ autoSalvageRarity: val });
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'toggle-compact-dmg': {
+        if (this.lastState) {
+          this.actions.updateSettings({
+            compactDamageText: !this.lastState.player.settings.compactDamageText,
+          });
+          this.forceRefresh();
+        }
         break;
       }
     }

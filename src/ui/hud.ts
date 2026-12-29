@@ -6,6 +6,7 @@ import {
   QUEST_DEFINITIONS,
   RIFT_ARENA,
   SHRINE_META,
+  TITLE_DEFINITIONS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONE_ORDER,
@@ -80,6 +81,11 @@ const SVG_LOCK = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" st
   <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
 </svg>`;
 
+const SVG_GEAR = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <circle cx="12" cy="12" r="3"/>
+  <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>
+</svg>`;
+
 interface SkillSlotRefs {
   button: HTMLButtonElement;
   keyEl: HTMLElement;
@@ -120,6 +126,7 @@ export class HudView {
   private readonly heroLvEl: HTMLElement;
   private readonly heroNameEl: HTMLElement;
   private readonly heroClassEl: HTMLElement;
+  private readonly heroTitleEl: HTMLElement;
   private readonly heroPowerEl: HTMLElement;
   private readonly heroGoldEl: HTMLElement;
   private readonly zoneDotEl: HTMLElement;
@@ -223,7 +230,12 @@ export class HudView {
               <div class="hero-name-row">
                 <span class="hero-name" data-el="hero-name">暗影行者</span>
                 <span class="hero-class-tag" data-el="hero-class">狂战士</span>
+                <button type="button" class="hero-settings-btn" data-role="open-settings" title="传奇智能辅助与设置 [O]">
+                  ${SVG_GEAR}
+                  <span>辅助</span>
+                </button>
               </div>
+              <div class="hero-title-badge is-hidden" data-el="hero-title"></div>
               <div class="hero-metrics tabular-nums">
                 <span class="metric-power" data-el="hero-power">战力 0</span>
                 <span class="metric-gold" data-el="hero-gold">0 金</span>
@@ -440,6 +452,7 @@ export class HudView {
     this.heroLvEl = this.mustQuery('[data-el="hero-lv"]');
     this.heroNameEl = this.mustQuery('[data-el="hero-name"]');
     this.heroClassEl = this.mustQuery('[data-el="hero-class"]');
+    this.heroTitleEl = this.mustQuery('[data-el="hero-title"]');
     this.heroPowerEl = this.mustQuery('[data-el="hero-power"]');
     this.heroGoldEl = this.mustQuery('[data-el="hero-gold"]');
     this.zoneDotEl = this.mustQuery('[data-el="zone-dot"]');
@@ -554,6 +567,11 @@ export class HudView {
     }
 
     // Bind static UI interactions once
+    this.mustQuery('[data-role="open-settings"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.actions.openModal('settings');
+    });
+
     this.mustQuery('[data-role="hero-badge"]').addEventListener('click', () => {
       this.actions.openModal('character');
     });
@@ -663,6 +681,16 @@ export class HudView {
 
     this.heroLvEl.textContent = `Lv.${player.level}`;
     this.heroNameEl.textContent = player.name;
+    const titleDef = player.activeTitle
+      ? TITLE_DEFINITIONS.find((t) => t.id === player.activeTitle)
+      : undefined;
+    if (titleDef) {
+      this.heroTitleEl.textContent = `「${titleDef.name}」`;
+      this.heroTitleEl.style.color = titleDef.color;
+      this.heroTitleEl.classList.remove('is-hidden');
+    } else {
+      this.heroTitleEl.classList.add('is-hidden');
+    }
     this.heroPowerEl.textContent = `战力 ${player.stats.powerScore.toLocaleString()}`;
     this.heroGoldEl.textContent = `${player.gold.toLocaleString()} 金`;
 

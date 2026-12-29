@@ -7,11 +7,13 @@ import type {
   ItemRarity,
   ItemSetId,
   NpcEntity,
+  PlayerSettings,
   QuestDefinition,
   ShrineKind,
   SpawnCamp,
   StatKey,
   TalentId,
+  TitleId,
   WorldInteractable,
   ZoneConfig,
   ZoneId,
@@ -992,3 +994,63 @@ export const TALENT_DEFINITIONS: TalentDefinition[] = [
 ];
 
 export const TALENT_RESET_COST = 180;
+
+export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
+  autoHpPotionThreshold: 40,
+  autoMpPotionThreshold: 30,
+  autoSalvageRarity: 'none',
+  compactDamageText: false,
+};
+
+export interface TitleDefinition {
+  id: TitleId;
+  name: string;
+  color: string;
+  conditionText: string;
+  bonusText: string;
+}
+
+export const TITLE_DEFINITIONS: TitleDefinition[] = [
+  {
+    id: 'novice_hunter',
+    name: '初出茅庐',
+    color: '#9ad4ff',
+    conditionText: '累计击杀 10 只怪物',
+    bonusText: '攻击力 +3%',
+  },
+  {
+    id: 'slaughter_king',
+    name: '无双战神',
+    color: '#ff9642',
+    conditionText: '单次达成 20 连斩',
+    bonusText: '暴击率 +4%',
+  },
+  {
+    id: 'boss_slayer',
+    name: '弑王屠龙者',
+    color: '#ff5268',
+    conditionText: '斩杀任意 1 位世界首领',
+    bonusText: '攻击力 +6%，最大生命 +6%',
+  },
+  {
+    id: 'legend_collector',
+    name: '天命欧皇',
+    color: '#ffd24d',
+    conditionText: '累计爆出 3 件传奇暗金装备',
+    bonusText: '移动速度 +6%，掉宝品质提升',
+  },
+  {
+    id: 'rift_conqueror',
+    name: '深渊征服者',
+    color: '#c678ff',
+    conditionText: '通关深渊秘境第 3 层',
+    bonusText: '全攻防 +8%，技能伤害 +8%',
+  },
+  {
+    id: 'rich_tycoon',
+    name: '圣域大亨',
+    color: '#4de89b',
+    conditionText: '持有金币达到 3,000',
+    bonusText: '防御力 +8%，冷却缩减 +5%',
+  },
+];

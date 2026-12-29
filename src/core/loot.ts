@@ -28,6 +28,7 @@ import type {
   PlayerState,
   StatKey,
   TalentId,
+  TitleId,
   ZoneId,
 } from '../shared/types.ts';
 
@@ -208,6 +209,7 @@ export function computePlayerStats(
   player: Pick<PlayerState, 'classId' | 'level' | 'attrs' | 'equipment'> & {
     activeBuffs?: ActiveBuff[];
     talents?: Partial<Record<TalentId, number>>;
+    activeTitle?: TitleId | null;
   },
 ): ComputedStats {
   const cls = HERO_CLASSES[player.classId];
@@ -394,11 +396,41 @@ export function computePlayerStats(
     }
   }
 
+  // Apply equipped achievement title bonus
+  let hasTitleCdr = false;
+  let hasTitleSpeed = false;
+  switch (player.activeTitle) {
+    case 'novice_hunter':
+      atk *= 1.03;
+      break;
+    case 'slaughter_king':
+      critRate += 4;
+      break;
+    case 'boss_slayer':
+      atk *= 1.06;
+      maxHp *= 1.06;
+      break;
+    case 'legend_collector':
+      moveSpeed *= 1.06;
+      hasTitleSpeed = true;
+      break;
+    case 'rift_conqueror':
+      atk *= 1.08;
+      def *= 1.08;
+      skillDmgBonus += 8;
+      break;
+    case 'rich_tycoon':
+      def *= 1.08;
+      cdr += 5;
+      hasTitleCdr = true;
+      break;
+  }
+
   if (hasHaste) {
     moveSpeed *= 1.32;
     cdr = Math.min(60, cdr + 30);
   } else {
-    cdr = Math.min(hasArcane2pc || hasArcaneFlow ? 60 : 50, cdr);
+    cdr = Math.min(hasArcane2pc || hasArcaneFlow || hasTitleCdr ? 60 : 50, cdr);
   }
 
   const finalStats: ComputedStats = {
@@ -410,7 +442,7 @@ export function computePlayerStats(
     critDmg: Math.round(critDmg * 10) / 10,
     lifeSteal: Math.min(35, Math.round(lifeSteal * 10) / 10),
     moveSpeed: Math.min(
-      hasHaste ? 560 : hasShadow2pc || hasTreasureSpeed ? 510 : 440,
+      hasHaste ? 560 : hasShadow2pc || hasTreasureSpeed || hasTitleSpeed ? 520 : 440,
       Math.round(moveSpeed),
     ),
     atkSpeed: Math.min(hasFrenzy ? 270 : hasShadow2pc ? 260 : 240, Math.round(atkSpeed * 10) / 10),
