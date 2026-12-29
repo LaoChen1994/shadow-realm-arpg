@@ -1,0 +1,2355 @@
+import * as THREE from 'three';
+import {
+  RIFT_ARENA,
+  SHRINE_META,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  ZONES,
+  ZONE_ORDER,
+} from '../shared/config.ts';
+import type {
+  WaypointEntity,
+  WorldObstacle,
+  WorldState,
+  ZoneId,
+} from '../shared/types.ts';
+import { createRoadTexture } from './textures3d.ts';
+import { WORLD_SCALE, type ZoneTextureMap } from './types3d.ts';
+
+// Exact road network matching src/core/world.ts for zero obstacle collision & seamless navigation
+const ROAD_SEGMENTS: Array<[number, number, number, number, number]> = [
+  [760, 740, 1960, 760, 150],
+  [760, 740, 820, 2150, 150],
+  [1960, 760, 3050, 980, 130],
+  [3050, 980, 3720, 620, 140],
+  [1960, 760, 2640, 2560, 142],
+  [820, 2150, 2640, 2560, 142],
+  [820, 2150, 960, 3180, 134],
+  [960, 3180, 640, 3860, 142],
+  [2640, 2560, 3240, 2740, 134],
+  [3240, 2740, 3840, 3860, 148],
+];
+
+interface BiomeAtmosphere {
+  bg: THREE.Color;
+  fog: THREE.Color;
+  fogDensity: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  dirColor: THREE.Color;
+  dirIntensity: number;
+  heroLightColor: THREE.Color;
+  heroLightIntensity: number;
+}
+
+const BIOME_ATMOSPHERE: Record<ZoneId | 'rift' | 'rift_boss' | 'rift_clear', BiomeAtmosphere> = {
+  sanctuary: {
+    bg: new THREE.Color('#130f0f'),
+    fog: new THREE.Color('#1b1513'),
+    fogDensity: 0.0086,
+    hemiSky: new THREE.Color('#8ea8d8'),
+    hemiGround: new THREE.Color('#3b281c'),
+    hemiIntensity: 0.84,
+    dirColor: new THREE.Color('#ffd6a6'),
+    dirIntensity: 2.1,
+    heroLightColor: new THREE.Color('#ffb058'),
+    heroLightIntensity: 10.5,
+  },
+  darkwood: {
+    bg: new THREE.Color('#09110e'),
+    fog: new THREE.Color('#0e1a15'),
+    fogDensity: 0.0102,
+    hemiSky: new THREE.Color('#8ea8d8'),
+    hemiGround: new THREE.Color('#2a1c14'),
+    hemiIntensity: 0.82,
+    dirColor: new THREE.Color('#b6ebd0'),
+    dirIntensity: 2.1,
+    heroLightColor: new THREE.Color('#ffb25a'),
+    heroLightIntensity: 12.8,
+  },
+  bonegrave: {
+    bg: new THREE.Color('#0a0d17'),
+    fog: new THREE.Color('#121629'),
+    fogDensity: 0.0106,
+    hemiSky: new THREE.Color('#8ea8d8'),
+    hemiGround: new THREE.Color('#2a1c14'),
+    hemiIntensity: 0.84,
+    dirColor: new THREE.Color('#b4c8ff'),
+    dirIntensity: 2.15,
+    heroLightColor: new THREE.Color('#ffb462'),
+    heroLightIntensity: 12.2,
+  },
+  lavacavern: {
+    bg: new THREE.Color('#170806'),
+    fog: new THREE.Color('#250d08'),
+    fogDensity: 0.0108,
+    hemiSky: new THREE.Color('#a86a52'),
+    hemiGround: new THREE.Color('#3a150b'),
+    hemiIntensity: 0.88,
+    dirColor: new THREE.Color('#ffa275'),
+    dirIntensity: 2.05,
+    heroLightColor: new THREE.Color('#ff9644'),
+    heroLightIntensity: 10.5,
+  },
+  rift: {
+    bg: new THREE.Color('#080610'),
+    fog: new THREE.Color('#0d091a'),
+    fogDensity: 0.0088,
+    hemiSky: new THREE.Color('#8ea8d8'),
+    hemiGround: new THREE.Color('#22162e'),
+    hemiIntensity: 0.82,
+    dirColor: new THREE.Color('#c9beff'),
+    dirIntensity: 2.05,
+    heroLightColor: new THREE.Color('#ffbe78'),
+    heroLightIntensity: 11.5,
+  },
+  rift_boss: {
+    bg: new THREE.Color('#12060a'),
+    fog: new THREE.Color('#1d090f'),
+    fogDensity: 0.0092,
+    hemiSky: new THREE.Color('#b87a84'),
+    hemiGround: new THREE.Color('#2a1214'),
+    hemiIntensity: 0.84,
+    dirColor: new THREE.Color('#ff9a7a'),
+    dirIntensity: 2.15,
+    heroLightColor: new THREE.Color('#ff9d54'),
+    heroLightIntensity: 12.0,
+  },
+  rift_clear: {
+    bg: new THREE.Color('#06120e'),
+    fog: new THREE.Color('#0b1e17'),
+    fogDensity: 0.008,
+    hemiSky: new THREE.Color('#88d8b8'),
+    hemiGround: new THREE.Color('#1c2e24'),
+    hemiIntensity: 0.9,
+    dirColor: new THREE.Color('#c2ffe2'),
+    dirIntensity: 2.2,
+    heroLightColor: new THREE.Color('#98ffc8'),
+    heroLightIntensity: 11.5,
+  },
+};
+
+interface AnimatedTorchRef {
+  x: number;
+  z: number;
+  outerFlame: THREE.Mesh;
+  innerFlame: THREE.Mesh;
+  phase: number;
+  isNecro: boolean;
+}
+
+interface AnimatedLavaVentRef {
+  x: number;
+  z: number;
+  poolMesh: THREE.Mesh;
+  phase: number;
+}
+
+interface WaypointRig {
+  id: ZoneId;
+  x: number;
+  z: number;
+  crystal: THREE.Mesh;
+  haloRing: THREE.Mesh;
+  floorSigil: THREE.Mesh;
+  beam: THREE.Mesh;
+  crystalMat: THREE.MeshStandardMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  sigilMat: THREE.MeshBasicMaterial;
+  beamMat: THREE.MeshBasicMaterial;
+  unlocked: boolean;
+}
+
+interface RiftMonolithCrystal {
+  mesh: THREE.Mesh;
+  baseY: number;
+  phase: number;
+}
+
+interface LightCandidate {
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  intensity: number;
+  distance: number;
+  distSq: number;
+}
+
+function hashString(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h / 4294967296;
+}
+
+function cloneWithRepeat(tex: THREE.CanvasTexture, rx: number, ry: number): THREE.CanvasTexture {
+  const c = tex.clone();
+  c.repeat.set(rx, ry);
+  c.wrapS = THREE.RepeatWrapping;
+  c.wrapT = THREE.RepeatWrapping;
+  c.anisotropy = 8;
+  c.colorSpace = tex.colorSpace;
+  c.needsUpdate = true;
+  return c;
+}
+
+/** Procedural transparent high-contrast sacred/arcane ritual sigil texture */
+function createSigilTexture(
+  primaryHex: string,
+  secondaryHex: string,
+  spokes: number,
+  style: 'holy' | 'druidic' | 'necrotic' | 'infernal' | 'arcane',
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // Soft radial ambient glow
+  const rad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 245);
+  rad.addColorStop(0, `${primaryHex}28`);
+  rad.addColorStop(0.58, `${primaryHex}12`);
+  rad.addColorStop(0.86, `${secondaryHex}1a`);
+  rad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Outer crisp double ring
+  const strokeCircle = (r: number, color: string, width: number, dash?: number[]) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    if (dash) ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  strokeCircle(234, primaryHex, 4.5);
+  strokeCircle(222, secondaryHex, 2.0);
+  strokeCircle(188, primaryHex, 2.4, [14, 9]);
+  strokeCircle(146, secondaryHex, 2.2);
+  strokeCircle(82, primaryHex, 2.6);
+
+  // Geometric inscribed star / polygon based on archetype
+  ctx.strokeStyle = primaryHex;
+  ctx.lineWidth = 2.6;
+  const polyCount = style === 'infernal' ? 5 : style === 'necrotic' ? 6 : 8;
+  const step = style === 'infernal' ? 2 : style === 'necrotic' ? 2 : 3;
+  ctx.beginPath();
+  for (let i = 0; i <= polyCount; i++) {
+    const a = ((i * step) / polyCount) * Math.PI * 2 - Math.PI * 0.5;
+    const x = Math.cos(a) * 186;
+    const y = Math.sin(a) * 186;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  if (style === 'necrotic' || style === 'arcane') {
+    // Second counter-rotated star
+    ctx.strokeStyle = secondaryHex;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i <= polyCount; i++) {
+      const a = ((i * step) / polyCount) * Math.PI * 2 - Math.PI * 0.5 + Math.PI / polyCount;
+      const x = Math.cos(a) * 186;
+      const y = Math.sin(a) * 186;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Radial architectural spokes & runic notches between outer rings
+  for (let i = 0; i < spokes; i++) {
+    const a = (i / spokes) * Math.PI * 2;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+
+    ctx.strokeStyle = i % 2 === 0 ? primaryHex : secondaryHex;
+    ctx.lineWidth = i % 2 === 0 ? 2.4 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cos * 148, sin * 148);
+    ctx.lineTo(cos * 222, sin * 222);
+    ctx.stroke();
+
+    // Small diamond rune glyph along outer band
+    ctx.save();
+    ctx.rotate(a + Math.PI / spokes);
+    ctx.fillStyle = primaryHex;
+    ctx.beginPath();
+    ctx.moveTo(0, -214);
+    ctx.lineTo(5, -205);
+    ctx.lineTo(0, -196);
+    ctx.lineTo(-5, -205);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Center compass emblem
+  ctx.fillStyle = secondaryHex;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const r = i % 2 === 0 ? 46 : 16;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Sleek, minimalist Rift arcane ring texture: razor-thin concentric engraved
+ * filigree borders with delicate runic ticks, leaving the arena floor dark and
+ * completely clear for high-contrast combat, Boss telegraphs, and loot beams.
+ */
+function createRiftRingTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Subtle outer hairline filigree ring
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.arc(0, 0, 240, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner paired whisper-thin ring
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 224, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 24 Refined minimal runic tick marks tucked strictly between the two outer rims
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const isMajor = i % 6 === 0;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    ctx.strokeStyle = isMajor ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.32)';
+    ctx.lineWidth = isMajor ? 2.0 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cos * 224, sin * 224);
+    ctx.lineTo(cos * 240, sin * 240);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export class Environment3D {
+  private readonly scene: THREE.Scene;
+  private readonly textures: ZoneTextureMap;
+
+  private readonly overworldGroup = new THREE.Group();
+  private readonly obstaclesGroup = new THREE.Group();
+  private readonly waypointsGroup = new THREE.Group();
+  private readonly riftGroup = new THREE.Group();
+
+  // Dynamic atmospheric lights
+  private readonly fog: THREE.FogExp2;
+  private readonly bgColor = new THREE.Color('#130f0f');
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly dirLight: THREE.DirectionalLight;
+  private readonly heroTorchLight: THREE.PointLight;
+  private readonly pooledLights: THREE.PointLight[] = [];
+
+  // Shared obstacle geometries & materials cache
+  private readonly sharedGeos: Record<string, THREE.BufferGeometry> = {};
+  private readonly sharedMats: Record<string, THREE.Material> = {};
+
+  // Animated environment elements
+  private lavaFloorMat: THREE.MeshStandardMaterial | null = null;
+  private sanctuarySigilMesh: THREE.Mesh | null = null;
+  private bossSigils: Array<{ mesh: THREE.Mesh; speed: number; baseOpacity: number }> = [];
+  private animatedTorches: AnimatedTorchRef[] = [];
+  private animatedLavaVents: AnimatedLavaVentRef[] = [];
+  private waypointRigs: WaypointRig[] = [];
+
+  // Rift dynamic parts
+  private riftFloorMat: THREE.MeshStandardMaterial | null = null;
+  private riftRings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; speed: number }> = [];
+  private riftMonolithCrystals: RiftMonolithCrystal[] = [];
+  private riftCrystalMat: THREE.MeshStandardMaterial | null = null;
+  private riftAccentMat: THREE.MeshStandardMaterial | null = null;
+  private riftProgressSegments: THREE.MeshStandardMaterial[] = [];
+  private riftFloatingRocks: Array<{
+    mesh: THREE.Mesh;
+    angle: number;
+    radius: number;
+    baseY: number;
+    orbitSpeed: number;
+    bobPhase: number;
+  }> = [];
+
+  // Current lerped Rift colors
+  private readonly curRiftPrimary = new THREE.Color('#9b5cff');
+  private readonly curRiftAccent = new THREE.Color('#e8be66');
+  private readonly tgtRiftPrimary = new THREE.Color('#9b5cff');
+  private readonly tgtRiftAccent = new THREE.Color('#e8be66');
+
+  // Tracking state to avoid redundant rebuilds & big light jumps
+  private obstacleSignature = '';
+  private waypointSignature = '';
+  private lastHeroX = -9999;
+  private lastHeroZ = -9999;
+  private initializedAtmosphere = false;
+
+  // Reusable scratch objects for zero-GC per-frame updates
+  private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
+
+  constructor(scene: THREE.Scene, textures: ZoneTextureMap) {
+    this.scene = scene;
+    this.textures = textures;
+
+    // 1. Setup atmospheric fog, background & core lighting rig
+    this.fog = new THREE.FogExp2(BIOME_ATMOSPHERE.sanctuary.fog.getHex(), BIOME_ATMOSPHERE.sanctuary.fogDensity);
+    this.scene.fog = this.fog;
+    this.bgColor.copy(BIOME_ATMOSPHERE.sanctuary.bg);
+    this.scene.background = this.bgColor;
+
+    this.hemiLight = new THREE.HemisphereLight(
+      BIOME_ATMOSPHERE.sanctuary.hemiSky.getHex(),
+      BIOME_ATMOSPHERE.sanctuary.hemiGround.getHex(),
+      BIOME_ATMOSPHERE.sanctuary.hemiIntensity,
+    );
+    this.scene.add(this.hemiLight);
+
+    this.dirLight = new THREE.DirectionalLight(
+      BIOME_ATMOSPHERE.sanctuary.dirColor.getHex(),
+      BIOME_ATMOSPHERE.sanctuary.dirIntensity,
+    );
+    this.dirLight.position.set(18, 34, 14);
+    this.dirLight.castShadow = true;
+    this.dirLight.shadow.mapSize.set(1024, 1024);
+    this.dirLight.shadow.camera.near = 4;
+    this.dirLight.shadow.camera.far = 95;
+    const shadowBound = 28;
+    this.dirLight.shadow.camera.left = -shadowBound;
+    this.dirLight.shadow.camera.right = shadowBound;
+    this.dirLight.shadow.camera.top = shadowBound;
+    this.dirLight.shadow.camera.bottom = -shadowBound;
+    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.normalBias = 0.038;
+    this.scene.add(this.dirLight);
+    this.scene.add(this.dirLight.target);
+
+    // Diablo-signature warm hero torch pool with generous reach across dark zones
+    this.heroTorchLight = new THREE.PointLight('#ffb058', 11.5, 22, 1.26);
+    this.heroTorchLight.position.set(38, 3.4, 37);
+    this.scene.add(this.heroTorchLight);
+
+    // 2 Pooled dynamic environmental PointLights (balanced PBR shader cost + torch highlights)
+    for (let i = 0; i < 2; i++) {
+      const pl = new THREE.PointLight('#ff8a30', 0, 16, 1.42);
+      pl.position.set(0, -20, 0);
+      this.scene.add(pl);
+      this.pooledLights.push(pl);
+    }
+
+    // 2. Build shared reusable obstacle & architecture geometries/materials
+    this.initSharedAssets();
+
+    // 3. Assemble Overworld & Abyssal Rift hierarchies
+    this.overworldGroup.name = 'overworldGroup';
+    this.overworldGroup.add(this.obstaclesGroup);
+    this.overworldGroup.add(this.waypointsGroup);
+    this.scene.add(this.overworldGroup);
+
+    this.riftGroup.name = 'riftGroup';
+    this.riftGroup.visible = false;
+    this.scene.add(this.riftGroup);
+
+    this.buildOverworldGround();
+    this.buildSanctuaryPlaza();
+    this.buildRoads();
+    this.buildBossArenas();
+    this.buildRiftArena();
+  }
+
+  private initSharedAssets(): void {
+    // --- Geometries ---
+    // Pillar parts
+    this.sharedGeos.pillarPlinth = new THREE.BoxGeometry(1.75, 0.38, 1.75);
+    this.sharedGeos.pillarBase = new THREE.CylinderGeometry(0.68, 0.82, 0.42, 8);
+    this.sharedGeos.pillarShaft = new THREE.CylinderGeometry(0.52, 0.58, 3.6, 8);
+    this.sharedGeos.pillarRing = new THREE.TorusGeometry(0.59, 0.075, 6, 12);
+    this.sharedGeos.pillarCapital = new THREE.CylinderGeometry(0.84, 0.54, 0.52, 8);
+    this.sharedGeos.pillarAbacus = new THREE.BoxGeometry(1.68, 0.24, 1.68);
+
+    // Tree parts
+    this.sharedGeos.treeRoot = new THREE.ConeGeometry(0.28, 1.45, 5);
+    this.sharedGeos.treeTrunkLower = new THREE.CylinderGeometry(0.32, 0.52, 2.35, 7);
+    this.sharedGeos.treeTrunkUpper = new THREE.CylinderGeometry(0.18, 0.34, 1.85, 6);
+    this.sharedGeos.treeBranch = new THREE.CylinderGeometry(0.08, 0.17, 1.45, 5);
+    this.sharedGeos.treeCrownA = new THREE.DodecahedronGeometry(1.45, 0);
+    this.sharedGeos.treeCrownB = new THREE.IcosahedronGeometry(1.18, 0);
+
+    // Rock parts
+    this.sharedGeos.rockMain = new THREE.DodecahedronGeometry(1.0, 0);
+    this.sharedGeos.rockSub = new THREE.IcosahedronGeometry(0.65, 0);
+    this.sharedGeos.rockShard = new THREE.OctahedronGeometry(0.42, 0);
+
+    // Ruin parts
+    this.sharedGeos.ruinSlab = new THREE.BoxGeometry(1.9, 0.28, 1.25);
+    this.sharedGeos.ruinGravestone = new THREE.BoxGeometry(0.95, 2.15, 0.32);
+    this.sharedGeos.ruinCrossBar = new THREE.BoxGeometry(0.68, 0.14, 0.36);
+    this.sharedGeos.ruinCrossVert = new THREE.BoxGeometry(0.14, 1.05, 0.36);
+    this.sharedGeos.ruinPier = new THREE.BoxGeometry(0.55, 2.75, 0.55);
+    this.sharedGeos.ruinLintel = new THREE.BoxGeometry(2.35, 0.44, 0.64);
+    this.sharedGeos.ruinObelisk = new THREE.CylinderGeometry(0.18, 0.52, 3.2, 4);
+    this.sharedGeos.ruinObeliskTip = new THREE.ConeGeometry(0.26, 0.58, 4);
+
+    // Torch brazier parts
+    this.sharedGeos.torchFoot = new THREE.CylinderGeometry(0.34, 0.48, 0.28, 8);
+    this.sharedGeos.torchStem = new THREE.CylinderGeometry(0.11, 0.18, 1.68, 6);
+    this.sharedGeos.torchCollar = new THREE.TorusGeometry(0.2, 0.055, 6, 10);
+    this.sharedGeos.torchBowl = new THREE.CylinderGeometry(0.46, 0.22, 0.42, 8);
+    this.sharedGeos.torchCoals = new THREE.SphereGeometry(0.34, 8, 6);
+    this.sharedGeos.flameOuter = new THREE.ConeGeometry(0.27, 0.88, 6);
+    this.sharedGeos.flameInner = new THREE.ConeGeometry(0.14, 0.56, 5);
+
+    // Lava vent parts
+    this.sharedGeos.ventMound = new THREE.CylinderGeometry(0.74, 1.32, 0.58, 9);
+    this.sharedGeos.ventRim = new THREE.TorusGeometry(0.76, 0.14, 6, 12);
+    this.sharedGeos.ventPool = new THREE.CircleGeometry(0.72, 12);
+
+    // --- Shared Materials ---
+    this.sharedMats.stoneSanctuary = new THREE.MeshStandardMaterial({
+      color: '#6b655c',
+      map: this.textures.sanctuary.map,
+      bumpMap: this.textures.sanctuary.bumpMap,
+      bumpScale: 0.14,
+      roughnessMap: this.textures.sanctuary.roughnessMap,
+      roughness: 0.82,
+      metalness: 0.16,
+    });
+
+    this.sharedMats.stoneBonegrave = new THREE.MeshStandardMaterial({
+      color: '#5a6074',
+      map: this.textures.bonegrave.map,
+      bumpMap: this.textures.bonegrave.bumpMap,
+      bumpScale: 0.16,
+      roughnessMap: this.textures.bonegrave.roughnessMap,
+      roughness: 0.78,
+      metalness: 0.2,
+    });
+
+    this.sharedMats.stoneObsidian = new THREE.MeshStandardMaterial({
+      color: '#3c2d2c',
+      map: this.textures.lavacavern.map,
+      bumpMap: this.textures.lavacavern.bumpMap,
+      bumpScale: 0.2,
+      roughness: 0.55,
+      metalness: 0.34,
+      emissive: new THREE.Color('#4f1506'),
+      emissiveIntensity: 0.32,
+      flatShading: true,
+    });
+
+    this.sharedMats.stoneMossRock = new THREE.MeshStandardMaterial({
+      color: '#4f594c',
+      bumpMap: this.textures.darkwood.bumpMap,
+      bumpScale: 0.18,
+      roughness: 0.88,
+      metalness: 0.08,
+      flatShading: true,
+    });
+
+    this.sharedMats.stoneCryptRock = new THREE.MeshStandardMaterial({
+      color: '#4b5063',
+      bumpMap: this.textures.bonegrave.bumpMap,
+      bumpScale: 0.18,
+      roughness: 0.8,
+      metalness: 0.16,
+      flatShading: true,
+    });
+
+    this.sharedMats.brassTrim = new THREE.MeshStandardMaterial({
+      color: '#b8924a',
+      roughness: 0.36,
+      metalness: 0.82,
+      emissive: new THREE.Color('#3a2708'),
+      emissiveIntensity: 0.25,
+    });
+
+    this.sharedMats.forgedIron = new THREE.MeshStandardMaterial({
+      color: '#2c2f36',
+      roughness: 0.42,
+      metalness: 0.82,
+    });
+
+    this.sharedMats.emberRing = new THREE.MeshStandardMaterial({
+      color: '#ff6420',
+      roughness: 0.4,
+      metalness: 0.2,
+      emissive: new THREE.Color('#ff4e12'),
+      emissiveIntensity: 1.65,
+    });
+
+    this.sharedMats.barkDark = new THREE.MeshStandardMaterial({
+      color: '#3a2b20',
+      bumpMap: this.textures.darkwood.bumpMap,
+      bumpScale: 0.22,
+      roughness: 0.94,
+      metalness: 0.04,
+      flatShading: true,
+    });
+
+    this.sharedMats.foliageDeep = new THREE.MeshStandardMaterial({
+      color: '#1e3c2c',
+      roughness: 0.86,
+      metalness: 0.04,
+      flatShading: true,
+    });
+
+    this.sharedMats.foliageTeal = new THREE.MeshStandardMaterial({
+      color: '#193530',
+      roughness: 0.84,
+      metalness: 0.06,
+      flatShading: true,
+    });
+
+    this.sharedMats.foliageMoss = new THREE.MeshStandardMaterial({
+      color: '#2b4728',
+      roughness: 0.88,
+      metalness: 0.04,
+      flatShading: true,
+    });
+
+    this.sharedMats.runeStoneGlow = new THREE.MeshStandardMaterial({
+      color: '#88a8ff',
+      roughness: 0.35,
+      metalness: 0.3,
+      emissive: new THREE.Color('#5a7dff'),
+      emissiveIntensity: 1.1,
+    });
+
+    this.sharedMats.coalsHot = new THREE.MeshStandardMaterial({
+      color: '#6e1c0a',
+      roughness: 0.7,
+      metalness: 0.1,
+      emissive: new THREE.Color('#ff480a'),
+      emissiveIntensity: 1.8,
+    });
+
+    this.sharedMats.coalsNecro = new THREE.MeshStandardMaterial({
+      color: '#242e5c',
+      roughness: 0.6,
+      metalness: 0.15,
+      emissive: new THREE.Color('#5c7eff'),
+      emissiveIntensity: 1.7,
+    });
+
+    this.sharedMats.flameOuterWarm = new THREE.MeshBasicMaterial({
+      color: '#ff7b1c',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.sharedMats.flameInnerWarm = new THREE.MeshBasicMaterial({
+      color: '#fff0a8',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.sharedMats.flameOuterNecro = new THREE.MeshBasicMaterial({
+      color: '#5c7cff',
+      transparent: true,
+      opacity: 0.86,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.sharedMats.flameInnerNecro = new THREE.MeshBasicMaterial({
+      color: '#dce8ff',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.sharedMats.lavaPool = new THREE.MeshStandardMaterial({
+      color: '#ff9628',
+      roughness: 0.28,
+      metalness: 0.08,
+      emissive: new THREE.Color('#ff540c'),
+      emissiveIntensity: 2.35,
+    });
+  }
+
+  private buildOverworldGround(): void {
+    // Deep void foundation skirt below world edges so camera never shows empty holes
+    const skirtGeo = new THREE.PlaneGeometry(WORLD_WIDTH * WORLD_SCALE + 140, WORLD_HEIGHT * WORLD_SCALE + 140);
+    const skirtMat = new THREE.MeshStandardMaterial({
+      color: '#0b0a0d',
+      roughness: 0.98,
+      metalness: 0.02,
+    });
+    const skirt = new THREE.Mesh(skirtGeo, skirtMat);
+    skirt.rotation.x = -Math.PI * 0.5;
+    skirt.position.set(WORLD_WIDTH * WORLD_SCALE * 0.5, -0.18, WORLD_HEIGHT * WORLD_SCALE * 0.5);
+    this.overworldGroup.add(skirt);
+
+    // Slight Y stagger prevents any Z-fighting in the [1500..2100, 1500..2000] overlap
+    // and keeps Darkwood above Bonegrave exactly matching getZoneAt()!
+    const zoneElevation: Record<ZoneId, number> = {
+      sanctuary: 0.008,
+      darkwood: 0.005,
+      bonegrave: 0.002,
+      lavacavern: 0.0,
+    };
+
+    const zoneMaterialTuning: Record<
+      ZoneId,
+      { bumpScale: number; metalness: number; roughness: number; emissiveHex?: number; emissiveInt?: number }
+    > = {
+      sanctuary: { bumpScale: 0.14, metalness: 0.14, roughness: 0.92 },
+      darkwood: { bumpScale: 0.18, metalness: 0.05, roughness: 0.98 },
+      bonegrave: {
+        bumpScale: 0.16,
+        metalness: 0.18,
+        roughness: 0.88,
+        emissiveHex: 0x5c7eff,
+        emissiveInt: 0.32,
+      },
+      lavacavern: {
+        bumpScale: 0.22,
+        metalness: 0.24,
+        roughness: 0.86,
+        emissiveHex: 0xff6b1a,
+        emissiveInt: 1.55,
+      },
+    };
+
+    for (const zoneId of ZONE_ORDER) {
+      const cfg = ZONES[zoneId];
+      const wM = cfg.bounds.w * WORLD_SCALE;
+      const hM = cfg.bounds.h * WORLD_SCALE;
+      const cxM = (cfg.bounds.x + cfg.bounds.w * 0.5) * WORLD_SCALE;
+      const czM = (cfg.bounds.y + cfg.bounds.h * 0.5) * WORLD_SCALE;
+
+      const repX = Math.max(4, Math.round(wM / 5.2));
+      const repY = Math.max(4, Math.round(hM / 5.2));
+      const src = this.textures[zoneId];
+      const tune = zoneMaterialTuning[zoneId];
+
+      const mat = new THREE.MeshStandardMaterial({
+        map: cloneWithRepeat(src.map, repX, repY),
+        bumpMap: cloneWithRepeat(src.bumpMap, repX, repY),
+        bumpScale: tune.bumpScale,
+        roughnessMap: cloneWithRepeat(src.roughnessMap, repX, repY),
+        roughness: tune.roughness,
+        metalness: tune.metalness,
+      });
+
+      if (src.emissiveMap && tune.emissiveHex !== undefined) {
+        mat.emissiveMap = cloneWithRepeat(src.emissiveMap, repX, repY);
+        mat.emissive = new THREE.Color(tune.emissiveHex);
+        mat.emissiveIntensity = tune.emissiveInt ?? 1.0;
+      }
+
+      if (zoneId === 'lavacavern') {
+        this.lavaFloorMat = mat;
+      }
+
+      const geo = new THREE.PlaneGeometry(wM, hM);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI * 0.5;
+      mesh.position.set(cxM, zoneElevation[zoneId], czM);
+      mesh.receiveShadow = true;
+      this.overworldGroup.add(mesh);
+    }
+
+    // World perimeter dark stone border walls framing the 220m x 220m open world
+    const worldM = WORLD_WIDTH * WORLD_SCALE;
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: '#1b1a1f',
+      roughness: 0.9,
+      metalness: 0.15,
+    });
+    const wallSpecs: Array<[number, number, number, number]> = [
+      [worldM * 0.5, -1.2, worldM + 4, 2.4],
+      [worldM * 0.5, worldM + 1.2, worldM + 4, 2.4],
+      [-1.2, worldM * 0.5, 2.4, worldM + 4],
+      [worldM + 1.2, worldM * 0.5, 2.4, worldM + 4],
+    ];
+    for (const [wx, wz, ww, wd] of wallSpecs) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(ww, 2.8, wd), wallMat);
+      m.position.set(wx, 1.2, wz);
+      this.overworldGroup.add(m);
+    }
+  }
+
+  private buildSanctuaryPlaza(): void {
+    const px = 760 * WORLD_SCALE; // 38m
+    const pz = 740 * WORLD_SCALE; // 37m
+    const plaza = new THREE.Group();
+    plaza.position.set(px, 0, pz);
+
+    const daisStoneMat = new THREE.MeshStandardMaterial({
+      color: '#5f5950',
+      map: cloneWithRepeat(this.textures.sanctuary.map, 4, 4),
+      bumpMap: cloneWithRepeat(this.textures.sanctuary.bumpMap, 4, 4),
+      bumpScale: 0.14,
+      roughnessMap: cloneWithRepeat(this.textures.sanctuary.roughnessMap, 4, 4),
+      roughness: 0.78,
+      metalness: 0.18,
+    });
+
+    // Tier 1: Outer grand octagonal carved basalt dais
+    const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(14.8, 15.6, 0.11, 8), daisStoneMat);
+    tier1.position.y = 0.055;
+    tier1.rotation.y = Math.PI / 8;
+    tier1.receiveShadow = true;
+    plaza.add(tier1);
+
+    // Tier 1 gilded brass trim ring
+    const trim1 = new THREE.Mesh(
+      new THREE.TorusGeometry(14.85, 0.09, 6, 8),
+      this.sharedMats.brassTrim,
+    );
+    trim1.rotation.x = Math.PI * 0.5;
+    trim1.rotation.z = Math.PI / 8;
+    trim1.position.y = 0.11;
+    plaza.add(trim1);
+
+    // Tier 2: Inner raised octagonal sanctuary court
+    const tier2 = new THREE.Mesh(new THREE.CylinderGeometry(10.2, 10.8, 0.11, 8), daisStoneMat);
+    tier2.position.y = 0.125;
+    tier2.rotation.y = Math.PI / 8;
+    tier2.receiveShadow = true;
+    plaza.add(tier2);
+
+    const trim2 = new THREE.Mesh(
+      new THREE.TorusGeometry(10.25, 0.08, 6, 8),
+      this.sharedMats.brassTrim,
+    );
+    trim2.rotation.x = Math.PI * 0.5;
+    trim2.rotation.z = Math.PI / 8;
+    trim2.position.y = 0.18;
+    plaza.add(trim2);
+
+    // Engraved glowing holy golden sigil circle in the plaza center
+    const holyTex = createSigilTexture('#f5c962', '#ffe9a8', 16, 'holy');
+    const sigilMat = new THREE.MeshBasicMaterial({
+      map: holyTex,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sigilMesh = new THREE.Mesh(new THREE.PlaneGeometry(17.5, 17.5), sigilMat);
+    sigilMesh.rotation.x = -Math.PI * 0.5;
+    sigilMesh.position.y = 0.195;
+    plaza.add(sigilMesh);
+    this.sanctuarySigilMesh = sigilMesh;
+
+    // 8 Golden safe-zone ward bollards around the Sanctuary perimeter (clear of roads & NPCs)
+    const wardCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#ffe49e',
+      roughness: 0.2,
+      metalness: 0.35,
+      emissive: new THREE.Color('#ffbe42'),
+      emissiveIntensity: 1.55,
+    });
+    const wardBaseGeo = new THREE.CylinderGeometry(0.32, 0.44, 1.35, 6);
+    const wardCapGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const wardAngles = [
+      Math.PI * 0.18,
+      Math.PI * 0.34,
+      Math.PI * 0.68,
+      Math.PI * 0.84,
+      Math.PI * 1.16,
+      Math.PI * 1.34,
+      Math.PI * 1.66,
+      Math.PI * 1.84,
+    ];
+    const wardDist = 15.8;
+    for (const a of wardAngles) {
+      const wg = new THREE.Group();
+      wg.position.set(Math.cos(a) * wardDist, 0, Math.sin(a) * wardDist);
+
+      const post = new THREE.Mesh(wardBaseGeo, this.sharedMats.stoneSanctuary);
+      post.position.y = 0.68;
+      post.castShadow = true;
+      post.receiveShadow = true;
+      wg.add(post);
+
+      const ring = new THREE.Mesh(this.sharedGeos.torchCollar, this.sharedMats.brassTrim);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.y = 1.32;
+      ring.scale.setScalar(1.65);
+      wg.add(ring);
+
+      const crystal = new THREE.Mesh(wardCapGeo, wardCrystalMat);
+      crystal.position.y = 1.68;
+      crystal.scale.set(0.85, 1.45, 0.85);
+      wg.add(crystal);
+
+      plaza.add(wg);
+    }
+
+    this.overworldGroup.add(plaza);
+
+    // Grand Gothic Stone Archways crowning Sanctuary's East Gate (Darkwood) & South Gate (Bonegrave)
+    this.buildSanctuaryGateArch(1440 * WORLD_SCALE, 750 * WORLD_SCALE, 19.0, true);
+    this.buildSanctuaryGateArch(790 * WORLD_SCALE, 1440 * WORLD_SCALE, 19.0, false);
+  }
+
+  private buildSanctuaryGateArch(cx: number, cz: number, span: number, alignAlongZ: boolean): void {
+    const arch = new THREE.Group();
+    arch.position.set(cx, 0, cz);
+    if (alignAlongZ) {
+      arch.rotation.y = Math.PI * 0.5;
+    }
+
+    // Overhead carved Gothic stone beam connecting the exact gate pillars at y = 4.9m
+    const lintel = new THREE.Mesh(
+      new THREE.BoxGeometry(span + 2.2, 0.95, 1.55),
+      this.sharedMats.stoneSanctuary,
+    );
+    lintel.position.y = 5.1;
+    lintel.castShadow = true;
+    lintel.receiveShadow = true;
+    arch.add(lintel);
+
+    // Upper stepped battlement crest
+    const crest = new THREE.Mesh(
+      new THREE.BoxGeometry(span * 0.55, 0.68, 1.15),
+      this.sharedMats.stoneSanctuary,
+    );
+    crest.position.y = 5.88;
+    crest.castShadow = true;
+    arch.add(crest);
+
+    // Sculpted corbel brackets seating the arch cleanly atop both gate pillars
+    const corbelGeo = new THREE.BoxGeometry(1.7, 1.3, 1.7);
+    for (const side of [-span * 0.5, span * 0.5]) {
+      const corbel = new THREE.Mesh(corbelGeo, this.sharedMats.stoneSanctuary);
+      corbel.position.set(side, 4.35, 0);
+      corbel.castShadow = true;
+      arch.add(corbel);
+    }
+
+    // Twin hanging sanctuary gate lanterns flanking the roadway
+    const lanternGeo = new THREE.OctahedronGeometry(0.32, 0);
+    const lanternMat = new THREE.MeshStandardMaterial({
+      color: '#ffe299',
+      emissive: new THREE.Color('#ffaa38'),
+      emissiveIntensity: 1.85,
+      roughness: 0.25,
+    });
+    for (const lx of [-span * 0.24, span * 0.24]) {
+      const chain = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.04, 0.75, 5),
+        this.sharedMats.forgedIron,
+      );
+      chain.position.set(lx, 4.3, 0);
+      arch.add(chain);
+
+      const lantern = new THREE.Mesh(lanternGeo, lanternMat);
+      lantern.position.set(lx, 3.85, 0);
+      lantern.scale.set(0.85, 1.35, 0.85);
+      arch.add(lantern);
+    }
+
+    // Gilded keystone emblem at center of gate
+    const keystone = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.65, 0),
+      this.sharedMats.brassTrim,
+    );
+    keystone.position.set(0, 5.2, 0);
+    keystone.scale.set(1.1, 1.3, 1.35);
+    arch.add(keystone);
+
+    this.overworldGroup.add(arch);
+  }
+
+  private buildRoads(): void {
+    const baseRoadTex = createRoadTexture();
+    const roadY = 0.032;
+
+    for (let i = 0; i < ROAD_SEGMENTS.length; i++) {
+      const [ax, ay, bx, by, widthLogic] = ROAD_SEGMENTS[i];
+      const x1 = ax * WORLD_SCALE;
+      const z1 = ay * WORLD_SCALE;
+      const x2 = bx * WORLD_SCALE;
+      const z2 = by * WORLD_SCALE;
+
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const widthM = widthLogic * WORLD_SCALE * 0.95;
+
+      const segTex = cloneWithRepeat(baseRoadTex, 1, Math.max(1, len / 6.2));
+      const mat = new THREE.MeshStandardMaterial({
+        map: segTex,
+        roughness: 0.94,
+        metalness: 0.04,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1 - i * 0.05,
+        polygonOffsetUnits: -1,
+      });
+
+      const geo = new THREE.PlaneGeometry(widthM, len + widthM * 0.35);
+      geo.rotateX(-Math.PI * 0.5);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.y = Math.atan2(dx, dz);
+      mesh.position.set((x1 + x2) * 0.5, roadY + i * 0.0005, (z1 + z2) * 0.5);
+      mesh.receiveShadow = true;
+      this.overworldGroup.add(mesh);
+    }
+  }
+
+  private buildBossArenas(): void {
+    const arenas: Array<{
+      x: number;
+      y: number;
+      radius: number;
+      style: 'druidic' | 'necrotic' | 'infernal';
+      primary: string;
+      secondary: string;
+      stoneMat: THREE.Material;
+      trimMat: THREE.Material;
+      pillarCount: number;
+    }> = [
+      {
+        x: 3720,
+        y: 620,
+        radius: 12.2,
+        style: 'druidic',
+        primary: '#4eff8a',
+        secondary: '#b8ffcf',
+        stoneMat: this.sharedMats.stoneMossRock,
+        trimMat: this.sharedMats.barkDark,
+        pillarCount: 8,
+      },
+      {
+        x: 640,
+        y: 3860,
+        radius: 13.0,
+        style: 'necrotic',
+        primary: '#7c70ff',
+        secondary: '#c8d4ff',
+        stoneMat: this.sharedMats.stoneBonegrave,
+        trimMat: this.sharedMats.forgedIron,
+        pillarCount: 8,
+      },
+      {
+        x: 3840,
+        y: 3860,
+        radius: 14.0,
+        style: 'infernal',
+        primary: '#ff521c',
+        secondary: '#ffd25c',
+        stoneMat: this.sharedMats.stoneObsidian,
+        trimMat: this.sharedMats.emberRing,
+        pillarCount: 10,
+      },
+    ];
+
+    for (const arena of arenas) {
+      const grp = new THREE.Group();
+      grp.position.set(arena.x * WORLD_SCALE, 0, arena.y * WORLD_SCALE);
+
+      // Stepped carved stone ritual dais
+      const dais = new THREE.Mesh(
+        new THREE.CylinderGeometry(arena.radius, arena.radius + 0.85, 0.14, 16),
+        arena.stoneMat,
+      );
+      dais.position.y = 0.07;
+      dais.receiveShadow = true;
+      grp.add(dais);
+
+      const trim = new THREE.Mesh(
+        new THREE.TorusGeometry(arena.radius + 0.05, 0.12, 6, 24),
+        arena.trimMat,
+      );
+      trim.rotation.x = Math.PI * 0.5;
+      trim.position.y = 0.14;
+      grp.add(trim);
+
+      // Glowing ritual circle on arena floor
+      const tex = createSigilTexture(arena.primary, arena.secondary, 12, arena.style);
+      const sigilMat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sigil = new THREE.Mesh(
+        new THREE.PlaneGeometry(arena.radius * 1.82, arena.radius * 1.82),
+        sigilMat,
+      );
+      sigil.rotation.x = -Math.PI * 0.5;
+      sigil.position.y = 0.16;
+      grp.add(sigil);
+
+      this.bossSigils.push({
+        mesh: sigil,
+        speed: arena.style === 'infernal' ? -0.18 : 0.14,
+        baseOpacity: 0.62,
+      });
+
+      // Low perimeter ritual boundary curb stones (outside playable boss combat circle)
+      const curbGeo = new THREE.BoxGeometry(1.3, 0.85, 0.62);
+      for (let i = 0; i < arena.pillarCount; i++) {
+        const a = (i / arena.pillarCount) * Math.PI * 2;
+        const stone = new THREE.Mesh(curbGeo, arena.stoneMat);
+        stone.position.set(
+          Math.cos(a) * (arena.radius + 0.5),
+          0.42,
+          Math.sin(a) * (arena.radius + 0.5),
+        );
+        stone.rotation.y = -a + Math.PI * 0.5;
+        stone.castShadow = true;
+        stone.receiveShadow = true;
+        grp.add(stone);
+      }
+
+      this.overworldGroup.add(grp);
+    }
+  }
+
+  // ============================================================================
+  // OBSTACLES (Shared geometries & materials, rich dark-fantasy silhouettes)
+  // ============================================================================
+  public syncObstacles(obstacles: WorldObstacle[]): void {
+    const sig = `${obstacles.length}_${obstacles[0]?.id ?? ''}_${obstacles[obstacles.length - 1]?.id ?? ''}`;
+    if (sig === this.obstacleSignature) return;
+    this.obstacleSignature = sig;
+
+    // Clear previous meshes if rebuilding
+    this.obstaclesGroup.clear();
+    this.animatedTorches = [];
+    this.animatedLavaVents = [];
+
+    for (const obs of obstacles) {
+      const wx = obs.x * WORLD_SCALE;
+      const wz = obs.y * WORLD_SCALE;
+      const seed = hashString(obs.id);
+      const scaleRadius = Math.max(0.65, (obs.radius * WORLD_SCALE) / 1.45);
+
+      let meshGroup: THREE.Group;
+      switch (obs.kind) {
+        case 'pillar':
+          meshGroup = this.createPillarMesh(obs.zone, seed, scaleRadius);
+          break;
+        case 'tree':
+          meshGroup = this.createTreeMesh(seed, scaleRadius);
+          break;
+        case 'rock':
+          meshGroup = this.createRockClusterMesh(obs.zone, seed, scaleRadius);
+          break;
+        case 'ruin':
+          meshGroup = this.createRuinMesh(obs.zone, seed, scaleRadius);
+          break;
+        case 'torch':
+          meshGroup = this.createTorchBrazierMesh(obs.zone, wx, wz, seed);
+          break;
+        case 'lava_vent':
+          meshGroup = this.createLavaVentMesh(wx, wz, seed, scaleRadius);
+          break;
+      }
+
+      meshGroup.position.set(wx, 0, wz);
+      this.obstaclesGroup.add(meshGroup);
+    }
+  }
+
+  private createPillarMesh(zone: ZoneId, seed: number, scaleR: number): THREE.Group {
+    const g = new THREE.Group();
+    const stoneMat =
+      zone === 'lavacavern'
+        ? this.sharedMats.stoneObsidian
+        : zone === 'bonegrave'
+          ? this.sharedMats.stoneBonegrave
+          : this.sharedMats.stoneSanctuary;
+    const bandMat =
+      zone === 'lavacavern'
+        ? this.sharedMats.emberRing
+        : zone === 'sanctuary'
+          ? this.sharedMats.brassTrim
+          : this.sharedMats.forgedIron;
+
+    const hScale = 0.88 + seed * 0.34;
+    const rScale = Math.min(1.35, Math.max(0.85, scaleR));
+
+    const plinth = new THREE.Mesh(this.sharedGeos.pillarPlinth, stoneMat);
+    plinth.position.y = 0.19;
+    plinth.scale.set(rScale, 1, rScale);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    g.add(plinth);
+
+    const base = new THREE.Mesh(this.sharedGeos.pillarBase, stoneMat);
+    base.position.y = 0.56;
+    base.scale.set(rScale, 1, rScale);
+    base.castShadow = true;
+    g.add(base);
+
+    const shaft = new THREE.Mesh(this.sharedGeos.pillarShaft, stoneMat);
+    shaft.position.y = 0.72 + 1.8 * hScale;
+    shaft.scale.set(rScale, hScale, rScale);
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    g.add(shaft);
+
+    // Mid-shaft forged metal/brass binding band
+    const ring = new THREE.Mesh(this.sharedGeos.pillarRing, bandMat);
+    ring.rotation.x = Math.PI * 0.5;
+    ring.position.y = 0.72 + 1.85 * hScale;
+    ring.scale.setScalar(rScale);
+    g.add(ring);
+
+    // Intact vs weathered broken capital based on zone & deterministic seed
+    const isBroken = zone !== 'sanctuary' && seed > 0.66;
+    if (!isBroken) {
+      const capY = 0.72 + 3.6 * hScale + 0.22;
+      const capital = new THREE.Mesh(this.sharedGeos.pillarCapital, stoneMat);
+      capital.position.y = capY;
+      capital.scale.set(rScale, 1, rScale);
+      capital.castShadow = true;
+      g.add(capital);
+
+      const abacus = new THREE.Mesh(this.sharedGeos.pillarAbacus, stoneMat);
+      abacus.position.y = capY + 0.36;
+      abacus.scale.set(rScale, 1, rScale);
+      abacus.castShadow = true;
+      g.add(abacus);
+    }
+
+    g.rotation.y = Math.floor(seed * 4) * (Math.PI * 0.5);
+    return g;
+  }
+
+  private createTreeMesh(seed: number, scaleR: number): THREE.Group {
+    const g = new THREE.Group();
+    const s = Math.min(1.42, Math.max(0.84, scaleR * (0.9 + seed * 0.25)));
+    const yaw = seed * Math.PI * 2;
+    const leanX = (seed - 0.5) * 0.16;
+    const leanZ = (((seed * 7.3) % 1) - 0.5) * 0.16;
+
+    // 4 Flared gnarled root buttresses gripping the forest earth
+    for (let i = 0; i < 4; i++) {
+      const a = yaw + (i / 4) * Math.PI * 2 + (seed - 0.5) * 0.4;
+      const root = new THREE.Mesh(this.sharedGeos.treeRoot, this.sharedMats.barkDark);
+      root.position.set(Math.cos(a) * 0.54 * s, 0.36 * s, Math.sin(a) * 0.54 * s);
+      root.rotation.z = -Math.cos(a) * 0.72;
+      root.rotation.x = Math.sin(a) * 0.72;
+      root.scale.set(s, s * 0.9, s);
+      root.castShadow = true;
+      root.receiveShadow = true;
+      g.add(root);
+    }
+
+    // Lower leaning trunk
+    const trunkLower = new THREE.Mesh(this.sharedGeos.treeTrunkLower, this.sharedMats.barkDark);
+    trunkLower.position.set(leanX * 0.6, 1.15 * s, leanZ * 0.6);
+    trunkLower.rotation.set(leanZ, yaw, -leanX);
+    trunkLower.scale.setScalar(s);
+    trunkLower.castShadow = true;
+    trunkLower.receiveShadow = true;
+    g.add(trunkLower);
+
+    // Upper twisted trunk segment
+    const trunkUpper = new THREE.Mesh(this.sharedGeos.treeTrunkUpper, this.sharedMats.barkDark);
+    trunkUpper.position.set(leanX * 1.4, 2.95 * s, leanZ * 1.4);
+    trunkUpper.rotation.set(-leanZ * 0.7, yaw + 0.6, leanX * 0.8);
+    trunkUpper.scale.setScalar(s);
+    trunkUpper.castShadow = true;
+    g.add(trunkUpper);
+
+    // 2 Gnarled dead/mossy limbs
+    for (let b = 0; b < 2; b++) {
+      const ba = yaw + b * 2.5 + 0.8;
+      const branch = new THREE.Mesh(this.sharedGeos.treeBranch, this.sharedMats.barkDark);
+      branch.position.set(
+        leanX + Math.cos(ba) * 0.58 * s,
+        (2.4 + b * 0.55) * s,
+        leanZ + Math.sin(ba) * 0.58 * s,
+      );
+      branch.rotation.z = -Math.cos(ba) * 0.95;
+      branch.rotation.x = Math.sin(ba) * 0.95;
+      branch.scale.setScalar(s);
+      branch.castShadow = true;
+      g.add(branch);
+    }
+
+    // 4 Layered jagged dark-fantasy foliage crowns
+    const crownMats = [
+      this.sharedMats.foliageDeep,
+      this.sharedMats.foliageTeal,
+      this.sharedMats.foliageMoss,
+    ];
+    const crownSpecs: Array<[number, number, number, number, number, number]> = [
+      [leanX * 1.3, 4.15, leanZ * 1.3, 1.28, 0.88, 1.24],
+      [leanX * 1.1 + 0.85, 3.55, leanZ * 1.1 - 0.55, 0.96, 0.72, 0.94],
+      [leanX * 1.1 - 0.82, 3.45, leanZ * 1.1 + 0.68, 0.92, 0.68, 0.96],
+      [leanX * 1.4, 5.15, leanZ * 1.4, 0.78, 0.75, 0.78],
+    ];
+
+    for (let c = 0; c < crownSpecs.length; c++) {
+      const [cx, cy, cz, sx, sy, sz] = crownSpecs[c];
+      const geo = c % 2 === 0 ? this.sharedGeos.treeCrownA : this.sharedGeos.treeCrownB;
+      const mat = crownMats[(Math.floor(seed * 9) + c) % crownMats.length];
+      const crown = new THREE.Mesh(geo, mat);
+      crown.position.set(cx * s, cy * s, cz * s);
+      crown.scale.set(sx * s, sy * s, sz * s);
+      crown.rotation.set(seed * 1.4 + c, yaw + c * 1.3, seed * 0.8);
+      crown.castShadow = true;
+      crown.receiveShadow = true;
+      g.add(crown);
+    }
+
+    return g;
+  }
+
+  private createRockClusterMesh(zone: ZoneId, seed: number, scaleR: number): THREE.Group {
+    const g = new THREE.Group();
+    const rockMat =
+      zone === 'lavacavern'
+        ? this.sharedMats.stoneObsidian
+        : zone === 'bonegrave'
+          ? this.sharedMats.stoneCryptRock
+          : this.sharedMats.stoneMossRock;
+
+    const s = Math.min(1.45, Math.max(0.75, scaleR));
+    const yaw = seed * Math.PI * 2;
+
+    // Central hero jagged boulder
+    const main = new THREE.Mesh(this.sharedGeos.rockMain, rockMat);
+    main.position.set(0, 0.68 * s, 0);
+    main.scale.set(1.18 * s, (0.85 + seed * 0.5) * s, 1.04 * s);
+    main.rotation.set(seed * 1.2, yaw, seed * 0.9);
+    main.castShadow = true;
+    main.receiveShadow = true;
+    g.add(main);
+
+    // 2 Flanking angular sub-boulders
+    for (let i = 0; i < 2; i++) {
+      const a = yaw + i * 2.35 + 0.5;
+      const sub = new THREE.Mesh(this.sharedGeos.rockSub, rockMat);
+      sub.position.set(Math.cos(a) * 0.82 * s, 0.42 * s, Math.sin(a) * 0.82 * s);
+      sub.scale.set(1.15 * s, (0.72 + i * 0.25) * s, 0.92 * s);
+      sub.rotation.set(i + seed, a, seed * 1.4);
+      sub.castShadow = true;
+      sub.receiveShadow = true;
+      g.add(sub);
+    }
+
+    // 2 Small rubble shards nestled at base
+    for (let i = 0; i < 2; i++) {
+      const a = yaw + i * 3.1 + 1.8;
+      const shard = new THREE.Mesh(this.sharedGeos.rockShard, rockMat);
+      shard.position.set(Math.cos(a) * 1.05 * s, 0.2 * s, Math.sin(a) * 1.05 * s);
+      shard.scale.set(s, s * 0.65, s);
+      shard.rotation.set(seed * 2, a, i);
+      shard.castShadow = true;
+      g.add(shard);
+    }
+
+    return g;
+  }
+
+  private createRuinMesh(zone: ZoneId, seed: number, scaleR: number): THREE.Group {
+    const g = new THREE.Group();
+    const stoneMat =
+      zone === 'bonegrave' ? this.sharedMats.stoneBonegrave : this.sharedMats.stoneSanctuary;
+    const s = Math.min(1.3, Math.max(0.85, scaleR));
+    const archetype = Math.floor(seed * 3);
+
+    if (archetype === 0) {
+      // Archetype A: Weathered Gothic gravestone monument with cross relief
+      const slab = new THREE.Mesh(this.sharedGeos.ruinSlab, stoneMat);
+      slab.position.y = 0.14;
+      slab.scale.setScalar(s);
+      slab.receiveShadow = true;
+      slab.castShadow = true;
+      g.add(slab);
+
+      const headstone = new THREE.Mesh(this.sharedGeos.ruinGravestone, stoneMat);
+      headstone.position.set(0, 1.18 * s, 0);
+      headstone.rotation.z = (seed - 0.5) * 0.16;
+      headstone.scale.setScalar(s);
+      headstone.castShadow = true;
+      headstone.receiveShadow = true;
+      g.add(headstone);
+
+      const reliefMat =
+        zone === 'bonegrave' ? this.sharedMats.runeStoneGlow : this.sharedMats.brassTrim;
+      const crossV = new THREE.Mesh(this.sharedGeos.ruinCrossVert, reliefMat);
+      crossV.position.set(0, 1.28 * s, 0);
+      crossV.rotation.z = headstone.rotation.z;
+      crossV.scale.setScalar(s);
+      g.add(crossV);
+
+      const crossH = new THREE.Mesh(this.sharedGeos.ruinCrossBar, reliefMat);
+      crossH.position.set(0, 1.48 * s, 0);
+      crossH.rotation.z = headstone.rotation.z;
+      crossH.scale.setScalar(s);
+      g.add(crossH);
+    } else if (archetype === 1) {
+      // Archetype B: Broken Gothic crypt stone arch
+      const leftPier = new THREE.Mesh(this.sharedGeos.ruinPier, stoneMat);
+      leftPier.position.set(-0.9 * s, 1.35 * s, 0);
+      leftPier.scale.setScalar(s);
+      leftPier.castShadow = true;
+      leftPier.receiveShadow = true;
+      g.add(leftPier);
+
+      const rightPier = new THREE.Mesh(this.sharedGeos.ruinPier, stoneMat);
+      rightPier.position.set(0.9 * s, 1.1 * s, 0);
+      rightPier.scale.set(s, s * 0.82, s);
+      rightPier.castShadow = true;
+      rightPier.receiveShadow = true;
+      g.add(rightPier);
+
+      const lintel = new THREE.Mesh(this.sharedGeos.ruinLintel, stoneMat);
+      lintel.position.set(-0.18 * s, 2.55 * s, 0);
+      lintel.rotation.z = -0.14;
+      lintel.scale.set(s * 0.88, s, s);
+      lintel.castShadow = true;
+      g.add(lintel);
+    } else {
+      // Archetype C: Cracked leaning crypt obelisk spire
+      const slab = new THREE.Mesh(this.sharedGeos.ruinSlab, stoneMat);
+      slab.position.y = 0.14;
+      slab.scale.set(s * 0.9, s, s * 1.2);
+      slab.receiveShadow = true;
+      g.add(slab);
+
+      const spire = new THREE.Mesh(this.sharedGeos.ruinObelisk, stoneMat);
+      spire.position.set(0, 1.68 * s, 0);
+      spire.rotation.set(0.06, Math.PI * 0.25, (seed - 0.5) * 0.14);
+      spire.scale.setScalar(s);
+      spire.castShadow = true;
+      spire.receiveShadow = true;
+      g.add(spire);
+
+      const tip = new THREE.Mesh(
+        this.sharedGeos.ruinObeliskTip,
+        zone === 'bonegrave' ? this.sharedMats.runeStoneGlow : this.sharedMats.brassTrim,
+      );
+      tip.position.set(0, 3.45 * s, 0);
+      tip.rotation.y = Math.PI * 0.25;
+      tip.scale.setScalar(s);
+      g.add(tip);
+    }
+
+    g.rotation.y = seed * Math.PI * 2;
+    return g;
+  }
+
+  private createTorchBrazierMesh(zone: ZoneId, wx: number, wz: number, seed: number): THREE.Group {
+    const g = new THREE.Group();
+    const isNecro = zone === 'bonegrave';
+
+    const foot = new THREE.Mesh(this.sharedGeos.torchFoot, this.sharedMats.stoneSanctuary);
+    foot.position.y = 0.14;
+    foot.castShadow = true;
+    foot.receiveShadow = true;
+    g.add(foot);
+
+    const stem = new THREE.Mesh(this.sharedGeos.torchStem, this.sharedMats.forgedIron);
+    stem.position.y = 1.02;
+    stem.castShadow = true;
+    g.add(stem);
+
+    const collar = new THREE.Mesh(
+      this.sharedGeos.torchCollar,
+      isNecro ? this.sharedMats.forgedIron : this.sharedMats.brassTrim,
+    );
+    collar.rotation.x = Math.PI * 0.5;
+    collar.position.y = 1.62;
+    g.add(collar);
+
+    const bowl = new THREE.Mesh(this.sharedGeos.torchBowl, this.sharedMats.forgedIron);
+    bowl.position.y = 1.98;
+    bowl.castShadow = true;
+    g.add(bowl);
+
+    const coals = new THREE.Mesh(
+      this.sharedGeos.torchCoals,
+      isNecro ? this.sharedMats.coalsNecro : this.sharedMats.coalsHot,
+    );
+    coals.position.y = 2.08;
+    coals.scale.set(1.0, 0.5, 1.0);
+    g.add(coals);
+
+    // Layered animated 3D flame meshes (outer + bright inner core)
+    const outerFlame = new THREE.Mesh(
+      this.sharedGeos.flameOuter,
+      isNecro ? this.sharedMats.flameOuterNecro : this.sharedMats.flameOuterWarm,
+    );
+    outerFlame.position.y = 2.52;
+    g.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(
+      this.sharedGeos.flameInner,
+      isNecro ? this.sharedMats.flameInnerNecro : this.sharedMats.flameInnerWarm,
+    );
+    innerFlame.position.y = 2.42;
+    g.add(innerFlame);
+
+    this.animatedTorches.push({
+      x: wx,
+      z: wz,
+      outerFlame,
+      innerFlame,
+      phase: seed * Math.PI * 20,
+      isNecro,
+    });
+
+    return g;
+  }
+
+  private createLavaVentMesh(wx: number, wz: number, seed: number, scaleR: number): THREE.Group {
+    const g = new THREE.Group();
+    const s = Math.min(1.4, Math.max(0.8, scaleR));
+
+    const mound = new THREE.Mesh(this.sharedGeos.ventMound, this.sharedMats.stoneObsidian);
+    mound.position.y = 0.28 * s;
+    mound.scale.set(s, s, s);
+    mound.castShadow = true;
+    mound.receiveShadow = true;
+    g.add(mound);
+
+    const rim = new THREE.Mesh(this.sharedGeos.ventRim, this.sharedMats.emberRing);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.position.y = 0.54 * s;
+    rim.scale.setScalar(s);
+    g.add(rim);
+
+    const pool = new THREE.Mesh(this.sharedGeos.ventPool, this.sharedMats.lavaPool);
+    pool.rotation.x = -Math.PI * 0.5;
+    pool.position.y = 0.56 * s;
+    pool.scale.setScalar(s);
+    g.add(pool);
+
+    // 3 Jagged volcanic obsidian shards ringing the crater
+    for (let i = 0; i < 3; i++) {
+      const a = seed * Math.PI * 2 + (i / 3) * Math.PI * 2;
+      const shard = new THREE.Mesh(this.sharedGeos.rockShard, this.sharedMats.stoneObsidian);
+      shard.position.set(Math.cos(a) * 1.15 * s, 0.25 * s, Math.sin(a) * 1.15 * s);
+      shard.scale.set(0.85 * s, 1.1 * s, 0.85 * s);
+      shard.rotation.set(0.25, a, 0.2);
+      g.add(shard);
+    }
+
+    this.animatedLavaVents.push({
+      x: wx,
+      z: wz,
+      poolMesh: pool,
+      phase: seed * Math.PI * 16,
+    });
+
+    return g;
+  }
+
+  // ============================================================================
+  // ANCIENT 3D WAYPOINTS
+  // ============================================================================
+  public syncWaypoints(waypoints: WaypointEntity[]): void {
+    const sig = waypoints.map((w) => `${w.id}:${w.x},${w.y}`).join('|');
+    if (sig === this.waypointSignature) return;
+    this.waypointSignature = sig;
+
+    this.waypointsGroup.clear();
+    this.waypointRigs = [];
+
+    const sigilTex = createSigilTexture('#68ecff', '#ffd97a', 12, 'arcane');
+    const platformGeo = new THREE.CylinderGeometry(2.35, 2.75, 0.26, 8);
+    const padGeo = new THREE.CylinderGeometry(1.75, 1.95, 0.14, 8);
+    const pylonGeo = new THREE.BoxGeometry(0.44, 2.1, 0.44);
+    const crystalGeo = new THREE.OctahedronGeometry(0.58, 0);
+    const haloGeo = new THREE.TorusGeometry(0.95, 0.055, 8, 24);
+    const sigilGeo = new THREE.PlaneGeometry(4.4, 4.4);
+    const beamGeo = new THREE.CylinderGeometry(0.55, 1.15, 7.5, 12, 1, true);
+
+    for (const wp of waypoints) {
+      const wx = wp.x * WORLD_SCALE;
+      const wz = wp.y * WORLD_SCALE;
+      const grp = new THREE.Group();
+      grp.position.set(wx, 0, wz);
+
+      // Tiered octagonal carved stone altar platform
+      const plat = new THREE.Mesh(platformGeo, this.sharedMats.stoneSanctuary);
+      plat.position.y = 0.13;
+      plat.receiveShadow = true;
+      plat.castShadow = true;
+      grp.add(plat);
+
+      const pad = new THREE.Mesh(padGeo, this.sharedMats.stoneBonegrave);
+      pad.position.y = 0.3;
+      pad.receiveShadow = true;
+      grp.add(pad);
+
+      // 4 Angled runic pylons around platform rim
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+        const pylon = new THREE.Mesh(pylonGeo, this.sharedMats.stoneSanctuary);
+        pylon.position.set(Math.cos(a) * 2.0, 1.1, Math.sin(a) * 2.0);
+        pylon.rotation.y = -a;
+        pylon.rotation.z = 0.14;
+        pylon.castShadow = true;
+        pylon.receiveShadow = true;
+        grp.add(pylon);
+      }
+
+      // Floating crystalline diamond core
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: '#5a6378',
+        roughness: 0.22,
+        metalness: 0.35,
+        emissive: new THREE.Color('#253042'),
+        emissiveIntensity: 0.35,
+      });
+      const crystal = new THREE.Mesh(crystalGeo, crystalMat);
+      crystal.position.y = 2.45;
+      crystal.scale.set(0.85, 1.48, 0.85);
+      crystal.castShadow = true;
+      grp.add(crystal);
+
+      // Tilted orbiting gilded/arcane halo ring
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: '#5a6a80',
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const haloRing = new THREE.Mesh(haloGeo, haloMat);
+      haloRing.position.y = 2.45;
+      haloRing.rotation.x = Math.PI * 0.36;
+      grp.add(haloRing);
+
+      // Concentric glowing ground rune ring
+      const sigilMat = new THREE.MeshBasicMaterial({
+        map: sigilTex,
+        color: '#4e5d75',
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const floorSigil = new THREE.Mesh(sigilGeo, sigilMat);
+      floorSigil.rotation.x = -Math.PI * 0.5;
+      floorSigil.position.y = 0.39;
+      grp.add(floorSigil);
+
+      // Subtle vertical spirit beacon column (visible when unlocked)
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: '#68ecff',
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 4.1;
+      grp.add(beam);
+
+      this.waypointsGroup.add(grp);
+      this.waypointRigs.push({
+        id: wp.id,
+        x: wx,
+        z: wz,
+        crystal,
+        haloRing,
+        floorSigil,
+        beam,
+        crystalMat,
+        haloMat,
+        sigilMat,
+        beamMat,
+        unlocked: false,
+      });
+    }
+  }
+
+  // ============================================================================
+  // ABYSSAL RIFT COSMIC TEMPLE ARENA
+  // ============================================================================
+  private buildRiftArena(): void {
+    const cx = RIFT_ARENA.centerX * WORLD_SCALE; // 110m
+    const cz = RIFT_ARENA.centerY * WORLD_SCALE; // 110m
+    const r = RIFT_ARENA.radius * WORLD_SCALE; // 37m
+
+    const arena = new THREE.Group();
+    arena.position.set(cx, 0, cz);
+
+    // Main circular dark carved obsidian temple stone floor (restrained subtle inlays)
+    const riftTex = this.textures.rift;
+    this.riftFloorMat = new THREE.MeshStandardMaterial({
+      map: cloneWithRepeat(riftTex.map, 10, 10),
+      bumpMap: cloneWithRepeat(riftTex.bumpMap, 10, 10),
+      bumpScale: 0.16,
+      roughnessMap: cloneWithRepeat(riftTex.roughnessMap, 10, 10),
+      roughness: 0.86,
+      metalness: 0.22,
+      emissiveMap: riftTex.emissiveMap ? cloneWithRepeat(riftTex.emissiveMap, 10, 10) : undefined,
+      emissive: new THREE.Color('#9c8266'),
+      emissiveIntensity: 0.28,
+    });
+    const floorMesh = new THREE.Mesh(new THREE.CircleGeometry(r, 64), this.riftFloorMat);
+    floorMesh.rotation.x = -Math.PI * 0.5;
+    floorMesh.receiveShadow = true;
+    arena.add(floorMesh);
+
+    // Deep bevelled obsidian floating temple foundation descending into the void
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: '#181226',
+      roughness: 0.58,
+      metalness: 0.42,
+      flatShading: true,
+    });
+    const rimRing = new THREE.Mesh(new THREE.TorusGeometry(r + 0.4, 0.75, 8, 48), obsidianMat);
+    rimRing.rotation.x = Math.PI * 0.5;
+    rimRing.position.y = 0.1;
+    rimRing.receiveShadow = true;
+    arena.add(rimRing);
+
+    const underPlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(r + 0.9, r * 0.72, 4.6, 24),
+      obsidianMat,
+    );
+    underPlinth.position.y = -2.35;
+    arena.add(underPlinth);
+
+    // Dynamic accent gilded-arcane trim material (shifts violet -> crimson-gold -> emerald-gold)
+    this.riftAccentMat = new THREE.MeshStandardMaterial({
+      color: '#e8be66',
+      roughness: 0.28,
+      metalness: 0.78,
+      emissive: new THREE.Color('#9b5cff'),
+      emissiveIntensity: 0.85,
+    });
+
+    const outerGoldTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(r - 0.35, 0.18, 6, 64),
+      this.riftAccentMat,
+    );
+    outerGoldTrim.rotation.x = Math.PI * 0.5;
+    outerGoldTrim.position.y = 0.22;
+    arena.add(outerGoldTrim);
+
+    // Shared glowing crystal material for monolith crowns
+    this.riftCrystalMat = new THREE.MeshStandardMaterial({
+      color: '#d8beff',
+      roughness: 0.16,
+      metalness: 0.22,
+      emissive: new THREE.Color('#9b5cff'),
+      emissiveIntensity: 2.1,
+    });
+
+    // 12 Towering Gothic Obsidian Monoliths ringing the perimeter
+    const monoBaseGeo = new THREE.BoxGeometry(2.6, 0.9, 2.6);
+    const monoShaftGeo = new THREE.CylinderGeometry(0.75, 1.18, 8.6, 6);
+    const monoProngGeo = new THREE.BoxGeometry(0.32, 2.1, 0.42);
+    const monoCrystalGeo = new THREE.OctahedronGeometry(0.78, 0);
+    const monoBandGeo = new THREE.TorusGeometry(1.06, 0.12, 6, 6);
+
+    const monolithCount = 12;
+    for (let i = 0; i < monolithCount; i++) {
+      const a = (i / monolithCount) * Math.PI * 2;
+      const mg = new THREE.Group();
+      const dist = r - 0.85;
+      mg.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+      mg.rotation.y = -a + Math.PI * 0.5;
+
+      const base = new THREE.Mesh(monoBaseGeo, obsidianMat);
+      base.position.y = 0.45;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      mg.add(base);
+
+      const shaft = new THREE.Mesh(monoShaftGeo, obsidianMat);
+      shaft.position.y = 4.9;
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      mg.add(shaft);
+
+      // Two gilded arcane binding collars
+      for (const bandY of [3.2, 6.8]) {
+        const band = new THREE.Mesh(monoBandGeo, this.riftAccentMat);
+        band.rotation.x = Math.PI * 0.5;
+        band.position.y = bandY;
+        mg.add(band);
+      }
+
+      // Twin obsidian crown prongs cradling floating crystal
+      for (const side of [-0.62, 0.62]) {
+        const prong = new THREE.Mesh(monoProngGeo, obsidianMat);
+        prong.position.set(side, 9.75, 0);
+        prong.rotation.z = side > 0 ? -0.18 : 0.18;
+        mg.add(prong);
+      }
+
+      const crystal = new THREE.Mesh(monoCrystalGeo, this.riftCrystalMat);
+      crystal.position.y = 10.2;
+      crystal.scale.set(0.85, 1.55, 0.85);
+      mg.add(crystal);
+
+      this.riftMonolithCrystals.push({
+        mesh: crystal,
+        baseY: 10.2,
+        phase: i * 0.55,
+      });
+
+      arena.add(mg);
+    }
+
+    // 2 Sleek, translucent minimalist arcane filigree rings (keeps arena center dark & crisp!)
+    const ringSpecs: Array<{ radius: number; y: number; speed: number; opacity: number }> = [
+      { radius: r * 0.92, y: 0.05, speed: 0.055, opacity: 0.34 },
+      { radius: r * 0.62, y: 0.06, speed: -0.09, opacity: 0.28 },
+    ];
+    const sleekRingTex = createRiftRingTexture();
+
+    for (const spec of ringSpecs) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: sleekRingTex,
+        color: new THREE.Color('#c8a258'),
+        transparent: true,
+        opacity: spec.opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(spec.radius * 2, spec.radius * 2), mat);
+      mesh.rotation.x = -Math.PI * 0.5;
+      mesh.position.y = spec.y;
+      arena.add(mesh);
+      this.riftRings.push({ mesh, mat, speed: spec.speed });
+    }
+
+    // Sleek 36-segment diegetic progress arc nestled cleanly near the outer rim (r * 0.88)
+    const segCount = 36;
+    const segGeo = new THREE.BoxGeometry(1.55, 0.05, 0.22);
+    const progRadius = r * 0.88;
+    for (let i = 0; i < segCount; i++) {
+      const a = (i / segCount) * Math.PI * 2 - Math.PI * 0.5;
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#221c30',
+        roughness: 0.45,
+        metalness: 0.45,
+        emissive: new THREE.Color('#181226'),
+        emissiveIntensity: 0.12,
+        transparent: true,
+        opacity: 0.55,
+      });
+      const seg = new THREE.Mesh(segGeo, mat);
+      seg.position.set(Math.cos(a) * progRadius, 0.06, Math.sin(a) * progRadius);
+      seg.rotation.y = -a + Math.PI * 0.5;
+      arena.add(seg);
+      this.riftProgressSegments.push(mat);
+    }
+
+    // Floating abyssal obsidian monolith shards orbiting outside the floating temple
+    const shardGeo = new THREE.DodecahedronGeometry(1.6, 0);
+    for (let i = 0; i < 18; i++) {
+      const angle = (i / 18) * Math.PI * 2;
+      const dist = r + 7.5 + (i % 4) * 5.2;
+      const baseY = -2.2 + (i % 5) * 2.4;
+      const rock = new THREE.Mesh(shardGeo, obsidianMat);
+      const sx = 0.7 + ((i * 37) % 10) * 0.14;
+      const sy = 1.2 + ((i * 19) % 10) * 0.18;
+      rock.scale.set(sx, sy, sx * 0.85);
+      rock.position.set(Math.cos(angle) * dist, baseY, Math.sin(angle) * dist);
+      arena.add(rock);
+
+      this.riftFloatingRocks.push({
+        mesh: rock,
+        angle,
+        radius: dist,
+        baseY,
+        orbitSpeed: (i % 2 === 0 ? 1 : -1) * (0.025 + (i % 3) * 0.012),
+        bobPhase: i * 1.1,
+      });
+    }
+
+    this.riftGroup.add(arena);
+  }
+
+  // ============================================================================
+  // PER-FRAME UPDATE (Atmosphere, Shadows, Pooled Lights, Animated Props & Rift)
+  // ============================================================================
+  public update(state: WorldState, time: number): void {
+    const inRift = state.rift.active;
+    this.overworldGroup.visible = !inRift;
+    this.riftGroup.visible = inRift;
+
+    const heroX = state.player.x * WORLD_SCALE;
+    const heroZ = state.player.y * WORLD_SCALE;
+    const teleported = Math.hypot(heroX - this.lastHeroX, heroZ - this.lastHeroZ) > 16;
+    this.lastHeroX = heroX;
+    this.lastHeroZ = heroZ;
+
+    // 1. Dynamic Atmosphere & Lighting Tint
+    const atmosKey: keyof typeof BIOME_ATMOSPHERE = inRift
+      ? state.rift.cleared
+        ? 'rift_clear'
+        : state.rift.guardianSpawned
+          ? 'rift_boss'
+          : 'rift'
+      : state.currentZone;
+    const targetAtmos = BIOME_ATMOSPHERE[atmosKey];
+    const blend = !this.initializedAtmosphere || teleported ? 1.0 : 0.045;
+    this.initializedAtmosphere = true;
+
+    this.bgColor.lerp(targetAtmos.bg, blend);
+    this.fog.color.lerp(targetAtmos.fog, blend);
+    this.fog.density += (targetAtmos.fogDensity - this.fog.density) * blend;
+
+    this.hemiLight.color.lerp(targetAtmos.hemiSky, blend);
+    this.hemiLight.groundColor.lerp(targetAtmos.hemiGround, blend);
+    this.hemiLight.intensity += (targetAtmos.hemiIntensity - this.hemiLight.intensity) * blend;
+
+    this.dirLight.color.lerp(targetAtmos.dirColor, blend);
+    this.dirLight.intensity += (targetAtmos.dirIntensity - this.dirLight.intensity) * blend;
+
+    // Snap directional shadow camera frustum around hero in 0.5m increments to eliminate shadow crawl
+    const snapX = Math.round(heroX * 2) * 0.5;
+    const snapZ = Math.round(heroZ * 2) * 0.5;
+    this.dirLight.position.set(snapX + 18, 34, snapZ + 14);
+    this.dirLight.target.position.set(snapX, 0, snapZ);
+    this.dirLight.target.updateMatrixWorld();
+
+    // Warm Diablo hero torch light with organic flame flicker
+    const heroFlicker =
+      1.0 + Math.sin(time * 9.5) * 0.055 + Math.sin(time * 21.3) * 0.035;
+    this.heroTorchLight.color.lerp(targetAtmos.heroLightColor, blend);
+    this.heroTorchLight.intensity = targetAtmos.heroLightIntensity * heroFlicker;
+    this.heroTorchLight.position.set(heroX, 3.35, heroZ + 0.45);
+
+    // 2. Branch: Overworld vs Abyssal Rift animations & pooled lighting
+    if (inRift) {
+      this.updateRift(state, time);
+      this.updateRiftPooledLights(state, time, heroX, heroZ);
+    } else {
+      this.updateOverworldAnimations(state, time, heroX, heroZ);
+      this.updateOverworldPooledLights(state, time, heroX, heroZ, teleported);
+    }
+  }
+
+  private updateOverworldAnimations(
+    state: WorldState,
+    time: number,
+    heroX: number,
+    heroZ: number,
+  ): void {
+    // Subtle magma river breathing on Lava Cavern floor
+    if (this.lavaFloorMat) {
+      this.lavaFloorMat.emissiveIntensity = 1.42 + Math.sin(time * 2.3) * 0.24;
+    }
+
+    // Sanctuary Grand Plaza sacred sigil rotation & golden breath
+    if (this.sanctuarySigilMesh) {
+      this.sanctuarySigilMesh.rotation.z = time * 0.055;
+      const mat = this.sanctuarySigilMesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.48 + Math.sin(time * 1.9) * 0.1;
+    }
+
+    // Boss ritual arena sigils
+    for (const bs of this.bossSigils) {
+      bs.mesh.rotation.z = time * bs.speed;
+      const mat = bs.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = bs.baseOpacity + Math.sin(time * 2.6) * 0.12;
+    }
+
+    // Distance-cull far overworld obstacle meshes (>46m from hero) to slash GPU/shadow cost
+    const obsCullSq = 46 * 46;
+    const obsChildren = this.obstaclesGroup.children;
+    for (let i = 0; i < obsChildren.length; i++) {
+      const child = obsChildren[i];
+      const dx = child.position.x - heroX;
+      const dz = child.position.z - heroZ;
+      child.visible = dx * dx + dz * dz <= obsCullSq;
+    }
+
+    // Animated flickering 3D torch flames (cull detail beyond 46m for peak FPS)
+    const cullSq = 46 * 46;
+    for (const t of this.animatedTorches) {
+      const dx = t.x - heroX;
+      const dz = t.z - heroZ;
+      if (dx * dx + dz * dz > cullSq) continue;
+
+      const f1 = Math.sin(time * 13.5 + t.phase);
+      const f2 = Math.sin(time * 23.0 + t.phase * 1.7);
+      const scaleY = 0.88 + f1 * 0.16 + f2 * 0.08;
+      const scaleXZ = 0.94 - f1 * 0.08;
+
+      t.outerFlame.scale.set(scaleXZ, scaleY, scaleXZ);
+      t.outerFlame.rotation.y = time * 2.6 + t.phase;
+      t.outerFlame.rotation.z = f2 * 0.12;
+
+      t.innerFlame.scale.set(scaleXZ * 0.95, 0.85 + f2 * 0.2, scaleXZ * 0.95);
+      t.innerFlame.rotation.y = -time * 3.4 + t.phase;
+    }
+
+    // Pulsing lava vent craters
+    for (const v of this.animatedLavaVents) {
+      const dx = v.x - heroX;
+      const dz = v.z - heroZ;
+      if (dx * dx + dz * dz > cullSq) continue;
+      const pulse = 0.94 + Math.sin(time * 3.1 + v.phase) * 0.08;
+      v.poolMesh.scale.setScalar(pulse);
+    }
+
+    // Waypoint unlocked/locked animations
+    const unlockedSet = state.player.unlockedWaypoints;
+    for (const wp of this.waypointRigs) {
+      const isUnlocked = unlockedSet.includes(wp.id);
+      if (isUnlocked !== wp.unlocked) {
+        wp.unlocked = isUnlocked;
+        if (isUnlocked) {
+          wp.crystalMat.color.set('#b8f6ff');
+          wp.crystalMat.emissive.set('#4de2ff');
+          wp.crystalMat.emissiveIntensity = 1.9;
+          wp.haloMat.color.set('#ffd97a');
+          wp.haloMat.opacity = 0.82;
+          wp.sigilMat.color.set('#7ef0ff');
+          wp.sigilMat.opacity = 0.72;
+          wp.beamMat.opacity = 0.16;
+        } else {
+          wp.crystalMat.color.set('#5a6378');
+          wp.crystalMat.emissive.set('#253042');
+          wp.crystalMat.emissiveIntensity = 0.35;
+          wp.haloMat.color.set('#5a6a80');
+          wp.haloMat.opacity = 0.26;
+          wp.sigilMat.color.set('#4e5d75');
+          wp.sigilMat.opacity = 0.22;
+          wp.beamMat.opacity = 0.0;
+        }
+      }
+
+      if (isUnlocked) {
+        wp.crystal.position.y = 2.52 + Math.sin(time * 2.4) * 0.22;
+        wp.crystal.rotation.y = time * 1.45;
+        wp.haloRing.position.y = wp.crystal.position.y;
+        wp.haloRing.rotation.z = time * 1.8;
+        wp.floorSigil.rotation.z = -time * 0.38;
+        wp.beamMat.opacity = 0.12 + Math.sin(time * 3.0) * 0.04;
+      } else {
+        wp.crystal.position.y = 2.38;
+        wp.crystal.rotation.y = time * 0.2;
+      }
+    }
+  }
+
+  private updateOverworldPooledLights(
+    state: WorldState,
+    time: number,
+    heroX: number,
+    heroZ: number,
+    instantSnap: boolean,
+  ): void {
+    const candidates: LightCandidate[] = [];
+    const maxDistSq = 34 * 34;
+
+    // Nearby Torches
+    for (const t of this.animatedTorches) {
+      const dx = t.x - heroX;
+      const dz = t.z - heroZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      const flick = 1.0 + Math.sin(time * 14 + t.phase) * 0.14;
+      candidates.push({
+        x: t.x,
+        y: 2.85,
+        z: t.z,
+        color: t.isNecro ? 0x6c8cff : 0xff8c30,
+        intensity: (t.isNecro ? 9.5 : 11.5) * flick,
+        distance: 15,
+        distSq,
+      });
+    }
+
+    // Nearby Lava Vents
+    for (const v of this.animatedLavaVents) {
+      const dx = v.x - heroX;
+      const dz = v.z - heroZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      const pulse = 1.0 + Math.sin(time * 3.4 + v.phase) * 0.16;
+      candidates.push({
+        x: v.x,
+        y: 1.45,
+        z: v.z,
+        color: 0xff4e14,
+        intensity: 13.0 * pulse,
+        distance: 17,
+        distSq,
+      });
+    }
+
+    // Unlocked Waypoints
+    for (const wp of this.waypointRigs) {
+      if (!wp.unlocked) continue;
+      const dx = wp.x - heroX;
+      const dz = wp.z - heroZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      candidates.push({
+        x: wp.x,
+        y: 2.9,
+        z: wp.z,
+        color: 0x62e8ff,
+        intensity: 11.0,
+        distance: 16,
+        distSq: distSq * 0.75, // Slight priority boost for landmarks
+      });
+    }
+
+    // Active Shrines
+    for (const inter of state.interactables) {
+      if (inter.opened || inter.kind !== 'shrine' || !inter.shrineKind) continue;
+      const ix = inter.x * WORLD_SCALE;
+      const iz = inter.y * WORLD_SCALE;
+      const dx = ix - heroX;
+      const dz = iz - heroZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      const shrineColor = this.tmpColor.set(SHRINE_META[inter.shrineKind].color).getHex();
+      candidates.push({
+        x: ix,
+        y: 2.4,
+        z: iz,
+        color: shrineColor,
+        intensity: 12.0,
+        distance: 15,
+        distSq: distSq * 0.65,
+      });
+    }
+
+    // Active Bosses (dramatic boss spotlight aura!)
+    for (const enemy of state.enemies) {
+      if (enemy.tier !== 'boss' || enemy.hp <= 0) continue;
+      const ex = enemy.x * WORLD_SCALE;
+      const ez = enemy.y * WORLD_SCALE;
+      const dx = ex - heroX;
+      const dz = ez - heroZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxDistSq) continue;
+      const bossColor = this.tmpColor.set(enemy.accentColor).getHex();
+      candidates.push({
+        x: ex,
+        y: 3.4,
+        z: ez,
+        color: bossColor,
+        intensity: 15.5,
+        distance: 20,
+        distSq: distSq * 0.4, // High priority for Boss presence
+      });
+    }
+
+    candidates.sort((a, b) => a.distSq - b.distSq);
+
+    for (let i = 0; i < this.pooledLights.length; i++) {
+      const pl = this.pooledLights[i];
+      const cand = candidates[i];
+      if (!cand) {
+        pl.intensity += (0 - pl.intensity) * 0.15;
+        continue;
+      }
+
+      const jumpDist = Math.hypot(pl.position.x - cand.x, pl.position.z - cand.z);
+      const snap = instantSnap || jumpDist > 9 || pl.intensity < 0.25;
+      if (snap) {
+        pl.position.set(cand.x, cand.y, cand.z);
+        pl.color.setHex(cand.color);
+        pl.distance = cand.distance;
+        pl.intensity = cand.intensity;
+      } else {
+        this.tmpVec.set(cand.x, cand.y, cand.z);
+        this.tmpColor.setHex(cand.color);
+        pl.position.lerp(this.tmpVec, 0.18);
+        pl.color.lerp(this.tmpColor, 0.16);
+        pl.distance = cand.distance;
+        pl.intensity += (cand.intensity - pl.intensity) * 0.18;
+      }
+    }
+  }
+
+  private updateRift(state: WorldState, time: number): void {
+    const rift = state.rift;
+
+    // Dynamic phase color shifting (restrained dark-fantasy palette):
+    // Warm burnished gold & muted violet -> deep crimson-gold (Guardian) -> serene emerald-gold (Cleared)
+    if (rift.cleared) {
+      this.tgtRiftPrimary.set('#38d98c');
+      this.tgtRiftAccent.set('#d9bc62');
+    } else if (rift.guardianSpawned) {
+      this.tgtRiftPrimary.set('#b82830');
+      this.tgtRiftAccent.set('#d4893b');
+    } else {
+      this.tgtRiftPrimary.set('#7a58b8');
+      this.tgtRiftAccent.set('#c9a255');
+    }
+
+    this.curRiftPrimary.lerp(this.tgtRiftPrimary, 0.06);
+    this.curRiftAccent.lerp(this.tgtRiftAccent, 0.06);
+
+    const speedMult = rift.guardianSpawned && !rift.cleared ? 1.55 : rift.cleared ? 0.65 : 1.0;
+    const pulse = 1.0 + Math.sin(time * (rift.guardianSpawned && !rift.cleared ? 4.2 : 2.1)) * 0.12;
+
+    if (this.riftFloorMat) {
+      this.riftFloorMat.emissive.copy(this.curRiftAccent);
+      this.riftFloorMat.emissiveIntensity = 0.26 * pulse;
+    }
+
+    if (this.riftCrystalMat) {
+      this.riftCrystalMat.emissive.copy(this.curRiftPrimary);
+      this.riftCrystalMat.emissiveIntensity = 1.55 * pulse;
+    }
+
+    if (this.riftAccentMat) {
+      this.riftAccentMat.color.copy(this.curRiftAccent);
+      this.riftAccentMat.emissive.copy(this.curRiftPrimary);
+      this.riftAccentMat.emissiveIntensity = 0.52 * pulse;
+    }
+
+    // Rotate sleek outer arcane filigree rings (warm gold normally, deep crimson on Guardian)
+    const ringColor = rift.guardianSpawned && !rift.cleared ? this.curRiftPrimary : this.curRiftAccent;
+    for (const ring of this.riftRings) {
+      ring.mesh.rotation.z = time * ring.speed * speedMult;
+      ring.mat.color.copy(ringColor);
+    }
+
+    // Levitate monolith crystal crowns
+    for (const mc of this.riftMonolithCrystals) {
+      mc.mesh.position.y = mc.baseY + Math.sin(time * 2.2 + mc.phase) * 0.35;
+      mc.mesh.rotation.y = time * 1.25 * speedMult + mc.phase;
+    }
+
+    // Update 36-segment sleek outer progress arc
+    const ratio = rift.cleared ? 1 : Math.max(0, Math.min(1, rift.progress / 100));
+    const litCount = Math.round(ratio * this.riftProgressSegments.length);
+    for (let i = 0; i < this.riftProgressSegments.length; i++) {
+      const mat = this.riftProgressSegments[i];
+      if (i < litCount) {
+        mat.color.copy(this.curRiftAccent);
+        mat.emissive.copy(ringColor);
+        mat.emissiveIntensity = 0.68 * pulse;
+        mat.opacity = 0.58;
+      } else {
+        mat.color.set('#1e182c');
+        mat.emissive.set('#120c1f');
+        mat.emissiveIntensity = 0.1;
+        mat.opacity = 0.38;
+      }
+    }
+
+    // Slowly orbit outer floating abyssal rock shards
+    for (const rock of this.riftFloatingRocks) {
+      const a = rock.angle + time * rock.orbitSpeed;
+      rock.mesh.position.set(
+        Math.cos(a) * rock.radius,
+        rock.baseY + Math.sin(time * 1.1 + rock.bobPhase) * 0.65,
+        Math.sin(a) * rock.radius,
+      );
+      rock.mesh.rotation.y = a * 1.4;
+      rock.mesh.rotation.x = Math.sin(time * 0.4 + rock.bobPhase) * 0.25;
+    }
+  }
+
+  private updateRiftPooledLights(
+    state: WorldState,
+    time: number,
+    heroX: number,
+    heroZ: number,
+  ): void {
+    const cx = RIFT_ARENA.centerX * WORLD_SCALE;
+    const cz = RIFT_ARENA.centerY * WORLD_SCALE;
+
+    // 4 Dynamic orbital arcane lights framing the player & Rift center
+    const primaryHex = this.curRiftPrimary.getHex();
+    const accentHex = this.curRiftAccent.getHex();
+    const pulse = 1.0 + Math.sin(time * 3.5) * 0.14;
+
+    const slots: Array<[number, number, number, number, number]> = [
+      [cx, 5.5, cz, primaryHex, 18 * pulse],
+      [heroX + Math.cos(time * 0.6) * 10, 4.2, heroZ + Math.sin(time * 0.6) * 10, accentHex, 12.5 * pulse],
+      [heroX + Math.cos(time * 0.6 + 2.1) * 10, 4.2, heroZ + Math.sin(time * 0.6 + 2.1) * 10, primaryHex, 12.5 * pulse],
+      [heroX + Math.cos(time * 0.6 + 4.2) * 10, 4.2, heroZ + Math.sin(time * 0.6 + 4.2) * 10, accentHex, 12.5 * pulse],
+    ];
+
+    // If Rift Guardian is alive, dedicate light #1 directly to spotlighting the Boss!
+    const guardian = state.enemies.find((e) => e.tier === 'boss' && e.hp > 0);
+    if (guardian) {
+      slots[0] = [
+        guardian.x * WORLD_SCALE,
+        4.4,
+        guardian.y * WORLD_SCALE,
+        0xff3c28,
+        20 * pulse,
+      ];
+    }
+
+    for (let i = 0; i < this.pooledLights.length; i++) {
+      const pl = this.pooledLights[i];
+      const [lx, ly, lz, colorHex, intensity] = slots[i];
+      pl.position.set(lx, ly, lz);
+      pl.color.setHex(colorHex);
+      pl.intensity = intensity;
+      pl.distance = 24;
+    }
+  }
+}
