@@ -6110,3 +6110,65 @@ button:disabled {
   background: linear-gradient(90deg, rgba(64, 46, 16, 0.72), rgba(24, 18, 14, 0.92));
   border: 1px solid rgba(245, 208, 76, 0.6);
 }
+
+/* ============================================================================
+ * V4-M2: Kanai's Cube Legendary Power Extraction Panel
+ * ============================================================================ */
+
+.cube-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.cube-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: 5px;
+  background: rgba(16, 13, 24, 0.92);
+  border: 1px solid rgba(186, 130, 255, 0.45);
+}
+
+.cube-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.cube-item-card,
+.cube-power-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 4px;
+  border: 1px solid rgba(140, 109, 63, 0.48);
+  background: rgba(22, 18, 30, 0.9);
+}
+
+.cube-power-card.is-active {
+  border-color: #d499ff;
+  background: linear-gradient(90deg, rgba(78, 34, 122, 0.62), rgba(26, 16, 40, 0.94));
+  box-shadow: 0 0 12px rgba(196, 120, 255, 0.35);
+}
+
+.cube-item-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.cube-effect-text {
+  font-size: 12px;
+  color: #ffcf96;
+  line-height: 1.4;
+}
+
+@media (max-width: 900px) {
+  .cube-layout {
+    grid-template-columns: 1fr;
+  }
+}

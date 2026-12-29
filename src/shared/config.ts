@@ -29,6 +29,8 @@ export const WORLD_HEIGHT = 4400;
 export const INVENTORY_CAPACITY = 36;
 export const SHARED_STASH_CAPACITY = 24;
 export const MAX_CHARACTER_SLOTS = 4;
+export const KANAI_EXTRACT_COST = 500;
+export const MAX_KANAI_POWERS = 2;
 export const MAX_LEVEL = 30;
 export const MAX_ENHANCE_LEVEL = 10;
 export const HP_POTION_COST = 35;
@@ -1121,6 +1123,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   autoMpPotionThreshold: 30,
   autoSalvageRarity: 'none',
   compactDamageText: false,
+  enableBloom: false,
 };
 
 export interface TitleDefinition {
