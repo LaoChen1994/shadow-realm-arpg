@@ -1,4 +1,23 @@
-export type HeroClassId = 'warrior' | 'mage' | 'ranger';
+export type HeroClassId = 'warrior' | 'mage' | 'summoner';
+
+export type SummonKind = 'wolf' | 'skeleton_guard' | 'infernal_golem';
+
+export type SkillBranchId =
+  | 'w_blade'
+  | 'w_bastion'
+  | 'w_storm'
+  | 'm_pyro'
+  | 'm_frost'
+  | 'm_thunder'
+  | 's_legion'
+  | 's_curse'
+  | 's_pact';
+
+export interface StoryState {
+  chapterIndex: number;
+  progress: number;
+  completedAll: boolean;
+}
 
 export type ZoneId = 'sanctuary' | 'darkwood' | 'bonegrave' | 'lavacavern';
 
@@ -248,6 +267,8 @@ export interface PlayerState {
   unspentAttrPoints: number;
   talents: Partial<Record<TalentId, number>>;
   unspentTalentPoints: number;
+  skillTree: Record<string, number>;
+  unspentSkillPoints: number;
   equipment: Partial<Record<EquipSlot, EquipmentItem>>;
   inventory: EquipmentItem[];
   skillCooldowns: Record<string, number>;
@@ -342,6 +363,7 @@ export interface EnemyEntity {
 
 export interface SummonEntity {
   id: string;
+  kind: SummonKind;
   name: string;
   x: number;
   y: number;
@@ -501,7 +523,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings';
 
 export interface WorldState {
   started: boolean;
@@ -510,6 +532,7 @@ export interface WorldState {
   worldHeight: number;
   currentZone: ZoneId;
   rift: RiftState;
+  story: StoryState;
   player: PlayerState;
   enemies: EnemyEntity[];
   summons: SummonEntity[];
@@ -541,6 +564,7 @@ export interface SavePayload {
   savedAt: number;
   player: Omit<PlayerState, 'stats' | 'hitFlash' | 'attackAnim' | 'whirlwindTimer' | 'invulnTimer' | 'vx' | 'vy'>;
   quests: QuestProgress[];
+  story?: StoryState;
 }
 
 export interface InputState {
@@ -578,6 +602,10 @@ export interface GameActions {
   allocateAttr: (attr: PrimaryAttrKey) => boolean;
   upgradeTalent: (talentId: TalentId) => boolean;
   resetTalents: () => boolean;
+  upgradeSkillNode: (nodeId: string) => boolean;
+  resetSkillTree: () => boolean;
+  openStoryDialog: () => void;
+  advanceStory: () => boolean;
   equipTitle: (titleId: TitleId | null) => boolean;
   updateSettings: (patch: Partial<PlayerSettings>) => void;
   claimQuest: (questId: string) => boolean;

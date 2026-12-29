@@ -6,6 +6,7 @@ import {
   QUEST_DEFINITIONS,
   RIFT_ARENA,
   SHRINE_META,
+  STORY_CHAPTERS,
   TITLE_DEFINITIONS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -28,7 +29,7 @@ import type {
 const CLASS_GLYPHS: Record<HeroClassId, string> = {
   warrior: '战',
   mage: '法',
-  ranger: '影',
+  summoner: '召',
 };
 
 const SHRINE_GLYPHS: Record<ShrineKind, string> = {
@@ -39,8 +40,8 @@ const SHRINE_GLYPHS: Record<ShrineKind, string> = {
 
 const ZONE_SHORT_NAMES: Record<ZoneId, string> = {
   sanctuary: '庇护',
-  darkwood: '密林',
-  bonegrave: '墓园',
+  darkwood: '古林',
+  bonegrave: '矿洞',
   lavacavern: '魔窟',
 };
 
@@ -132,6 +133,8 @@ export class HudView {
   private readonly zoneDotEl: HTMLElement;
   private readonly zoneNameEl: HTMLElement;
   private readonly zoneDangerEl: HTMLElement;
+  private readonly storyTrackerEl: HTMLElement;
+  private readonly storyBodyEl: HTMLElement;
   private readonly questTrackerEl: HTMLElement;
   private readonly questListEl: HTMLElement;
   private readonly riftHudCardEl: HTMLElement;
@@ -194,6 +197,7 @@ export class HudView {
   private readonly autoLabelEl: HTMLElement;
   private readonly bagBadgeEl: HTMLElement;
   private readonly attrBadgeEl: HTMLElement;
+  private readonly skillBadgeEl: HTMLElement;
   private readonly riftUtilBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly muteIconEl: HTMLElement;
@@ -201,6 +205,7 @@ export class HudView {
 
   // Diff cache keys to avoid unnecessary DOM writes
   private lastClassId: HeroClassId | null = null;
+  private lastStorySig = '';
   private lastQuestSig = '';
   private lastNoticeSig = '';
   private lastBuffSig = '';
@@ -249,6 +254,10 @@ export class HudView {
             </span>
             <span class="hero-zone-danger is-safe" data-el="zone-danger">安全区</span>
           </div>
+        </div>
+
+        <div class="story-tracker gothic-panel" data-role="story-tracker" data-el="story-tracker" title="点击打开主线剧情对话 [J]">
+          <div data-el="story-body"></div>
         </div>
 
         <div class="quest-tracker gothic-panel" data-role="quest-tracker" data-el="quest-tracker" title="点击查看悬赏任务">
@@ -400,10 +409,15 @@ export class HudView {
                 <span class="util-key">I</span>
                 <span class="util-badge tabular-nums" data-el="bag-badge"></span>
               </button>
-              <button type="button" class="util-btn" data-action="character" title="角色属性 [C]">
+              <button type="button" class="util-btn" data-action="character" title="角色属性与天赋 [C]">
                 <span>角色</span>
                 <span class="util-key">C</span>
                 <span class="util-badge is-gold tabular-nums" data-el="attr-badge"></span>
+              </button>
+              <button type="button" class="util-btn util-btn-skill" data-action="skilltree" title="职业分支技能树 [K]">
+                <span>技能</span>
+                <span class="util-key">K</span>
+                <span class="util-badge is-gold tabular-nums" data-el="skill-badge"></span>
               </button>
               <button type="button" class="util-btn" data-action="worldmap" title="大地图传送 [M]">
                 <span>地图</span>
@@ -458,6 +472,8 @@ export class HudView {
     this.zoneDotEl = this.mustQuery('[data-el="zone-dot"]');
     this.zoneNameEl = this.mustQuery('[data-el="zone-name"]');
     this.zoneDangerEl = this.mustQuery('[data-el="zone-danger"]');
+    this.storyTrackerEl = this.mustQuery('[data-el="story-tracker"]');
+    this.storyBodyEl = this.mustQuery('[data-el="story-body"]');
     this.questTrackerEl = this.mustQuery('[data-el="quest-tracker"]');
     this.questListEl = this.mustQuery('[data-el="quest-list"]');
     this.riftHudCardEl = this.mustQuery('[data-el="rift-hud-card"]');
@@ -516,6 +532,7 @@ export class HudView {
     this.autoLabelEl = this.mustQuery('[data-el="auto-label"]');
     this.bagBadgeEl = this.mustQuery('[data-el="bag-badge"]');
     this.attrBadgeEl = this.mustQuery('[data-el="attr-badge"]');
+    this.skillBadgeEl = this.mustQuery('[data-el="skill-badge"]');
     this.riftUtilBtn = this.mustQuery('[data-el="rift-util-btn"]') as HTMLButtonElement;
     this.muteBtn = this.mustQuery('[data-el="mute-btn"]') as HTMLButtonElement;
     this.muteIconEl = this.mustQuery('[data-el="mute-icon"]');
@@ -576,6 +593,10 @@ export class HudView {
       this.actions.openModal('character');
     });
 
+    this.mustQuery('[data-role="story-tracker"]').addEventListener('click', () => {
+      this.actions.openStoryDialog();
+    });
+
     this.mustQuery('[data-role="quest-tracker"]').addEventListener('click', () => {
       this.actions.openModal('bounty');
     });
@@ -614,6 +635,10 @@ export class HudView {
 
     this.mustQuery('[data-action="character"]').addEventListener('click', () => {
       this.actions.openModal('character');
+    });
+
+    this.mustQuery('[data-action="skilltree"]').addEventListener('click', () => {
+      this.actions.openModal('skilltree');
     });
 
     this.mustQuery('[data-action="worldmap"]').addEventListener('click', () => {
@@ -708,9 +733,10 @@ export class HudView {
         : `推荐 Lv.${zoneCfg.minLevel}-${zoneCfg.maxLevel}`;
     }
 
-    // 2. Quest tracker or Greater Rift HUD
+    // 2. Story tracker + Quest tracker OR Greater Rift HUD
     this.renderRiftHud(state);
     if (!state.rift.active) {
+      this.renderStoryTracker(state);
       this.renderQuestTracker(state);
     }
 
@@ -833,14 +859,71 @@ export class HudView {
       this.attrBadgeEl.classList.remove('is-visible');
     }
 
+    if (player.unspentSkillPoints > 0) {
+      this.skillBadgeEl.textContent = `+${player.unspentSkillPoints}`;
+      this.skillBadgeEl.classList.add('is-visible');
+    } else {
+      this.skillBadgeEl.classList.remove('is-visible');
+    }
+
     this.riftUtilBtn.classList.toggle('is-active', state.rift.active);
 
     this.syncMuteState();
   }
 
+  private renderStoryTracker(state: WorldState): void {
+    const { story } = state;
+    const sig = `${story.chapterIndex}:${story.progress}:${story.completedAll ? 1 : 0}`;
+    if (sig === this.lastStorySig) return;
+    this.lastStorySig = sig;
+
+    if (story.completedAll) {
+      this.storyTrackerEl.classList.remove('is-ready');
+      this.storyBodyEl.innerHTML = `
+        <div class="story-tracker-header">
+          <span>主线战役</span>
+          <span style="color:var(--jade)">全章通关 [J]</span>
+        </div>
+        <div class="story-tracker-title">圣域重光 · 传奇归来</div>
+        <div class="story-tracker-row" style="margin-bottom:0">
+          <span class="story-tracker-obj">点击回顾战役或开启深渊秘境</span>
+        </div>
+      `;
+      return;
+    }
+
+    const chapter = STORY_CHAPTERS[Math.min(story.chapterIndex, STORY_CHAPTERS.length - 1)];
+    if (!chapter) return;
+
+    const ready = story.progress >= chapter.requiredCount;
+    const clampedProg = Math.min(chapter.requiredCount, story.progress);
+    const pct = Math.min(100, Math.round((clampedProg / Math.max(1, chapter.requiredCount)) * 100));
+
+    this.storyTrackerEl.classList.toggle('is-ready', ready);
+    this.storyBodyEl.innerHTML = `
+      <div class="story-tracker-header">
+        <span>主线剧情 · ${chapter.chapterNum}/${STORY_CHAPTERS.length}</span>
+        <span class="quest-tracker-hint">[J] 对话</span>
+      </div>
+      <div class="story-tracker-title">${escapeHtml(chapter.title)}</div>
+      <div class="story-tracker-row">
+        <span class="story-tracker-obj">${escapeHtml(chapter.objectiveText)}</span>
+        ${
+          ready
+            ? '<span class="story-ready-pill">可推进！点击对话</span>'
+            : `<span class="quest-mini-status tabular-nums">${clampedProg}/${chapter.requiredCount}</span>`
+        }
+      </div>
+      <div class="quest-mini-bar">
+        <div class="quest-mini-bar-fill ${ready ? 'is-done' : ''}" style="width:${pct}%"></div>
+      </div>
+    `;
+  }
+
   private renderRiftHud(state: WorldState): void {
     const { rift } = state;
     if (!rift.active) {
+      this.storyTrackerEl.classList.remove('is-hidden');
       this.questTrackerEl.classList.remove('is-hidden');
       this.riftHudCardEl.classList.add('is-hidden');
       this.riftResultEl.classList.add('is-hidden');
@@ -850,6 +933,7 @@ export class HudView {
     this.lastRiftTier = rift.tier;
     this.lastRiftCleared = rift.cleared;
 
+    this.storyTrackerEl.classList.add('is-hidden');
     this.questTrackerEl.classList.add('is-hidden');
     this.riftHudCardEl.classList.remove('is-hidden');
 

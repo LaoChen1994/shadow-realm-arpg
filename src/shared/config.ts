@@ -10,6 +10,7 @@ import type {
   PlayerSettings,
   QuestDefinition,
   ShrineKind,
+  SkillBranchId,
   SpawnCamp,
   StatKey,
   TalentId,
@@ -284,86 +285,86 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassConfig> = {
       },
     ],
   },
-  ranger: {
-    id: 'ranger',
-    name: '幽影游侠',
-    title: '荒野猎魂者',
-    description: '高暴击远程风筝大师，兼具毒雾陷阱与召唤灵狼并肩作战。',
+  summoner: {
+    id: 'summoner',
+    name: '暗影召唤师',
+    title: '冥界契约者',
+    description: '融合传奇道士与暗黑死灵精髓，驾驭灵狼、白骨卫士与深渊炎魔军团横扫圣域。',
     accentColor: '#3dd68c',
-    primaryAttr: 'agi',
-    baseStats: { str: 8, agi: 16, int: 9, vit: 10 },
-    baseHp: 180,
-    baseMp: 135,
-    baseAtk: 25,
+    primaryAttr: 'int',
+    baseStats: { str: 6, agi: 9, int: 16, vit: 11 },
+    baseHp: 175,
+    baseMp: 170,
+    baseAtk: 24,
     baseDef: 9,
-    baseMoveSpeed: 255,
-    attackRange: 330,
-    attackCooldown: 0.46,
+    baseMoveSpeed: 242,
+    attackRange: 335,
+    attackCooldown: 0.54,
     skills: [
       {
-        id: 'r_multishot',
+        id: 's_soulbolt',
         key: '1',
-        name: '多重箭',
-        description: '一次齐射 5 支穿透箭矢，覆盖前方扇形区域。',
-        manaCost: 15,
-        cooldown: 2.8,
-        range: 400,
-        damageMultiplier: 1.55,
+        name: '灵魂箭矢',
+        description: '发射穿透冥界魂箭，命中可激发召唤物协同集火。',
+        manaCost: 14,
+        cooldown: 2.2,
+        range: 410,
+        damageMultiplier: 1.7,
         kind: 'multishot',
-        color: '#52e69c',
-        accentColor: '#d9ffea',
+        color: '#4de89b',
+        accentColor: '#d9fff0',
         radius: 26,
         unlockLevel: 1,
-        iconGlyph: '箭',
+        iconGlyph: '魂',
       },
       {
-        id: 'r_shadowstep',
+        id: 's_skeletons',
         key: '2',
-        name: '暗影突袭',
-        description: '化影闪现脱离险境并斩伤沿途怪物，获得短暂无敌。',
-        manaCost: 18,
-        cooldown: 5.0,
-        range: 300,
-        damageMultiplier: 1.75,
-        kind: 'dash',
-        color: '#9b6bff',
-        accentColor: '#e2d1ff',
-        radius: 80,
+        name: '亡灵契约',
+        description: '召唤幽冥灵狼与白骨卫士协同作战，抗伤撕咬敌人。',
+        manaCost: 22,
+        cooldown: 8.5,
+        range: 220,
+        damageMultiplier: 1.0,
+        kind: 'summon',
+        color: '#63ffd1',
+        accentColor: '#d9fff3',
+        duration: 32,
         unlockLevel: 1,
-        iconGlyph: '影',
+        iconGlyph: '召',
       },
       {
-        id: 'r_poison',
+        id: 's_blight',
         key: '3',
-        name: '剧毒沼泽',
-        description: '在目标点引爆剧毒瘴气，持续 5 秒腐蚀区域内所有怪物。',
+        name: '蚀骨毒雾',
+        description: '引爆大范围腐化毒瘴，持续 5 秒腐蚀并虚弱区域内敌人。',
         manaCost: 24,
-        cooldown: 7.0,
+        cooldown: 6.5,
         range: 380,
-        damageMultiplier: 0.9,
+        damageMultiplier: 0.95,
         kind: 'aoe_zone',
         color: '#46d14d',
         accentColor: '#c3ff99',
-        radius: 155,
+        radius: 160,
         duration: 5.0,
         unlockLevel: 3,
         iconGlyph: '毒',
       },
       {
-        id: 'r_summon',
+        id: 's_infernal',
         key: '4',
-        name: '幽冥灵狼',
-        description: '召唤两头忠勇灵狼协助作战，吸引火力并撕咬敌人。',
-        manaCost: 36,
+        name: '炎魔降临',
+        description: '撕裂深渊召唤巨型深渊炎魔石像，高血重拳横扫群魔！',
+        manaCost: 38,
         cooldown: 14.0,
-        range: 200,
-        damageMultiplier: 1.0,
+        range: 240,
+        damageMultiplier: 1.4,
         kind: 'summon',
-        color: '#63ffd1',
-        accentColor: '#d9fff3',
-        duration: 28,
+        color: '#ff7b2e',
+        accentColor: '#ffe099',
+        duration: 35,
         unlockLevel: 5,
-        iconGlyph: '狼',
+        iconGlyph: '魔',
       },
     ],
   },
@@ -372,8 +373,8 @@ export const HERO_CLASSES: Record<HeroClassId, HeroClassConfig> = {
 export const ZONES: Record<ZoneId, ZoneConfig> = {
   sanctuary: {
     id: 'sanctuary',
-    name: '庇护镇',
-    subtitle: '安全区 · 铁匠铺与传送古阵',
+    name: '勇者庇护城',
+    subtitle: '安全区主城 · 铁匠铺与圣域古阵',
     minLevel: 1,
     maxLevel: 30,
     safeZone: true,
@@ -385,8 +386,8 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
   },
   darkwood: {
     id: 'darkwood',
-    name: '幽暗密林',
-    subtitle: 'Lv.1 - Lv.7 · 哥布林与腐化古树',
+    name: '翡翠古林',
+    subtitle: 'Lv.1 - Lv.7 · 腐化树海与哥布林营地',
     minLevel: 1,
     maxLevel: 7,
     safeZone: false,
@@ -398,8 +399,8 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
   },
   bonegrave: {
     id: 'bonegrave',
-    name: '荒骨墓园',
-    subtitle: 'Lv.7 - Lv.14 · 亡灵军团与白骨领主',
+    name: '幽冥矿洞',
+    subtitle: 'Lv.7 - Lv.14 · 地下矿道与白骨王座',
     minLevel: 7,
     maxLevel: 14,
     safeZone: false,
@@ -411,8 +412,8 @@ export const ZONES: Record<ZoneId, ZoneConfig> = {
   },
   lavacavern: {
     id: 'lavacavern',
-    name: '熔岩魔窟',
-    subtitle: 'Lv.14 - Lv.25 · 炼狱魔潮与深渊领主',
+    name: '赤月熔岩魔窟',
+    subtitle: 'Lv.14 - Lv.25 · 火山峡谷与深渊领主',
     minLevel: 14,
     maxLevel: 25,
     safeZone: false,
@@ -715,8 +716,8 @@ export const INITIAL_CAMPS: Omit<SpawnCamp, 'respawnTimer'>[] = [
 export const QUEST_DEFINITIONS: QuestDefinition[] = [
   {
     id: 'q_darkwood_cleanse',
-    title: '清理幽暗密林',
-    description: '在幽暗密林击杀 8 只怪物，证明你的实力。',
+    title: '清理翡翠古林',
+    description: '在翡翠古林击杀 8 只魔化怪物，守护城郊安全。',
     targetZone: 'darkwood',
     requiredCount: 8,
     rewardGold: 220,
@@ -726,7 +727,7 @@ export const QUEST_DEFINITIONS: QuestDefinition[] = [
   {
     id: 'q_treant_boss',
     title: '讨伐腐朽古树王',
-    description: '深入幽暗密林东北深处，斩杀区域头目「腐朽古树王」。',
+    description: '深入翡翠古林东北深处，斩杀区域头目「腐朽古树王」。',
     targetTemplateId: 'treant_boss',
     requiredCount: 1,
     rewardGold: 520,
@@ -735,8 +736,8 @@ export const QUEST_DEFINITIONS: QuestDefinition[] = [
   },
   {
     id: 'q_bonegrave_purge',
-    title: '净化荒骨墓园',
-    description: '在荒骨墓园击杀 10 名亡灵怪物。',
+    title: '清剿幽冥矿洞',
+    description: '深入幽冥矿洞击杀 10 名亡灵守卫。',
     targetZone: 'bonegrave',
     requiredCount: 10,
     rewardGold: 780,
@@ -745,8 +746,8 @@ export const QUEST_DEFINITIONS: QuestDefinition[] = [
   },
   {
     id: 'q_bone_lord',
-    title: '弑王之战',
-    description: '在荒骨墓园南端王座击败「白骨领主·李奥瑞克」。',
+    title: '矿洞弑王之战',
+    description: '在幽冥矿洞最深处击败「白骨领主·李奥瑞克」。',
     targetTemplateId: 'bone_lord',
     requiredCount: 1,
     rewardGold: 1500,
@@ -756,7 +757,7 @@ export const QUEST_DEFINITIONS: QuestDefinition[] = [
   {
     id: 'q_abyss_lord',
     title: '终结深渊领主',
-    description: '踏入熔岩魔窟最深处，击溃终极世界 Boss「深渊领主·迪亚波罗」。',
+    description: '踏入赤月熔岩魔窟深处，击溃终极魔王「深渊领主·迪亚波罗」。',
     targetTemplateId: 'abyss_lord',
     requiredCount: 1,
     rewardGold: 4200,
@@ -918,10 +919,10 @@ export const ITEM_SETS: Record<ItemSetId, ItemSetDefinition> = {
   },
   shadow_stalker: {
     id: 'shadow_stalker',
-    name: '幽影猎魂套',
+    name: '冥界契约套',
     color: '#4de89b',
-    preferredClass: 'ranger',
-    bonus2Label: '(2件) 攻击速度 +22%，移动速度 +15%',
+    preferredClass: 'summoner',
+    bonus2Label: '(2件) 召唤与本体攻速 +22%，移动速度 +15%',
     bonus4Label: '(4件) 生命偷取 +8%，连斩经验与掉宝大幅提升',
   },
 };
@@ -1052,5 +1053,192 @@ export const TITLE_DEFINITIONS: TitleDefinition[] = [
     color: '#4de89b',
     conditionText: '持有金币达到 3,000',
     bonusText: '防御力 +8%，冷却缩减 +5%',
+  },
+];
+
+export interface SkillTreeNodeDefinition {
+  id: string;
+  classId: HeroClassId;
+  branchId: SkillBranchId;
+  branchName: string;
+  tier: 1 | 2 | 3;
+  name: string;
+  glyph: string;
+  maxRank: number;
+  requires?: string;
+  color: string;
+  summaryPerRank: string;
+}
+
+export const SKILL_TREE_RESET_COST = 160;
+
+export const SKILL_TREE_NODES: SkillTreeNodeDefinition[] = [
+  // === 狂战士 3 大流派分支 (9 节点) ===
+  { id: 'w_blade_1', classId: 'warrior', branchId: 'w_blade', branchName: '赤月剑道', tier: 1, name: '半月扩展', glyph: '斩', maxRank: 3, color: '#ff6e42', summaryPerRank: '攻击力 +7%，半月斩范围额外扩大 +12%' },
+  { id: 'w_blade_2', classId: 'warrior', branchId: 'w_blade', branchName: '赤月剑道', tier: 2, name: '烈火炽燃', glyph: '烈', maxRank: 3, requires: 'w_blade_1', color: '#ff522e', summaryPerRank: '暴击率 +4%，技能伤害 +10%' },
+  { id: 'w_blade_3', classId: 'warrior', branchId: 'w_blade', branchName: '赤月剑道', tier: 3, name: '屠龙裁决', glyph: '诛', maxRank: 3, requires: 'w_blade_2', color: '#ff8a24', summaryPerRank: '暴击伤害 +22%，对精英与首领增伤 +10%' },
+
+  { id: 'w_bastion_1', classId: 'warrior', branchId: 'w_bastion', branchName: '钢铁壁垒', tier: 1, name: '重甲精炼', glyph: '甲', maxRank: 3, color: '#f5c542', summaryPerRank: '最大生命 +10%，防御力 +10%' },
+  { id: 'w_bastion_2', classId: 'warrior', branchId: 'w_bastion', branchName: '钢铁壁垒', tier: 2, name: '冲撞护体', glyph: '盾', maxRank: 3, requires: 'w_bastion_1', color: '#e8b339', summaryPerRank: '野蛮冲撞命中回复 5% 最大生命，防御 +8%' },
+  { id: 'w_bastion_3', classId: 'warrior', branchId: 'w_bastion', branchName: '钢铁壁垒', tier: 3, name: '战神不屈', glyph: '霸', maxRank: 3, requires: 'w_bastion_2', color: '#ffd966', summaryPerRank: '生命偷取 +2.5%，冷却缩减 +5%' },
+
+  { id: 'w_storm_1', classId: 'warrior', branchId: 'w_storm', branchName: '风暴战神', tier: 1, name: '狂风步法', glyph: '风', maxRank: 3, color: '#ff9642', summaryPerRank: '攻击速度 +8%，移动速度 +6%' },
+  { id: 'w_storm_2', classId: 'warrior', branchId: 'w_storm', branchName: '风暴战神', tier: 2, name: '嗜血旋风', glyph: '旋', maxRank: 3, requires: 'w_storm_1', color: '#ff7042', summaryPerRank: '旋风斩伤害 +14%，攻击附带 +1.5% 吸血' },
+  { id: 'w_storm_3', classId: 'warrior', branchId: 'w_storm', branchName: '风暴战神', tier: 3, name: '无尽战意', glyph: '狂', maxRank: 3, requires: 'w_storm_2', color: '#ffb84d', summaryPerRank: '攻击力 +9%，暴击率 +3%，击杀缩减全冷却' },
+
+  // === 烈焰法师 3 大流派分支 (9 节点) ===
+  { id: 'm_pyro_1', classId: 'mage', branchId: 'm_pyro', branchName: '炽炎毁灭', tier: 1, name: '爆燃火球', glyph: '火', maxRank: 3, color: '#ff6a26', summaryPerRank: '攻击力 +8%，爆裂火球溅射范围 +15%' },
+  { id: 'm_pyro_2', classId: 'mage', branchId: 'm_pyro', branchName: '炽炎毁灭', tier: 2, name: '三联炎弹', glyph: '爆', maxRank: 3, requires: 'm_pyro_1', color: '#ff481f', summaryPerRank: '爆裂火球额外分裂侧翼火弹，技能伤害 +10%' },
+  { id: 'm_pyro_3', classId: 'mage', branchId: 'm_pyro', branchName: '炽炎毁灭', tier: 3, name: '灭世天陨', glyph: '陨', maxRank: 3, requires: 'm_pyro_2', color: '#ff9438', summaryPerRank: '暴击伤害 +24%，流星火雨伤害大幅增强' },
+
+  { id: 'm_frost_1', classId: 'mage', branchId: 'm_frost', branchName: '极寒掌控', tier: 1, name: '寒冰屏障', glyph: '冰', maxRank: 3, color: '#5ed3ff', summaryPerRank: '最大生命 +10%，防御力 +12%，法力上限 +12%' },
+  { id: 'm_frost_2', classId: 'mage', branchId: 'm_frost', branchName: '极寒掌控', tier: 2, name: '深度冻结', glyph: '霜', maxRank: 3, requires: 'm_frost_1', color: '#45b8ff', summaryPerRank: '对减速敌人造成伤害 +12%，暴击率 +4%' },
+  { id: 'm_frost_3', classId: 'mage', branchId: 'm_frost', branchName: '极寒掌控', tier: 3, name: '绝对零度', glyph: '寒', maxRank: 3, requires: 'm_frost_2', color: '#8ae8ff', summaryPerRank: '冷却缩减 +6%，技能伤害 +12%' },
+
+  { id: 'm_thunder_1', classId: 'mage', branchId: 'm_thunder', branchName: '雷霆圣尊', tier: 1, name: '奥术涌动', glyph: '涌', maxRank: 3, color: '#7ab6ff', summaryPerRank: '法力上限 +18%，冷却缩减 +5%' },
+  { id: 'm_thunder_2', classId: 'mage', branchId: 'm_thunder', branchName: '雷霆圣尊', tier: 2, name: '连锁天雷', glyph: '雷', maxRank: 3, requires: 'm_thunder_1', color: '#9c7aff', summaryPerRank: '雷电术额外劈击 +1 名目标，攻击速度 +8%' },
+  { id: 'm_thunder_3', classId: 'mage', branchId: 'm_thunder', branchName: '雷霆圣尊', tier: 3, name: '法神降临', glyph: '尊', maxRank: 3, requires: 'm_thunder_2', color: '#c699ff', summaryPerRank: '技能伤害 +15%，施法额外回复 3% 最大法力' },
+
+  // === 暗影召唤师 3 大流派分支 (9 节点) ===
+  { id: 's_legion_1', classId: 'summoner', branchId: 's_legion', branchName: '亡灵军团', tier: 1, name: '统御强化', glyph: '军', maxRank: 3, color: '#4de89b', summaryPerRank: '召唤物攻击力与生命上限 +22%，本体攻击 +6%' },
+  { id: 's_legion_2', classId: 'summoner', branchId: 's_legion', branchName: '亡灵军团', tier: 2, name: '契约扩容', glyph: '召', maxRank: 3, requires: 's_legion_1', color: '#63ffd1', summaryPerRank: '亡灵契约召唤上限 +1，持续时间延长 +8 秒' },
+  { id: 's_legion_3', classId: 'summoner', branchId: 's_legion', branchName: '亡灵军团', tier: 3, name: '冥界君主', glyph: '魔', maxRank: 3, requires: 's_legion_2', color: '#ff8a3d', summaryPerRank: '深渊炎魔伤害与范围大幅提升，攻击速度 +12%' },
+
+  { id: 's_curse_1', classId: 'summoner', branchId: 's_curse', branchName: '蚀骨诅咒', tier: 1, name: '魂箭分裂', glyph: '魂', maxRank: 3, color: '#9b6bff', summaryPerRank: '攻击力 +7%，灵魂箭矢射出额外魂弹' },
+  { id: 's_curse_2', classId: 'summoner', branchId: 's_curse', branchName: '蚀骨诅咒', tier: 2, name: '腐化剧毒', glyph: '毒', maxRank: 3, requires: 's_curse_1', color: '#46d14d', summaryPerRank: '蚀骨毒雾伤害与范围 +15%，技能伤害 +10%' },
+  { id: 's_curse_3', classId: 'summoner', branchId: 's_curse', branchName: '蚀骨诅咒', tier: 3, name: '灵魂爆裂', glyph: '爆', maxRank: 3, requires: 's_curse_2', color: '#c678ff', summaryPerRank: '暴击率 +5%，暴击伤害 +20%，击杀触发暗影震爆' },
+
+  { id: 's_pact_1', classId: 'summoner', branchId: 's_pact', branchName: '灵魂共鸣', tier: 1, name: '灵脉护佑', glyph: '护', maxRank: 3, color: '#5ec4ff', summaryPerRank: '最大生命 +10%，防御力 +10%，法力上限 +12%' },
+  { id: 's_pact_2', classId: 'summoner', branchId: 's_pact', branchName: '灵魂共鸣', tier: 2, name: '血魂虹吸', glyph: '吸', maxRank: 3, requires: 's_pact_1', color: '#e8437f', summaryPerRank: '生命偷取 +2.5%，召唤物命中为主角回复生命' },
+  { id: 's_pact_3', classId: 'summoner', branchId: 's_pact', branchName: '灵魂共鸣', tier: 3, name: '永生契约', glyph: '契', maxRank: 3, requires: 's_pact_2', color: '#ffd24d', summaryPerRank: '冷却缩减 +6%，移速 +8%，攻击力 +8%' },
+];
+
+export interface StoryChapterDefinition {
+  id: string;
+  chapterNum: number;
+  title: string;
+  speakerName: string;
+  speakerTitle: string;
+  dialogLines: string[];
+  objectiveText: string;
+  kind: 'talk_npc' | 'kill_zone' | 'kill_boss';
+  targetZone?: ZoneId;
+  targetTemplateId?: string;
+  requiredCount: number;
+  rewardGold: number;
+  rewardExp: number;
+  rewardRarity?: ItemRarity;
+}
+
+export const STORY_CHAPTERS: StoryChapterDefinition[] = [
+  {
+    id: 'ch1_awakening',
+    chapterNum: 1,
+    title: '第一章 · 暗影苏醒',
+    speakerName: '圣域导师·凯恩',
+    speakerTitle: '庇护城守望者',
+    dialogLines: [
+      '勇者，欢迎来到「勇者庇护城」。赤月血蚀降临后，城外的翡翠古林与地下幽冥矿洞已被深渊魔气侵蚀。',
+      '城内的铁匠赫拉德可为你强化与洗练神兵，药剂师阿卡拉备好了红蓝药水。整装完毕后，向东踏入翡翠古林，击退逼近城门的魔物吧！',
+    ],
+    objectiveText: '与圣域导师·凯恩完成出征对话，领取新手补给',
+    kind: 'talk_npc',
+    requiredCount: 1,
+    rewardGold: 120,
+    rewardExp: 110,
+    rewardRarity: 'magic',
+  },
+  {
+    id: 'ch2_emerald_crisis',
+    chapterNum: 2,
+    title: '第二章 · 翡翠危机',
+    speakerName: '圣域导师·凯恩',
+    speakerTitle: '庇护城守望者',
+    dialogLines: [
+      '斥候来报，东面的「翡翠古林」涌现出大批暗林哥布林与腐化幽狼，林间道路已被封锁。',
+      '请深入翡翠古林击杀 6 只魔化生物，并顺路激活古林传送古阵，为后续反攻打通补给线！',
+    ],
+    objectiveText: '在翡翠古林击杀 6 只魔化怪物',
+    kind: 'kill_zone',
+    targetZone: 'darkwood',
+    requiredCount: 6,
+    rewardGold: 260,
+    rewardExp: 240,
+    rewardRarity: 'rare',
+  },
+  {
+    id: 'ch3_rotten_heart',
+    chapterNum: 3,
+    title: '第三章 · 腐朽之心',
+    speakerName: '铁匠·赫拉德',
+    speakerTitle: '庇护城神匠',
+    dialogLines: [
+      '干得漂亮！但古林东北祭坛深处沉睡的「腐朽古树王」已经彻底狂暴，正是它源源不断释放腐化孢子。',
+      '去斩杀这头古林霸主吧！记得点亮技能树（快捷键 K），带上我的锻造祝愿凯旋！',
+    ],
+    objectiveText: '在翡翠古林东北深处斩杀「腐朽古树王」',
+    kind: 'kill_boss',
+    targetZone: 'darkwood',
+    targetTemplateId: 'treant_boss',
+    requiredCount: 1,
+    rewardGold: 580,
+    rewardExp: 480,
+    rewardRarity: 'epic',
+  },
+  {
+    id: 'ch4_undead_mine',
+    chapterNum: 4,
+    title: '第四章 · 矿洞亡影',
+    speakerName: '药剂师·阿卡拉',
+    speakerTitle: '庇护城秘术师',
+    dialogLines: [
+      '古林危机暂缓，但城南的「幽冥矿洞」传来了令人窒息的死灵低语——昔日的矿工与守卫全化作了荒骨剑士与冥火死灵师。',
+      '踏入城南幽冥矿洞清剿 8 名亡灵怪物，探明矿脉深处的异变！',
+    ],
+    objectiveText: '深入幽冥矿洞清剿 8 名亡灵怪物',
+    kind: 'kill_zone',
+    targetZone: 'bonegrave',
+    requiredCount: 8,
+    rewardGold: 860,
+    rewardExp: 760,
+    rewardRarity: 'epic',
+  },
+  {
+    id: 'ch5_skeleton_throne',
+    chapterNum: 5,
+    title: '第五章 · 骷髅王座',
+    speakerName: '圣域导师·凯恩',
+    speakerTitle: '庇护城守望者',
+    dialogLines: [
+      '幽冥矿洞最南端的地下王座上，「白骨领主·李奥瑞克」再度苏醒，麾下死灵军团正准备冲击庇护城南门。',
+      '必须先发制人击败李奥瑞克，封印亡灵矿脉，方能开启通往赤月熔岩魔窟的终极之路！',
+    ],
+    objectiveText: '在幽冥矿洞深处击败「白骨领主·李奥瑞克」',
+    kind: 'kill_boss',
+    targetZone: 'bonegrave',
+    targetTemplateId: 'bone_lord',
+    requiredCount: 1,
+    rewardGold: 1650,
+    rewardExp: 1380,
+    rewardRarity: 'legendary',
+  },
+  {
+    id: 'ch6_abyss_reckoning',
+    chapterNum: 6,
+    title: '第六章 · 终结赤月',
+    speakerName: '圣域导师·凯恩',
+    speakerTitle: '庇护城守望者',
+    dialogLines: [
+      '一切灾厄的源头就在东南方的「赤月熔岩魔窟」深处——恐怖魔王「深渊领主·迪亚波罗」正于火山祭坛重塑肉身。',
+      '勇者，穿上你的传奇套装，踏破熔岩魔窟彻底终结深渊领主！圣域的命运与无尽深渊秘境的荣耀皆系于你手！',
+    ],
+    objectiveText: '踏入赤月熔岩魔窟斩杀「深渊领主·迪亚波罗」',
+    kind: 'kill_boss',
+    targetZone: 'lavacavern',
+    targetTemplateId: 'abyss_lord',
+    requiredCount: 1,
+    rewardGold: 4500,
+    rewardExp: 3500,
+    rewardRarity: 'legendary',
   },
 ];

@@ -12,6 +12,9 @@ import {
   RARITY_ORDER,
   RIFT_ARENA,
   SHRINE_META,
+  SKILL_TREE_NODES,
+  SKILL_TREE_RESET_COST,
+  STORY_CHAPTERS,
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
   TITLE_DEFINITIONS,
@@ -42,6 +45,7 @@ import type {
   RiftState,
   SavePayload,
   SoundEvent,
+  StoryState,
   TalentId,
   TitleId,
   WaypointEntity,
@@ -162,6 +166,14 @@ function createInactiveRift(): RiftState {
   };
 }
 
+function createInitialStory(): StoryState {
+  return {
+    chapterIndex: 0,
+    progress: 1, // Chapter 1 is talk_npc, ready to read/claim right away
+    completedAll: false,
+  };
+}
+
 function createInitialQuests(): QuestProgress[] {
   return QUEST_DEFINITIONS.map((def) => ({
     id: def.id,
@@ -182,7 +194,7 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
       ? '新兵精钢重剑'
       : classId === 'mage'
         ? '学徒奥术法杖'
-        : '林地猎手短弓';
+        : '幽影唤灵法杖';
 
   const starterArmor = generateEquipment(1, 'common', 'armor', starterRng);
   starterArmor.name =
@@ -190,7 +202,7 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
       ? '铁铸胸甲'
       : classId === 'mage'
         ? '布纹法袍'
-        : '巡林皮甲';
+        : '冥纹法袍';
 
   const attrs: Record<PrimaryAttrKey, number> = { ...cls.baseStats };
   const equipment: Partial<Record<EquipSlot, EquipmentItem>> = {
@@ -227,6 +239,8 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     unspentAttrPoints: 0,
     talents: {},
     unspentTalentPoints: 1,
+    skillTree: {},
+    unspentSkillPoints: 2,
     equipment,
     inventory: [],
     skillCooldowns,
@@ -304,6 +318,7 @@ export class GameEngine implements GameActions {
       worldHeight: WORLD_HEIGHT,
       currentZone,
       rift: createInactiveRift(),
+      story: createInitialStory(),
       player,
       enemies,
       summons: [],
@@ -367,6 +382,7 @@ export class GameEngine implements GameActions {
         savedAt: Date.now(),
         player: persistedPlayer,
         quests: this.state.quests,
+        story: this.state.story,
       };
       getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -403,15 +419,20 @@ export class GameEngine implements GameActions {
       const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
       if (!raw) return false;
       const parsed = JSON.parse(raw) as Partial<SavePayload>;
-      if (
-        parsed.version !== 1 ||
-        !parsed.player ||
-        !(parsed.player.classId in HERO_CLASSES)
-      ) {
+      if (parsed.version !== 1 || !parsed.player) {
         return false;
       }
 
-      const fresh = this.createWorldState(parsed.player.classId, true);
+      // Migrate legacy 'ranger' saves seamlessly to 'summoner'
+      const rawClassId = parsed.player.classId as string;
+      const migratedClassId = (
+        rawClassId === 'ranger' ? 'summoner' : rawClassId
+      ) as HeroClassId;
+      if (!(migratedClassId in HERO_CLASSES)) {
+        return false;
+      }
+
+      const fresh = this.createWorldState(migratedClassId, true);
       const savedPlayer = parsed.player;
       const savedBuffs = Array.isArray(savedPlayer.activeBuffs)
         ? savedPlayer.activeBuffs.filter((b) => b && b.timer > 0)
@@ -419,6 +440,10 @@ export class GameEngine implements GameActions {
       const savedTalents =
         savedPlayer.talents && typeof savedPlayer.talents === 'object'
           ? { ...savedPlayer.talents }
+          : {};
+      const savedSkillTree =
+        savedPlayer.skillTree && typeof savedPlayer.skillTree === 'object'
+          ? { ...savedPlayer.skillTree }
           : {};
       const savedTitles: TitleId[] = Array.isArray(savedPlayer.unlockedTitles)
         ? [...savedPlayer.unlockedTitles]
@@ -431,12 +456,13 @@ export class GameEngine implements GameActions {
         ? { ...DEFAULT_PLAYER_SETTINGS, ...savedPlayer.settings }
         : { ...DEFAULT_PLAYER_SETTINGS };
       const stats = computePlayerStats({
-        classId: savedPlayer.classId,
+        classId: migratedClassId,
         level: savedPlayer.level,
         attrs: savedPlayer.attrs,
         equipment: savedPlayer.equipment ?? {},
         activeBuffs: savedBuffs,
         talents: savedTalents,
+        skillTree: savedSkillTree,
         activeTitle: savedActiveTitle,
       });
 
@@ -444,19 +470,30 @@ export class GameEngine implements GameActions {
         ? [...new Set<ZoneId>(['sanctuary', ...savedPlayer.unlockedWaypoints])]
         : (['sanctuary'] as ZoneId[]);
 
+      const rebuiltCooldowns: Record<string, number> = {};
+      for (const skill of HERO_CLASSES[migratedClassId].skills) {
+        rebuiltCooldowns[skill.id] = savedPlayer.skillCooldowns?.[skill.id] ?? 0;
+      }
+
       fresh.player = {
         ...savedPlayer,
+        classId: migratedClassId,
         talents: savedTalents,
         unspentTalentPoints:
           typeof savedPlayer.unspentTalentPoints === 'number'
             ? savedPlayer.unspentTalentPoints
             : Math.max(1, savedPlayer.level),
+        skillTree: savedSkillTree,
+        unspentSkillPoints:
+          typeof savedPlayer.unspentSkillPoints === 'number'
+            ? savedPlayer.unspentSkillPoints
+            : Math.max(2, savedPlayer.level + 1),
         unlockedTitles: savedTitles,
         activeTitle: savedActiveTitle,
         settings: savedSettings,
         equipment: savedPlayer.equipment ?? {},
         inventory: Array.isArray(savedPlayer.inventory) ? savedPlayer.inventory : [],
-        skillCooldowns: savedPlayer.skillCooldowns ?? {},
+        skillCooldowns: rebuiltCooldowns,
         unlockedWaypoints: unlocked,
         activeBuffs: savedBuffs,
         killStreak: typeof savedPlayer.killStreak === 'number' ? savedPlayer.killStreak : 0,
@@ -495,6 +532,21 @@ export class GameEngine implements GameActions {
             }
           : { id: def.id, progress: 0, completed: false, claimed: false };
       });
+
+      if (parsed.story && typeof parsed.story.chapterIndex === 'number') {
+        const safeIdx = Math.max(
+          0,
+          Math.min(STORY_CHAPTERS.length, Math.floor(parsed.story.chapterIndex)),
+        );
+        fresh.story = {
+          chapterIndex: safeIdx,
+          progress: Math.max(0, Math.floor(parsed.story.progress ?? 0)),
+          completedAll:
+            Boolean(parsed.story.completedAll) || safeIdx >= STORY_CHAPTERS.length,
+        };
+      } else {
+        fresh.story = createInitialStory();
+      }
 
       fresh.currentZone = getZoneAt(fresh.player.x, fresh.player.y);
       fresh.zoneBanner = {
@@ -1151,6 +1203,136 @@ export class GameEngine implements GameActions {
       `已消耗 ${TALENT_RESET_COST} 金币重置天赋，返还 ${totalSpent} 点天赋点！`,
       'info',
     );
+    this.saveGame();
+    return true;
+  }
+
+  public upgradeSkillNode(nodeId: string): boolean {
+    const player = this.state.player;
+    if (player.unspentSkillPoints <= 0) return false;
+
+    const node = SKILL_TREE_NODES.find((n) => n.id === nodeId);
+    if (!node || node.classId !== player.classId) return false;
+
+    const currentRank = player.skillTree[nodeId] ?? 0;
+    if (currentRank >= node.maxRank) return false;
+
+    // Enforce prerequisite node rank >= 1
+    if (node.requires && (player.skillTree[node.requires] ?? 0) < 1) {
+      return false;
+    }
+
+    player.unspentSkillPoints -= 1;
+    player.skillTree[nodeId] = currentRank + 1;
+
+    const prevMaxHp = player.stats.maxHp;
+    const prevMaxMp = player.stats.maxMp;
+    player.stats = computePlayerStats(player);
+    const hpGain = Math.max(0, player.stats.maxHp - prevMaxHp);
+    const mpGain = Math.max(0, player.stats.maxMp - prevMaxMp);
+    player.hp = Math.min(player.stats.maxHp, player.hp + hpGain);
+    player.mp = Math.min(player.stats.maxMp, player.mp + mpGain);
+
+    pushSound(this.state, 'level_up');
+    pushNotice(
+      this.state,
+      `技能树节点「${node.name}」提升至 Lv.${currentRank + 1}/${node.maxRank}！`,
+      'gold',
+    );
+    this.saveGame();
+    return true;
+  }
+
+  public resetSkillTree(): boolean {
+    const player = this.state.player;
+    let totalSpent = 0;
+    for (const val of Object.values(player.skillTree)) {
+      totalSpent += Math.max(0, val);
+    }
+    if (totalSpent <= 0) return false;
+
+    if (player.gold < SKILL_TREE_RESET_COST) {
+      pushNotice(
+        this.state,
+        `重置技能树需要 ${SKILL_TREE_RESET_COST} 金币，当前金币不足！`,
+        'danger',
+      );
+      return false;
+    }
+
+    player.gold -= SKILL_TREE_RESET_COST;
+    player.skillTree = {};
+    player.unspentSkillPoints += totalSpent;
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'teleport');
+    pushNotice(
+      this.state,
+      `已消耗 ${SKILL_TREE_RESET_COST} 金币重置技能树，返还 ${totalSpent} 点技能点！`,
+      'info',
+    );
+    this.saveGame();
+    return true;
+  }
+
+  public openStoryDialog(): void {
+    this.openModal('story');
+  }
+
+  public advanceStory(): boolean {
+    const story = this.state.story;
+    if (story.completedAll) return false;
+
+    const chapter = STORY_CHAPTERS[story.chapterIndex];
+    if (!chapter || story.progress < chapter.requiredCount) return false;
+
+    const player = this.state.player;
+    player.gold += chapter.rewardGold;
+    grantExpAndCheckLevelUp(this.state, chapter.rewardExp);
+
+    let rewardItemName = '';
+    if (chapter.rewardRarity) {
+      const rewardItem = generateEquipment(
+        Math.max(player.level, chapter.chapterNum * 2),
+        chapter.rewardRarity,
+      );
+      rewardItemName = rewardItem.name;
+      if (player.inventory.length < INVENTORY_CAPACITY) {
+        player.inventory.push(rewardItem);
+      } else {
+        this.state.loots.push({
+          id: nextEngineId('loot'),
+          x: player.x + 28,
+          y: player.y + 18,
+          vx: 40,
+          vy: 20,
+          age: 0,
+          kind: 'equipment',
+          item: rewardItem,
+        });
+      }
+      if (chapter.rewardRarity === 'legendary') {
+        player.legendaryDrops += 1;
+      }
+    }
+
+    story.chapterIndex += 1;
+    if (story.chapterIndex >= STORY_CHAPTERS.length) {
+      story.completedAll = true;
+      story.progress = 0;
+    } else {
+      const nextChapter = STORY_CHAPTERS[story.chapterIndex];
+      story.progress = nextChapter.kind === 'talk_npc' ? 1 : 0;
+    }
+
+    pushSound(this.state, 'quest_complete');
+    pushNotice(
+      this.state,
+      rewardItemName
+        ? `完成主线「${chapter.title}」：+${chapter.rewardGold} 金币，+${chapter.rewardExp} 经验，获得「${rewardItemName}」！`
+        : `完成主线「${chapter.title}」：+${chapter.rewardGold} 金币，+${chapter.rewardExp} 经验！`,
+      chapter.rewardRarity === 'legendary' ? 'legendary' : 'gold',
+    );
+    this.checkTitleUnlocks();
     this.saveGame();
     return true;
   }
@@ -2070,6 +2252,14 @@ export class GameEngine implements GameActions {
       player.attrs[cls.primaryAttr] += Math.round(gained * 0.65);
       player.attrs.vit += Math.round(gained * 0.35);
       player.unspentAttrPoints = 3;
+      player.unspentSkillPoints = 3;
+      if (player.classId === 'warrior') {
+        player.skillTree = { w_blade_1: 2, w_blade_2: 1, w_storm_1: 1 };
+      } else if (player.classId === 'mage') {
+        player.skillTree = { m_pyro_1: 2, m_pyro_2: 1, m_thunder_1: 1 };
+      } else {
+        player.skillTree = { s_legion_1: 2, s_legion_2: 1, s_curse_1: 2 };
+      }
     };
 
     switch (scene) {
@@ -2262,7 +2452,7 @@ export class GameEngine implements GameActions {
       }
 
       case 'loot': {
-        this.state = this.createWorldState('ranger', true, '荒野猎魂者');
+        this.state = this.createWorldState('summoner', true, '冥界契约者');
         setLevel(12);
         const px = 920;
         const py = 2580;
@@ -2276,6 +2466,16 @@ export class GameEngine implements GameActions {
           boots: { rarity: 'rare' },
           ring: { rarity: 'epic' },
         });
+        this.state.player.skillTree = {
+          s_legion_1: 2,
+          s_legion_2: 1,
+          s_curse_1: 2,
+          s_pact_1: 1,
+        };
+        this.state.player.unspentSkillPoints = 3;
+        this.state.player.stats = computePlayerStats(this.state.player);
+        this.state.player.hp = this.state.player.stats.maxHp;
+        this.state.player.mp = this.state.player.stats.maxMp;
         this.state.currentZone = 'bonegrave';
         this.state.zoneBanner = null;
 
@@ -2329,21 +2529,54 @@ export class GameEngine implements GameActions {
         );
         this.state.loots.push(...lootDrops);
 
-        // Summon spirit wolf companion
-        this.state.summons.push({
-          id: nextEngineId('qa_wolf'),
-          name: '幽冥灵狼',
-          x: px - 68,
-          y: py + 24,
-          facing: 0,
-          radius: 18,
-          hp: 420,
-          maxHp: 420,
-          atk: 64,
-          attackTimer: 0,
-          lifeTimer: 20,
-          maxLife: 28,
-        });
+        // Summon full undead/infernal legion: wolf + skeleton_guard + infernal_golem
+        this.state.summons.push(
+          {
+            id: nextEngineId('qa_wolf'),
+            kind: 'wolf',
+            name: '幽冥灵狼',
+            x: px - 74,
+            y: py + 18,
+            facing: 0,
+            radius: 18,
+            hp: 520,
+            maxHp: 520,
+            atk: 72,
+            attackTimer: 0,
+            lifeTimer: 26,
+            maxLife: 32,
+          },
+          {
+            id: nextEngineId('qa_skel'),
+            kind: 'skeleton_guard',
+            name: '白骨卫士',
+            x: px + 76,
+            y: py + 16,
+            facing: 0,
+            radius: 20,
+            hp: 680,
+            maxHp: 680,
+            atk: 82,
+            attackTimer: 0,
+            lifeTimer: 26,
+            maxLife: 32,
+          },
+          {
+            id: nextEngineId('qa_golem'),
+            kind: 'infernal_golem',
+            name: '深渊炎魔',
+            x: px - 14,
+            y: py - 74,
+            facing: Math.PI * 0.5,
+            radius: 26,
+            hp: 1120,
+            maxHp: 1120,
+            atk: 126,
+            attackTimer: 0,
+            lifeTimer: 30,
+            maxLife: 35,
+          },
+        );
         break;
       }
 

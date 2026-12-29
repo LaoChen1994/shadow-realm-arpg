@@ -23,6 +23,7 @@ import {
 import { Vfx3DSystem } from './vfx3d.ts';
 
 interface SummonRigEntry {
+  kind: SummonEntity['kind'];
   root: THREE.Group;
   update(summon: SummonEntity, time: number): void;
 }
@@ -282,8 +283,10 @@ export class GameRenderer {
     for (const summon of state.summons) {
       activeIds.add(summon.id);
       let entry = this.summonRigs.get(summon.id);
-      if (!entry) {
-        entry = createSummonRig();
+      if (!entry || entry.kind !== summon.kind) {
+        if (entry) this.entityGroup.remove(entry.root);
+        const created = createSummonRig(summon.kind);
+        entry = { kind: summon.kind, ...created };
         this.summonRigs.set(summon.id, entry);
         this.entityGroup.add(entry.root);
       }

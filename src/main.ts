@@ -111,6 +111,22 @@ function bootstrap(): void {
       sound.unlock();
       return engine.resetTalents();
     },
+    upgradeSkillNode: (nodeId) => {
+      sound.unlock();
+      return engine.upgradeSkillNode(nodeId);
+    },
+    resetSkillTree: () => {
+      sound.unlock();
+      return engine.resetSkillTree();
+    },
+    openStoryDialog: () => {
+      sound.unlock();
+      engine.openStoryDialog();
+    },
+    advanceStory: () => {
+      sound.unlock();
+      return engine.advanceStory();
+    },
     equipTitle: (titleId) => {
       sound.unlock();
       return engine.equipTitle(titleId);
@@ -212,6 +228,16 @@ function bootstrap(): void {
     }
     if (key === 'c') {
       engine.openModal(state.activeModal === 'character' ? 'none' : 'character');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'k') {
+      engine.openModal(state.activeModal === 'skilltree' ? 'none' : 'skilltree');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'j') {
+      engine.openModal(state.activeModal === 'story' ? 'none' : 'story');
       e.preventDefault();
       return;
     }

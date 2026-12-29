@@ -209,6 +209,7 @@ export function computePlayerStats(
   player: Pick<PlayerState, 'classId' | 'level' | 'attrs' | 'equipment'> & {
     activeBuffs?: ActiveBuff[];
     talents?: Partial<Record<TalentId, number>>;
+    skillTree?: Record<string, number>;
     activeTitle?: TitleId | null;
   },
 ): ComputedStats {
@@ -218,14 +219,14 @@ export function computePlayerStats(
   const primaryVal = player.attrs[cls.primaryAttr];
 
   let maxHp = cls.baseHp + lvlGain * 26 + vit * 14 + str * 3;
-  let maxMp = cls.baseMp + lvlGain * 14 + intel * 10;
+  let maxMp = cls.baseMp + lvlGain * 14 + intel * 10 + (cls.id === 'summoner' ? 20 : 0);
   let atk =
     cls.baseAtk +
     lvlGain * 4.2 +
     primaryVal * 2.2 +
     (cls.primaryAttr !== 'str' ? str * 0.5 : 0);
   let def = cls.baseDef + lvlGain * 1.8 + vit * 1.1 + str * 0.4;
-  let critRate = 8 + agi * 0.55 + (cls.id === 'ranger' ? 5 : 0);
+  let critRate = 8 + agi * 0.55 + (cls.id === 'summoner' ? 3 : 0);
   let critDmg = 160 + agi * 1.2 + (cls.id === 'warrior' ? 10 : 0);
   let lifeSteal = 0;
   let moveSpeed = cls.baseMoveSpeed + agi * 0.9;
@@ -396,6 +397,128 @@ export function computePlayerStats(
     }
   }
 
+  // Apply Class Skill Tree nodes (27 nodes across Warrior / Mage / Summoner)
+  const st = player.skillTree;
+  let hasSkillTreeCdr = false;
+  let hasSkillTreeSpeed = false;
+  let hasSkillTreeAtkSpeed = false;
+  if (st) {
+    const r = (id: string): number => Math.max(0, st[id] ?? 0);
+
+    // Warrior branches
+    const wb1 = r('w_blade_1');
+    if (wb1 > 0) atk *= 1 + 0.07 * wb1;
+    const wb2 = r('w_blade_2');
+    if (wb2 > 0) {
+      critRate += 4 * wb2;
+      skillDmgBonus += 10 * wb2;
+    }
+    const wb3 = r('w_blade_3');
+    if (wb3 > 0) critDmg += 22 * wb3;
+
+    const wba1 = r('w_bastion_1');
+    if (wba1 > 0) {
+      maxHp *= 1 + 0.1 * wba1;
+      def *= 1 + 0.1 * wba1;
+    }
+    const wba2 = r('w_bastion_2');
+    if (wba2 > 0) def *= 1 + 0.08 * wba2;
+    const wba3 = r('w_bastion_3');
+    if (wba3 > 0) {
+      lifeSteal += 2.5 * wba3;
+      cdr += 5 * wba3;
+      hasSkillTreeCdr = true;
+    }
+
+    const ws1 = r('w_storm_1');
+    if (ws1 > 0) {
+      atkSpeed += 8 * ws1;
+      moveSpeed *= 1 + 0.06 * ws1;
+      hasSkillTreeAtkSpeed = true;
+      hasSkillTreeSpeed = true;
+    }
+    const ws2 = r('w_storm_2');
+    if (ws2 > 0) lifeSteal += 1.5 * ws2;
+    const ws3 = r('w_storm_3');
+    if (ws3 > 0) {
+      atk *= 1 + 0.09 * ws3;
+      critRate += 3 * ws3;
+    }
+
+    // Mage branches
+    const mp1 = r('m_pyro_1');
+    if (mp1 > 0) atk *= 1 + 0.08 * mp1;
+    const mp2 = r('m_pyro_2');
+    if (mp2 > 0) skillDmgBonus += 10 * mp2;
+    const mp3 = r('m_pyro_3');
+    if (mp3 > 0) critDmg += 24 * mp3;
+
+    const mf1 = r('m_frost_1');
+    if (mf1 > 0) {
+      maxHp *= 1 + 0.1 * mf1;
+      def *= 1 + 0.12 * mf1;
+      maxMp *= 1 + 0.12 * mf1;
+    }
+    const mf2 = r('m_frost_2');
+    if (mf2 > 0) critRate += 4 * mf2;
+    const mf3 = r('m_frost_3');
+    if (mf3 > 0) {
+      cdr += 6 * mf3;
+      skillDmgBonus += 12 * mf3;
+      hasSkillTreeCdr = true;
+    }
+
+    const mt1 = r('m_thunder_1');
+    if (mt1 > 0) {
+      maxMp *= 1 + 0.18 * mt1;
+      cdr += 5 * mt1;
+      hasSkillTreeCdr = true;
+    }
+    const mt2 = r('m_thunder_2');
+    if (mt2 > 0) {
+      atkSpeed += 8 * mt2;
+      hasSkillTreeAtkSpeed = true;
+    }
+    const mt3 = r('m_thunder_3');
+    if (mt3 > 0) skillDmgBonus += 15 * mt3;
+
+    // Summoner branches
+    const sl1 = r('s_legion_1');
+    if (sl1 > 0) atk *= 1 + 0.06 * sl1;
+    const sl3 = r('s_legion_3');
+    if (sl3 > 0) {
+      atkSpeed += 12 * sl3;
+      hasSkillTreeAtkSpeed = true;
+    }
+
+    const sc1 = r('s_curse_1');
+    if (sc1 > 0) atk *= 1 + 0.07 * sc1;
+    const sc2 = r('s_curse_2');
+    if (sc2 > 0) skillDmgBonus += 10 * sc2;
+    const sc3 = r('s_curse_3');
+    if (sc3 > 0) {
+      critRate += 5 * sc3;
+      critDmg += 20 * sc3;
+    }
+
+    const sp1 = r('s_pact_1');
+    if (sp1 > 0) {
+      maxHp *= 1 + 0.1 * sp1;
+      def *= 1 + 0.1 * sp1;
+      maxMp *= 1 + 0.12 * sp1;
+    }
+    const sp2 = r('s_pact_2');
+    if (sp2 > 0) lifeSteal += 2.5 * sp2;
+    const sp3 = r('s_pact_3');
+    if (sp3 > 0) {
+      cdr += 6 * sp3;
+      moveSpeed *= 1 + 0.08 * sp3;
+      atk *= 1 + 0.08 * sp3;
+      hasSkillTreeCdr = true;
+      hasSkillTreeSpeed = true;
+    }
+  }
+
   // Apply equipped achievement title bonus
   let hasTitleCdr = false;
   let hasTitleSpeed = false;
@@ -430,7 +553,10 @@ export function computePlayerStats(
     moveSpeed *= 1.32;
     cdr = Math.min(60, cdr + 30);
   } else {
-    cdr = Math.min(hasArcane2pc || hasArcaneFlow || hasTitleCdr ? 60 : 50, cdr);
+    cdr = Math.min(
+      hasArcane2pc || hasArcaneFlow || hasTitleCdr || hasSkillTreeCdr ? 60 : 50,
+      cdr,
+    );
   }
 
   const finalStats: ComputedStats = {
@@ -442,10 +568,17 @@ export function computePlayerStats(
     critDmg: Math.round(critDmg * 10) / 10,
     lifeSteal: Math.min(35, Math.round(lifeSteal * 10) / 10),
     moveSpeed: Math.min(
-      hasHaste ? 560 : hasShadow2pc || hasTreasureSpeed || hasTitleSpeed ? 520 : 440,
+      hasHaste
+        ? 560
+        : hasShadow2pc || hasTreasureSpeed || hasTitleSpeed || hasSkillTreeSpeed
+          ? 530
+          : 440,
       Math.round(moveSpeed),
     ),
-    atkSpeed: Math.min(hasFrenzy ? 270 : hasShadow2pc ? 260 : 240, Math.round(atkSpeed * 10) / 10),
+    atkSpeed: Math.min(
+      hasFrenzy ? 280 : hasShadow2pc || hasSkillTreeAtkSpeed ? 270 : 240,
+      Math.round(atkSpeed * 10) / 10,
+    ),
     cdr: Math.round(cdr * 10) / 10,
     skillDmgBonus: Math.round(skillDmgBonus * 10) / 10,
     activeSets,
