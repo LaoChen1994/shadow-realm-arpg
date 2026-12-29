@@ -152,9 +152,17 @@ function bootstrap(): void {
       sound.unlock();
       engine.enterRift(tier);
     },
+    enterDemonSquare: () => {
+      sound.unlock();
+      engine.enterDemonSquare();
+    },
     exitRift: () => {
       sound.unlock();
       engine.exitRift();
+    },
+    forgeNextWingTier: () => {
+      sound.unlock();
+      return engine.forgeNextWingTier();
     },
     registerAccount: (username, password) => engine.registerAccount(username, password),
     loginAccount: (username, password) => engine.loginAccount(username, password),

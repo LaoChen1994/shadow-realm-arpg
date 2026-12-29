@@ -1,6 +1,7 @@
 import {
   DEFAULT_PLAYER_GEMS,
   DEFAULT_PLAYER_SETTINGS,
+  DEFAULT_WING_MATERIALS,
   EQUIP_SLOTS,
   GEM_DEFINITIONS,
   HERO_CLASSES,
@@ -22,6 +23,7 @@ import {
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
   TITLE_DEFINITIONS,
+  WING_TIERS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   ZONES,
@@ -60,6 +62,7 @@ import type {
   TitleId,
   WaypointEntity,
   WorldInteractable,
+  WingTier,
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
@@ -175,6 +178,9 @@ function buildWaypoints(): WaypointEntity[] {
 function createInactiveRift(): RiftState {
   return {
     active: false,
+    mode: 'rift',
+    wave: 0,
+    maxWaves: 0,
     tier: 1,
     progress: 0,
     timeLeft: RIFT_ARENA.timeLimitSec,
@@ -279,6 +285,8 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     equipment,
     inventory: [],
     gems: { ...DEFAULT_PLAYER_GEMS },
+    wingTier: 0,
+    wingMaterials: { ...DEFAULT_WING_MATERIALS },
     skillCooldowns,
     basicAttackCd: 0,
     hitFlash: 0,
@@ -1005,6 +1013,7 @@ export class GameEngine implements GameActions {
         talents: savedTalents,
         skillTree: savedSkillTree,
         activeTitle: savedActiveTitle,
+        wingTier: (savedPlayer.wingTier ?? 0) as WingTier,
       });
 
       const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)
@@ -1037,6 +1046,13 @@ export class GameEngine implements GameActions {
         gems: savedPlayer.gems
           ? { ...DEFAULT_PLAYER_GEMS, ...savedPlayer.gems }
           : { ruby: 0, sapphire: 0, emerald: 0, shadow_rune: 0 },
+        wingTier: (savedPlayer.wingTier ?? 0) as WingTier,
+        wingMaterials: savedPlayer.wingMaterials
+          ? {
+              feathers: Math.max(0, Math.round(savedPlayer.wingMaterials.feathers || 0)),
+              mayaGems: Math.max(0, Math.round(savedPlayer.wingMaterials.mayaGems || 0)),
+            }
+          : { ...DEFAULT_WING_MATERIALS },
         skillCooldowns: rebuiltCooldowns,
         unlockedWaypoints: unlocked,
         activeBuffs: savedBuffs,
@@ -2173,6 +2189,9 @@ export class GameEngine implements GameActions {
 
     this.state.rift = {
       active: true,
+      mode: 'rift',
+      wave: 0,
+      maxWaves: 0,
       tier: clampedTier,
       progress: 0,
       timeLeft: RIFT_ARENA.timeLimitSec,
@@ -2227,6 +2246,157 @@ export class GameEngine implements GameActions {
       `踏入深渊秘境第 ${clampedTier} 层！击杀魔潮召唤守护者赢取传奇套装！`,
       'gold',
     );
+  }
+
+  public forgeNextWingTier(): { ok: boolean; message: string } {
+    const player = this.state.player;
+    const nextTierNum = (player.wingTier + 1) as 1 | 2 | 3;
+    const def = WING_TIERS.find((w) => w.tier === nextTierNum);
+    if (!def) {
+      return { ok: false, message: '你的奇迹圣翼已臻至三阶绝世满级！' };
+    }
+    if (player.wingMaterials.feathers < def.feathersCost) {
+      return {
+        ok: false,
+        message: `洛克之羽不足（需要 ${def.feathersCost}，当前 ${player.wingMaterials.feathers}）！挑战恶魔广场或世界首领可大量获取。`,
+      };
+    }
+    if (player.wingMaterials.mayaGems < def.mayaCost) {
+      return {
+        ok: false,
+        message: `玛雅宝石不足（需要 ${def.mayaCost}，当前 ${player.wingMaterials.mayaGems}）！`,
+      };
+    }
+    if (player.gold < def.goldCost) {
+      return {
+        ok: false,
+        message: `金币不足（需要 ${def.goldCost.toLocaleString()} 金币）。`,
+      };
+    }
+
+    player.wingMaterials.feathers -= def.feathersCost;
+    player.wingMaterials.mayaGems -= def.mayaCost;
+    player.gold -= def.goldCost;
+    player.wingTier = def.tier;
+    this.recomputePlayerStats(false);
+
+    pushSound(this.state, 'level_up');
+    spawnParticles(this.state, player.x, player.y, def.color, 34, 175, 5.5);
+    spawnFloatingText(this.state, player.x, player.y - 46, `觉醒「${def.name}」！`, def.color, 1.45);
+    const msg = `圣翼锻造成功！觉醒 ${def.tier} 阶「${def.name}」（${def.bonusText}）`;
+    pushNotice(this.state, msg, 'legendary');
+    this.saveGame();
+    return { ok: true, message: msg };
+  }
+
+  private spawnDemonSquareWave(wave: number): void {
+    const playerLv = Math.max(3, this.state.player.level);
+    const tier = Math.max(1, Math.round(playerLv / 3));
+    const cx = RIFT_ARENA.centerX;
+    const cy = RIFT_ARENA.centerY;
+
+    const placeEnemy = (tplId: string, idx: number, total: number, isBoss = false) => {
+      const ang = (idx / Math.max(1, total)) * Math.PI * 2 + wave * 0.4;
+      const dist = isBoss ? 140 : 190 + (idx % 3) * 55;
+      const e = spawnScaledRiftEnemy(
+        tplId,
+        tier,
+        cx + Math.cos(ang) * dist,
+        cy + Math.sin(ang) * dist,
+        isBoss,
+      );
+      if (wave === 3) {
+        e.name = '黄金宝藏哥布林';
+        e.accentColor = '#ffd84d';
+        e.bodyColor = '#f5b82e';
+      }
+      this.state.enemies.push(e);
+    };
+
+    if (wave === 1) {
+      const pool = ['goblin', 'shadow_wolf', 'goblin', 'shadow_wolf', 'goblin', 'cursed_knight'];
+      pool.forEach((tpl, i) => placeEnemy(tpl, i, pool.length));
+    } else if (wave === 2) {
+      const pool = ['skeleton', 'necromancer', 'skeleton', 'cursed_knight', 'skeleton', 'necromancer', 'cursed_knight'];
+      pool.forEach((tpl, i) => placeEnemy(tpl, i, pool.length));
+    } else if (wave === 3) {
+      const pool = ['goblin', 'goblin', 'goblin', 'goblin', 'goblin', 'goblin'];
+      pool.forEach((tpl, i) => placeEnemy(tpl, i, pool.length));
+      pushNotice(this.state, '第 3 波「黄金宝藏哥布林群」降临！击杀必爆海量金币与符文宝石！', 'gold');
+    } else if (wave === 4) {
+      const pool = ['lava_golem', 'demon_mage', 'cursed_knight', 'lava_golem', 'demon_mage', 'cursed_knight', 'demon_mage'];
+      pool.forEach((tpl, i) => placeEnemy(tpl, i, pool.length));
+    } else {
+      placeEnemy('abyss_lord', 0, 1, true);
+      placeEnemy('cursed_knight', 1, 3, false);
+      placeEnemy('demon_mage', 2, 3, false);
+      placeEnemy('lava_golem', 3, 3, false);
+      pushSound(this.state, 'boss_roar');
+      pushNotice(this.state, '最终第 5 波：赤月深渊领主率领魔军降临恶魔广场！', 'legendary');
+    }
+  }
+
+  public enterDemonSquare(): void {
+    if (!this.state.started) return;
+    const player = this.state.player;
+
+    if (!this.state.rift.active) {
+      this.overworldSnapshot = {
+        enemies: this.state.enemies,
+        loots: this.state.loots,
+        interactables: this.state.interactables,
+        currentZone: this.state.currentZone,
+      };
+    }
+
+    const returnPos =
+      this.state.currentZone === 'sanctuary'
+        ? { x: player.x, y: player.y }
+        : { x: 620, y: 860 };
+
+    this.state.rift = {
+      active: true,
+      mode: 'demon_square',
+      wave: 1,
+      maxWaves: 5,
+      tier: Math.max(1, Math.round(player.level / 3)),
+      progress: 0,
+      timeLeft: 180,
+      maxTime: 180,
+      guardianSpawned: false,
+      cleared: false,
+      failed: false,
+      clearTime: 0,
+      rank: null,
+      returnPos,
+    };
+
+    this.state.enemies = [];
+    this.state.loots = [];
+    this.state.interactables = [];
+    this.state.projectiles = [];
+    this.state.effects = [];
+    this.state.decals = [];
+    this.state.selectedTargetId = null;
+    this.state.moveTarget = null;
+    this.state.activeModal = 'none';
+
+    player.x = RIFT_ARENA.centerX;
+    player.y = RIFT_ARENA.centerY + 250;
+    player.vx = 0;
+    player.vy = 0;
+    player.facing = -Math.PI * 0.5;
+    this.state.currentZone = 'lavacavern';
+
+    this.spawnDemonSquareWave(1);
+    pushSound(this.state, 'teleport');
+    spawnParticles(this.state, player.x, player.y, '#ff6e42', 26, 150, 5);
+    this.state.zoneBanner = {
+      title: '恶魔广场 · 赤月血潮',
+      subtitle: '抵御 5 波魔潮与黄金哥布林，赢取洛克之羽与玛雅宝石！',
+      timer: 3.2,
+    };
+    pushNotice(this.state, '已进入「恶魔广场」！清剿 5 波魔潮赢取大量圣翼材料与符文宝石！', 'legendary');
   }
 
   public exitRift(): void {
@@ -2699,9 +2869,76 @@ export class GameEngine implements GameActions {
           this.state.rift.failed = true;
           pushNotice(
             this.state,
-            `深渊秘境第 ${this.state.rift.tier} 层挑战超时！可随时退出返回勇者庇护城。`,
+            this.state.rift.mode === 'demon_square'
+              ? '恶魔广场挑战超时！可随时退出返回勇者庇护城。'
+              : `深渊秘境第 ${this.state.rift.tier} 层挑战超时！可随时退出返回勇者庇护城。`,
             'danger',
           );
+        } else if (this.state.rift.mode === 'demon_square') {
+          const curWave = this.state.rift.wave ?? 1;
+          const maxWaves = this.state.rift.maxWaves ?? 5;
+          if (this.state.enemies.length === 0) {
+            // Wave cleared!
+            player.wingMaterials.feathers += 1;
+            if (curWave === 3) {
+              player.gold += 350;
+              player.gems.ruby = (player.gems.ruby ?? 0) + 1;
+              pushNotice(this.state, '第 3 波黄金哥布林全灭！额外斩获 350 金币 + 1 赤炎红宝石 + 1 洛克之羽！', 'gold');
+            }
+            if (curWave >= maxWaves) {
+              this.state.rift.cleared = true;
+              this.state.rift.progress = 100;
+              this.state.rift.clearTime = Math.max(
+                1,
+                Math.round((this.state.rift.maxTime - this.state.rift.timeLeft) * 10) / 10,
+              );
+              this.state.rift.rank =
+                this.state.rift.clearTime <= 75 ? 'S' : this.state.rift.clearTime <= 125 ? 'A' : 'B';
+              player.wingMaterials.feathers += 3;
+              player.wingMaterials.mayaGems += 2;
+              player.gems.shadow_rune = (player.gems.shadow_rune ?? 0) + 1;
+              const legReward = generateEquipment(Math.max(4, player.level + 1), 'legendary');
+              this.state.loots.push({
+                id: nextEngineId('ds_leg'),
+                x: RIFT_ARENA.centerX,
+                y: RIFT_ARENA.centerY,
+                vx: 0,
+                vy: 0,
+                age: 0,
+                kind: 'equipment',
+                item: legReward,
+              });
+              this.state.loots.push({
+                id: nextEngineId('ds_gem'),
+                x: RIFT_ARENA.centerX + 52,
+                y: RIFT_ARENA.centerY + 24,
+                vx: 0,
+                vy: 0,
+                age: 0,
+                kind: 'gem',
+                gemKind: 'shadow_rune',
+              });
+              pushSound(this.state, 'level_up');
+              pushSound(this.state, 'loot_legendary');
+              pushNotice(
+                this.state,
+                `恶魔广场 5 波血潮通关（评级 ${this.state.rift.rank}）！获得 +3 洛克之羽、+2 玛雅宝石、冥界暗影符文与传奇装备！`,
+                'legendary',
+              );
+              this.saveGame();
+            } else {
+              const nextWave = curWave + 1;
+              this.state.rift.wave = nextWave;
+              this.state.rift.progress = Math.round(((nextWave - 1) / maxWaves) * 100);
+              this.spawnDemonSquareWave(nextWave);
+              pushSound(this.state, 'quest_complete');
+              pushNotice(
+                this.state,
+                `第 ${curWave} 波击破（+1 洛克之羽）！第 ${nextWave}/${maxWaves} 波魔潮来袭！`,
+                'gold',
+              );
+            }
+          }
         } else if (
           !this.state.rift.guardianSpawned &&
           this.state.enemies.length < 7

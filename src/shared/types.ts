@@ -25,6 +25,29 @@ export type ItemRarity = 'common' | 'magic' | 'rare' | 'epic' | 'legendary';
 
 export type GemKind = 'ruby' | 'sapphire' | 'emerald' | 'shadow_rune';
 
+export type WingTier = 0 | 1 | 2 | 3;
+
+export interface WingMaterialBag {
+  feathers: number;
+  mayaGems: number;
+}
+
+export interface WingTierDefinition {
+  tier: 1 | 2 | 3;
+  name: string;
+  subtitle: string;
+  color: string;
+  feathersCost: number;
+  mayaCost: number;
+  goldCost: number;
+  atkPct: number;
+  maxHp: number;
+  moveSpeed: number;
+  critRate: number;
+  cdr: number;
+  bonusText: string;
+}
+
 export interface GemDefinition {
   id: GemKind;
   name: string;
@@ -135,6 +158,9 @@ export interface ActiveSetBonus {
 
 export interface RiftState {
   active: boolean;
+  mode?: 'rift' | 'demon_square';
+  wave?: number;
+  maxWaves?: number;
   tier: number;
   progress: number;
   timeLeft: number;
@@ -286,6 +312,8 @@ export interface PlayerState {
   equipment: Partial<Record<EquipSlot, EquipmentItem>>;
   inventory: EquipmentItem[];
   gems: Record<GemKind, number>;
+  wingTier: WingTier;
+  wingMaterials: WingMaterialBag;
   skillCooldowns: Record<string, number>;
   basicAttackCd: number;
   hitFlash: number;
@@ -703,7 +731,9 @@ export interface GameActions {
   claimQuest: (questId: string) => boolean;
   interactNearestNpc: () => boolean;
   enterRift: (tier: number) => void;
+  enterDemonSquare: () => void;
   exitRift: () => void;
+  forgeNextWingTier: () => { ok: boolean; message: string };
   registerAccount: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginAccount: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logoutAccount: () => Promise<void>;

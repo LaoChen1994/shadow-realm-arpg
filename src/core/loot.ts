@@ -14,6 +14,7 @@ import {
   SLOT_BASE_NAMES,
   SLOT_META,
   SLOT_PREFIXES,
+  WING_TIERS,
   ZONES,
 } from '../shared/config.ts';
 import type {
@@ -32,6 +33,7 @@ import type {
   StatKey,
   TalentId,
   TitleId,
+  WingTier,
   ZoneId,
 } from '../shared/types.ts';
 
@@ -235,6 +237,7 @@ export function computePlayerStats(
     talents?: Partial<Record<TalentId, number>>;
     skillTree?: Record<string, number>;
     activeTitle?: TitleId | null;
+    wingTier?: WingTier;
   },
 ): ComputedStats {
   const cls = HERO_CLASSES[player.classId];
@@ -583,12 +586,30 @@ export function computePlayerStats(
       break;
   }
 
+  // Apply Forged MU Sacred Wing Tier permanent bonuses
+  let wingPowerBonus = 0;
+  let hasWingSpeed = false;
+  let hasWingCdr = false;
+  const wingDef = player.wingTier
+    ? WING_TIERS.find((w) => w.tier === player.wingTier)
+    : undefined;
+  if (wingDef) {
+    atk *= 1 + wingDef.atkPct / 100;
+    maxHp += wingDef.maxHp;
+    moveSpeed += wingDef.moveSpeed;
+    critRate += wingDef.critRate;
+    cdr += wingDef.cdr;
+    wingPowerBonus = wingDef.tier * 165;
+    hasWingSpeed = true;
+    if (wingDef.cdr > 0) hasWingCdr = true;
+  }
+
   if (hasHaste) {
     moveSpeed *= 1.32;
     cdr = Math.min(60, cdr + 30);
   } else {
     cdr = Math.min(
-      hasArcane2pc || hasArcaneFlow || hasTitleCdr || hasSkillTreeCdr ? 60 : 50,
+      hasArcane2pc || hasArcaneFlow || hasTitleCdr || hasSkillTreeCdr || hasWingCdr ? 60 : 50,
       cdr,
     );
   }
@@ -604,8 +625,8 @@ export function computePlayerStats(
     moveSpeed: Math.min(
       hasHaste
         ? 560
-        : hasShadow2pc || hasTreasureSpeed || hasTitleSpeed || hasSkillTreeSpeed
-          ? 530
+        : hasShadow2pc || hasTreasureSpeed || hasTitleSpeed || hasSkillTreeSpeed || hasWingSpeed
+          ? 545
           : 440,
       Math.round(moveSpeed),
     ),
@@ -632,7 +653,8 @@ export function computePlayerStats(
       finalStats.cdr * STAT_POWER_WEIGHT.cdr +
       finalStats.skillDmgBonus * 4 +
       legendaryBonus +
-      setPowerBonus,
+      setPowerBonus +
+      wingPowerBonus,
   );
 
   return finalStats;

@@ -650,6 +650,9 @@ interface HeroWingBundle {
   rightWing: THREE.Group;
   tier2GroupL: THREE.Group;
   tier2GroupR: THREE.Group;
+  tier3GroupL: THREE.Group;
+  tier3GroupR: THREE.Group;
+  seraphHalo: THREE.Mesh;
   outerMat: THREE.MeshStandardMaterial;
   innerMat: THREE.MeshStandardMaterial;
 }
@@ -711,7 +714,7 @@ function buildHeroEnergyWings(classId: HeroClassId): HeroWingBundle {
   clasp.castShadow = false;
   root.add(clasp);
 
-  const buildOneWing = (side: 1 | -1): { wing: THREE.Group; tier2: THREE.Group } => {
+  const buildOneWing = (side: 1 | -1): { wing: THREE.Group; tier2: THREE.Group; tier3: THREE.Group } => {
     const wing = new THREE.Group();
     wing.position.set(side * 0.14, 0.04, -0.02);
 
@@ -791,12 +794,63 @@ function buildHeroEnergyWings(classId: HeroClassId): HeroWingBundle {
     tier2.visible = false;
     wing.add(tier2);
 
+    // Tier-3 Mythic Crimson-Gold 6-Wing Seraph Crown Plumes!
+    const tier3 = new THREE.Group();
+    const seraphMat = new THREE.MeshStandardMaterial({
+      color: 0xff6238,
+      emissive: 0xff9e3b,
+      emissiveIntensity: 2.1,
+      roughness: 0.2,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const seraphUpper = new THREE.Mesh(createEnergyFeatherGeo(1.72, 0.34), seraphMat);
+    seraphUpper.position.set(side * 1.12, 0.96, -0.32);
+    seraphUpper.rotation.set(0, -side * 0.32, side * 0.68);
+    if (side < 0) seraphUpper.scale.x = -1;
+    seraphUpper.castShadow = false;
+    tier3.add(seraphUpper);
+
+    const seraphMid = new THREE.Mesh(createEnergyFeatherGeo(1.56, 0.30), seraphMat);
+    seraphMid.position.set(side * 1.18, 0.34, -0.30);
+    seraphMid.rotation.set(0, -side * 0.28, -side * 0.08);
+    if (side < 0) seraphMid.scale.x = -1;
+    seraphMid.castShadow = false;
+    tier3.add(seraphMid);
+
+    const seraphLower = new THREE.Mesh(createEnergyFeatherGeo(1.32, 0.26), seraphMat);
+    seraphLower.position.set(side * 0.56, -0.26, -0.16);
+    seraphLower.rotation.set(0, -side * 0.22, -side * 1.42);
+    if (side < 0) seraphLower.scale.x = -1;
+    seraphLower.castShadow = false;
+    tier3.add(seraphLower);
+
+    tier3.visible = false;
+    wing.add(tier3);
+
     root.add(wing);
-    return { wing, tier2 };
+    return { wing, tier2, tier3 };
   };
 
   const left = buildOneWing(1);
   const right = buildOneWing(-1);
+
+  const seraphHalo = new THREE.Mesh(
+    cachedGeo('seraph_halo', () => new THREE.TorusGeometry(0.56, 0.036, 10, 32)),
+    new THREE.MeshStandardMaterial({
+      color: 0xffd86b,
+      emissive: 0xff8028,
+      emissiveIntensity: 2.2,
+      roughness: 0.18,
+      metalness: 0.85,
+    }),
+  );
+  seraphHalo.position.set(0, 0.34, -0.14);
+  seraphHalo.visible = false;
+  root.add(seraphHalo);
+
   root.visible = false;
 
   return {
@@ -805,6 +859,9 @@ function buildHeroEnergyWings(classId: HeroClassId): HeroWingBundle {
     rightWing: right.wing,
     tier2GroupL: left.tier2,
     tier2GroupR: right.tier2,
+    tier3GroupL: left.tier3,
+    tier3GroupR: right.tier3,
+    seraphHalo,
     outerMat,
     innerMat,
   };
@@ -1935,22 +1992,31 @@ export function createHeroRig(classId: HeroClassId): HeroRigController {
           break;
         }
       }
-      const wingTier =
+      const autoWingTier =
         player.level >= 15 || enhanceLv >= 5
           ? 2
           : player.level >= 8 || hasEpicOrLegendary
             ? 1
             : 0;
+      const wingTier = Math.max(player.wingTier ?? 0, autoWingTier);
 
       const hw = extras.heroWings;
       if (wingTier === 0) {
         hw.root.visible = false;
       } else {
         hw.root.visible = true;
-        const isGrand = wingTier === 2;
+        const isGrand = wingTier >= 2;
+        const isSeraph = wingTier >= 3;
         hw.tier2GroupL.visible = isGrand;
         hw.tier2GroupR.visible = isGrand;
-        const wingScale = isGrand ? 1.16 : 0.94;
+        hw.tier3GroupL.visible = isSeraph;
+        hw.tier3GroupR.visible = isSeraph;
+        hw.seraphHalo.visible = isSeraph;
+        if (isSeraph) {
+          hw.seraphHalo.rotation.z = time * 1.4;
+          hw.seraphHalo.scale.setScalar(1 + 0.06 * Math.sin(time * 4.2));
+        }
+        const wingScale = isSeraph ? 1.28 : isGrand ? 1.16 : 0.94;
         hw.root.scale.setScalar(wingScale);
 
         const attackSpread =

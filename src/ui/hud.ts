@@ -204,6 +204,7 @@ export class HudView {
   private maxStreakTimerSeen = 6;
   private lastRiftTier = 1;
   private lastRiftCleared = false;
+  private lastRiftMode: 'rift' | 'demon_square' = 'rift';
   private buffRefs: Map<ShrineKind, { timeEl: HTMLElement; fillEl: HTMLElement }> = new Map();
 
   constructor(container: HTMLElement, actions: GameActions) {
@@ -687,6 +688,10 @@ export class HudView {
     });
 
     this.riftNextBtn.addEventListener('click', () => {
+      if (this.lastRiftMode === 'demon_square') {
+        this.actions.enterDemonSquare();
+        return;
+      }
       const targetTier = this.lastRiftCleared ? this.lastRiftTier + 1 : this.lastRiftTier;
       this.actions.enterRift(Math.max(1, targetTier));
     });
@@ -749,10 +754,13 @@ export class HudView {
     this.heroGoldEl.textContent = `${player.gold.toLocaleString()} 金`;
 
     if (state.rift.active) {
-      this.zoneNameEl.textContent = `深渊秘境 · 第 ${state.rift.tier} 层`;
+      const isDemonSq = state.rift.mode === 'demon_square';
+      this.zoneNameEl.textContent = isDemonSq
+        ? `恶魔广场 · 第 ${state.rift.wave ?? 1}/${state.rift.maxWaves ?? 5} 波`
+        : `深渊秘境 · 第 ${state.rift.tier} 层`;
       this.zoneDotEl.className = 'zone-status-dot is-rift';
       this.zoneDangerEl.className = 'hero-zone-danger is-rift';
-      this.zoneDangerEl.textContent = '限时冲层';
+      this.zoneDangerEl.textContent = isDemonSq ? '5波血潮' : '限时冲层';
     } else {
       this.zoneNameEl.textContent = zoneCfg.name;
       this.zoneDotEl.className = `zone-status-dot ${zoneCfg.safeZone ? 'is-safe' : 'is-danger'}`;
@@ -808,9 +816,12 @@ export class HudView {
 
     // 6. Circular Compass Minimap + zone pill + coords + Kill Streak Banner
     if (state.rift.active) {
-      this.compassZonePillEl.textContent = `秘境 第${state.rift.tier}层`;
+      const isDemonSq = state.rift.mode === 'demon_square';
+      this.compassZonePillEl.textContent = isDemonSq
+        ? `恶魔广场 ${state.rift.wave ?? 1}/${state.rift.maxWaves ?? 5}`
+        : `秘境 第${state.rift.tier}层`;
       this.compassZonePillEl.classList.add('is-rift');
-      this.minimapCoordsEl.textContent = `深渊秘境`;
+      this.minimapCoordsEl.textContent = isDemonSq ? '恶魔广场' : '深渊秘境';
     } else {
       this.compassZonePillEl.textContent = zoneCfg.name;
       this.compassZonePillEl.classList.remove('is-rift');
@@ -986,12 +997,16 @@ export class HudView {
 
     this.lastRiftTier = rift.tier;
     this.lastRiftCleared = rift.cleared;
+    this.lastRiftMode = rift.mode === 'demon_square' ? 'demon_square' : 'rift';
+    const isDemonSquare = this.lastRiftMode === 'demon_square';
 
     this.storyTrackerEl.classList.add('is-hidden');
     this.questTrackerEl.classList.add('is-hidden');
     this.riftHudCardEl.classList.remove('is-hidden');
 
-    this.riftHudTitleEl.textContent = `深渊秘境 · 第 ${rift.tier} 层`;
+    this.riftHudTitleEl.textContent = isDemonSquare
+      ? `恶魔广场 · 第 ${rift.wave ?? 1}/${rift.maxWaves ?? 5} 波`
+      : `深渊秘境 · 第 ${rift.tier} 层`;
     this.riftHudTimerEl.textContent = formatClock(rift.timeLeft);
     this.riftHudTimerEl.classList.toggle(
       'is-critical',
@@ -1004,11 +1019,14 @@ export class HudView {
     this.riftProgressFillEl.classList.toggle('is-cleared', rift.cleared);
 
     if (rift.cleared) {
-      this.riftProgressTextEl.textContent = '秘境已通关！';
-      this.riftHudHintEl.textContent = '拾取满地战利品后可继续冲层';
+      this.riftProgressTextEl.textContent = isDemonSquare ? '恶魔广场 5 波通关！' : '秘境已通关！';
+      this.riftHudHintEl.textContent = isDemonSquare ? '已获得大量圣翼材料与传奇战利品' : '拾取满地战利品后可继续冲层';
     } else if (rift.failed) {
-      this.riftProgressTextEl.textContent = '秘境挑战超时';
+      this.riftProgressTextEl.textContent = isDemonSquare ? '恶魔广场超时' : '秘境挑战超时';
       this.riftHudHintEl.textContent = '提升战力或套装后再战';
+    } else if (isDemonSquare) {
+      this.riftProgressTextEl.textContent = `波次 ${rift.wave ?? 1}/${rift.maxWaves ?? 5} · 剩余 ${state.enemies.length} 怪`;
+      this.riftHudHintEl.textContent = (rift.wave ?? 1) === 3 ? '击杀黄金哥布林群赢取宝石与金币！' : '每清 1 波奖励洛克之羽，第 5 波必爆传奇';
     } else if (rift.guardianSpawned) {
       this.riftProgressTextEl.textContent = '秘境守护者已现身！';
       this.riftHudHintEl.textContent = '斩杀秘境守护者即可通关';
@@ -1025,15 +1043,19 @@ export class HudView {
         const rank = rift.rank ?? 'B';
         this.riftRankSealEl.textContent = rank;
         this.riftRankSealEl.className = `rift-rank-seal rank-${rank}`;
-        this.riftResultTitleEl.textContent = `深渊秘境第 ${rift.tier} 层 通关！`;
-        this.riftResultSubEl.textContent = `通关用时 ${formatClock(rift.clearTime)} · 评价 ${rank} 级 · 可自由拾取掉落后再继续`;
-        this.riftNextBtn.textContent = `挑战第 ${rift.tier + 1} 层`;
+        this.riftResultTitleEl.textContent = isDemonSquare
+          ? '恶魔广场 · 5波血潮通关！'
+          : `深渊秘境第 ${rift.tier} 层 通关！`;
+        this.riftResultSubEl.textContent = isDemonSquare
+          ? `通关用时 ${formatClock(rift.clearTime)} · 评价 ${rank} 级 · 已奖励洛克之羽、玛雅宝石与传奇装备`
+          : `通关用时 ${formatClock(rift.clearTime)} · 评价 ${rank} 级 · 可自由拾取掉落后再继续`;
+        this.riftNextBtn.textContent = isDemonSquare ? '再战恶魔广场' : `挑战第 ${rift.tier + 1} 层`;
       } else {
         this.riftRankSealEl.textContent = '×';
         this.riftRankSealEl.className = 'rift-rank-seal rank-F';
-        this.riftResultTitleEl.textContent = `第 ${rift.tier} 层 挑战超时`;
-        this.riftResultSubEl.textContent = '限时已到，可重试本层或返回勇者庇护城强化装备';
-        this.riftNextBtn.textContent = `重试第 ${rift.tier} 层`;
+        this.riftResultTitleEl.textContent = isDemonSquare ? '恶魔广场挑战超时' : `第 ${rift.tier} 层 挑战超时`;
+        this.riftResultSubEl.textContent = '限时已到，可重试或返回勇者庇护城强化装备';
+        this.riftNextBtn.textContent = isDemonSquare ? '重新挑战恶魔广场' : `重试第 ${rift.tier} 层`;
       }
     } else {
       this.riftResultEl.classList.add('is-hidden');
