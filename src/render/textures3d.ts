@@ -1116,6 +1116,168 @@ export function createZonePbrTextures(): ZoneTextureMap {
   };
 }
 
+export interface SharedSurfaceMaps {
+  metal: THREE.CanvasTexture;
+  cloth: THREE.CanvasTexture;
+  stone: THREE.CanvasTexture;
+  wood: THREE.CanvasTexture;
+  organic: THREE.CanvasTexture;
+}
+
+let _sharedSurfaceCache: SharedSurfaceMaps | null = null;
+
+function makeSurfaceBump(
+  seed: number,
+  draw: (ctx: CanvasRenderingContext2D, size: number, rng: () => number) => void,
+): THREE.CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = createCanvas(size);
+  const rng = createRng(seed);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  draw(ctx, size, rng);
+  const tex = finalizeTexture(canvas, false);
+  tex.repeat.set(1.5, 1.5);
+  return tex;
+}
+
+/**
+ * Shared procedural micro-surface PBR bump maps applied to 3D characters,
+ * armor, weapons, monsters, props, and architecture so materials read as
+ * hammered steel, woven cloth, carved stone, wood grain, and organic scales.
+ */
+export function getSharedSurfaceMaps(): SharedSurfaceMaps {
+  if (_sharedSurfaceCache) return _sharedSurfaceCache;
+
+  const metal = makeSurfaceBump(9011, (ctx, size, rng) => {
+    // Brushed directional forging grain
+    for (let i = 0; i < 420; i++) {
+      const y = rng() * size;
+      const len = 30 + rng() * 110;
+      const x = rng() * size;
+      ctx.strokeStyle = rng() > 0.5 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.11)';
+      ctx.lineWidth = 0.8 + rng() * 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y + (rng() - 0.5) * 3);
+      ctx.stroke();
+    }
+    // Subtle hammer dimples & armor battle scratches
+    for (let i = 0; i < 85; i++) {
+      const cx = rng() * size;
+      const cy = rng() * size;
+      const r = 4 + rng() * 10;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, 'rgba(20,20,20,0.18)');
+      g.addColorStop(0.75, 'rgba(220,220,220,0.10)');
+      g.addColorStop(1, 'rgba(128,128,128,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  const cloth = makeSurfaceBump(9022, (ctx, size, rng) => {
+    // Cross-hatched medieval wool / velvet tapestry weave
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < size; i += 4) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+    for (let j = 0; j < size; j += 4) {
+      ctx.beginPath();
+      ctx.moveTo(0, j);
+      ctx.lineTo(size, j);
+      ctx.stroke();
+    }
+    // Soft vertical drape folds
+    for (let k = 0; k < 18; k++) {
+      const fx = rng() * size;
+      const w = 10 + rng() * 18;
+      const grad = ctx.createLinearGradient(fx - w, 0, fx + w, 0);
+      grad.addColorStop(0, 'rgba(128,128,128,0)');
+      grad.addColorStop(0.5, rng() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.18)');
+      grad.addColorStop(1, 'rgba(128,128,128,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(fx - w, 0, w * 2, size);
+    }
+  });
+
+  const stone = makeSurfaceBump(9033, (ctx, size, rng) => {
+    // Chiseled pitted granite & weathered masonry fractures
+    for (let i = 0; i < 600; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const r = 1.5 + rng() * 5.5;
+      ctx.fillStyle = rng() > 0.45 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.18)';
+      ctx.fillRect(x, y, r, r * (0.7 + rng() * 0.6));
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+    ctx.lineWidth = 1.4;
+    for (let c = 0; c < 14; c++) {
+      let x = rng() * size;
+      let y = rng() * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let s = 0; s < 5; s++) {
+        x += (rng() - 0.5) * 44;
+        y += (rng() - 0.5) * 44;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  });
+
+  const wood = makeSurfaceBump(9044, (ctx, size, rng) => {
+    // Flowing wood grain rings & plank grooves
+    for (let y = 0; y < size; y += 3) {
+      ctx.strokeStyle = y % 6 === 0 ? 'rgba(0,0,0,0.20)' : 'rgba(255,255,255,0.10)';
+      ctx.lineWidth = 1.2 + rng() * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 16; x <= size; x += 16) {
+        ctx.lineTo(x, y + Math.sin(x * 0.045 + y * 0.08) * 3.5);
+      }
+      ctx.stroke();
+    }
+    for (let p = 64; p < size; p += 64) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, p);
+      ctx.lineTo(size, p);
+      ctx.stroke();
+    }
+  });
+
+  const organic = makeSurfaceBump(9055, (ctx, size, rng) => {
+    // Reptilian/demonic scales, chitin ridges, and bone striation
+    for (let row = 0; row < 18; row++) {
+      for (let col = 0; col < 18; col++) {
+        const cx = (col + (row % 2) * 0.5) * (size / 16);
+        const cy = row * (size / 16);
+        const r = 7 + rng() * 3;
+        const g = ctx.createRadialGradient(cx, cy - 2, 1, cx, cy, r);
+        g.addColorStop(0, 'rgba(255,255,255,0.22)');
+        g.addColorStop(0.7, 'rgba(130,130,130,0.04)');
+        g.addColorStop(1, 'rgba(0,0,0,0.28)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  });
+
+  _sharedSurfaceCache = { metal, cloth, stone, wood, organic };
+  return _sharedSurfaceCache;
+}
+
 /**
  * Generates a 512x512 seamless weathered medieval flagstone road texture with
  * interlocking irregular stone slabs, compacted dark earth wheel ruts, and

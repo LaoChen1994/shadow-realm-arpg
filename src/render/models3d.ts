@@ -18,6 +18,7 @@ import {
   type InteractableRigController,
   type NpcRigController,
 } from './types3d.ts';
+import { getSharedSurfaceMaps } from './textures3d.ts';
 
 // ---------------------------------------------------------------------------
 // Module-level reusable scratch colors (zero per-frame allocations)
@@ -38,6 +39,107 @@ function cachedGeo<T extends THREE.BufferGeometry>(key: string, factory: () => T
   const created = factory();
   _geoCache.set(key, created);
   return created;
+}
+
+/**
+ * Smooth sculpted LatheGeometry anatomical armor cuirass / torso (16 radial segments).
+ * Replaces rigid 8-sided cylinder torsos with tapered waist, flared ribcage & chest curve.
+ */
+function createSculptedTorsoGeo(
+  key: string,
+  hipR: number,
+  waistR: number,
+  chestR: number,
+  shoulderR: number,
+  height: number,
+): THREE.BufferGeometry {
+  return cachedGeo(`lathe_torso_${key}`, () => {
+    const h = height;
+    const pts = [
+      new THREE.Vector2(hipR * 0.65, -h * 0.5),
+      new THREE.Vector2(hipR, -h * 0.44),
+      new THREE.Vector2(waistR, -h * 0.16),
+      new THREE.Vector2(chestR, h * 0.22),
+      new THREE.Vector2(shoulderR, h * 0.43),
+      new THREE.Vector2(shoulderR * 0.68, h * 0.5),
+    ];
+    return new THREE.LatheGeometry(pts, 16);
+  });
+}
+
+/**
+ * Smooth sculpted LatheGeometry flared medieval robe / skirt with gentle bell drape.
+ */
+function createSculptedRobeGeo(
+  key: string,
+  waistR: number,
+  midR: number,
+  hemR: number,
+  height: number,
+): THREE.BufferGeometry {
+  return cachedGeo(`lathe_robe_${key}`, () => {
+    const h = height;
+    const pts = [
+      new THREE.Vector2(hemR * 1.04, -h * 0.5),
+      new THREE.Vector2(hemR, -h * 0.42),
+      new THREE.Vector2(midR * 1.02, -h * 0.12),
+      new THREE.Vector2(midR * 0.88, h * 0.22),
+      new THREE.Vector2(waistR, h * 0.5),
+    ];
+    return new THREE.LatheGeometry(pts, 18);
+  });
+}
+
+/**
+ * Contoured LatheGeometry alchemical glass potion flask with bulb, narrow neck & lip.
+ */
+function createSculptedFlaskGeo(scale = 1): THREE.BufferGeometry {
+  return cachedGeo(`lathe_flask_${scale.toFixed(2)}`, () => {
+    const s = scale;
+    const pts = [
+      new THREE.Vector2(0.01 * s, 0),
+      new THREE.Vector2(0.11 * s, 0.01 * s),
+      new THREE.Vector2(0.145 * s, 0.08 * s),
+      new THREE.Vector2(0.125 * s, 0.16 * s),
+      new THREE.Vector2(0.048 * s, 0.22 * s),
+      new THREE.Vector2(0.044 * s, 0.28 * s),
+      new THREE.Vector2(0.068 * s, 0.30 * s),
+      new THREE.Vector2(0.050 * s, 0.31 * s),
+    ];
+    return new THREE.LatheGeometry(pts, 14);
+  });
+}
+
+/**
+ * True beveled medieval blacksmith anvil profile (stepped foot, waisted body, sweeping horn).
+ */
+function createSculptedAnvilGeo(): THREE.BufferGeometry {
+  return cachedGeo('sculpted_anvil_v6', () => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.34, 0.0);
+    shape.lineTo(0.32, 0.0);
+    shape.lineTo(0.28, 0.10);
+    shape.quadraticCurveTo(0.16, 0.16, 0.18, 0.28);
+    shape.lineTo(0.36, 0.34);
+    shape.quadraticCurveTo(0.62, 0.42, 0.68, 0.46); // curved tapered horn
+    shape.lineTo(0.36, 0.50);
+    shape.lineTo(-0.36, 0.50); // flat forging face
+    shape.lineTo(-0.42, 0.42);
+    shape.lineTo(-0.24, 0.32);
+    shape.quadraticCurveTo(-0.18, 0.18, -0.30, 0.10);
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.30,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.022,
+      bevelSegments: 2,
+    });
+    geo.translate(0, 0, -0.15);
+    geo.computeVertexNormals();
+    return geo;
+  });
 }
 
 /**
@@ -408,14 +510,44 @@ class RigBuilder {
       flatShading?: boolean;
       side?: THREE.Side;
       trackHit?: boolean;
+      surface?: 'metal' | 'cloth' | 'stone' | 'wood' | 'organic' | 'none';
     } = {},
   ): THREE.MeshStandardMaterial {
+    const metalness = opts.metalness ?? 0.15;
+    const roughness = opts.roughness ?? 0.55;
+    const emissiveIntensity = opts.emissiveIntensity ?? 0;
+
+    let bumpMap: THREE.Texture | null = null;
+    let bumpScale = 0.018;
+    if (opts.surface !== 'none' && emissiveIntensity < 1.2 && !opts.transparent) {
+      const maps = getSharedSurfaceMaps();
+      if (opts.surface) {
+        bumpMap = maps[opts.surface];
+        bumpScale = opts.surface === 'stone' ? 0.036 : opts.surface === 'wood' ? 0.028 : 0.02;
+      } else if (metalness >= 0.55) {
+        bumpMap = maps.metal;
+        bumpScale = 0.018;
+      } else if (opts.flatShading) {
+        bumpMap = maps.stone;
+        bumpScale = 0.034;
+      } else if (roughness >= 0.72) {
+        bumpMap = maps.cloth;
+        bumpScale = 0.016;
+      } else {
+        bumpMap = maps.organic;
+        bumpScale = 0.014;
+      }
+    }
+
     const m = new THREE.MeshStandardMaterial({
       color: new THREE.Color(color),
-      roughness: opts.roughness ?? 0.55,
-      metalness: opts.metalness ?? 0.15,
+      roughness,
+      metalness,
+      bumpMap,
+      bumpScale,
+      envMapIntensity: metalness >= 0.5 ? 1.45 : 0.92,
       emissive: opts.emissive !== undefined ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
-      emissiveIntensity: opts.emissiveIntensity ?? 0,
+      emissiveIntensity,
       transparent: opts.transparent ?? false,
       opacity: opts.opacity ?? 1,
       flatShading: opts.flatShading ?? false,
@@ -889,11 +1021,11 @@ interface HeroExtras {
 function buildWarriorHero(): { rig: AnimatedRig; extras: HeroExtras } {
   const rb = new RigBuilder();
 
-  const darkSteel = rb.mat(0x363d4d, { metalness: 0.84, roughness: 0.30 });
-  const brightSteel = rb.mat(0x7c889c, { metalness: 0.90, roughness: 0.25 });
-  const bronzeTrim = rb.mat(0xc99344, { metalness: 0.88, roughness: 0.26 });
-  const darkLeather = rb.mat(0x2d221c, { metalness: 0.10, roughness: 0.84 });
-  const crimsonCloth = rb.mat(0x8e191e, { metalness: 0.08, roughness: 0.82, side: THREE.DoubleSide });
+  const darkSteel = rb.mat(0x4f5c73, { metalness: 0.86, roughness: 0.28, surface: 'metal' });
+  const brightSteel = rb.mat(0xa8b6cc, { metalness: 0.92, roughness: 0.22, surface: 'metal' });
+  const bronzeTrim = rb.mat(0xe6b454, { metalness: 0.90, roughness: 0.22, surface: 'metal' });
+  const darkLeather = rb.mat(0x3e2d24, { metalness: 0.10, roughness: 0.82, surface: 'cloth' });
+  const crimsonCloth = rb.mat(0xa61d24, { metalness: 0.08, roughness: 0.78, side: THREE.DoubleSide, surface: 'cloth' });
   const visorGlow = rb.mat(0xff9c2b, {
     emissive: 0xff7b14,
     emissiveIntensity: 2.4,
@@ -936,9 +1068,9 @@ function buildWarriorHero(): { rig: AnimatedRig; extras: HeroExtras } {
   rb.body.add(rb.mesh(tassetGeo, darkSteel, [0.36, 0.88, 0], [0, 0, 0.22]));
   rb.body.add(rb.mesh(tassetGeo, darkSteel, [-0.36, 0.88, 0], [0, 0, -0.22]));
 
-  // Broad Layered V-Shaped Breastplate with Sculpted Rib Plates & Gold War-Emblem
-  const chestGeo = cachedGeo('w_chest', () => new THREE.CylinderGeometry(0.46, 0.31, 0.68, 8));
-  rb.body.add(rb.mesh(chestGeo, darkSteel, [0, 1.48, 0], [0, Math.PI / 8, 0], [1.14, 1, 0.80]));
+  // Broad Layered V-Shaped Sculpted Gothic Cuirass with Fluted Ribs & Gold War-Emblem
+  const chestGeo = createSculptedTorsoGeo('w_cuirass_v6', 0.31, 0.27, 0.45, 0.49, 0.72);
+  rb.body.add(rb.mesh(chestGeo, darkSteel, [0, 1.48, 0], undefined, [1.12, 1, 0.82]));
 
   // Front sculpted pectoral plates + metallic rib ridges
   const pecGeo = cachedGeo('w_pec', () => new THREE.BoxGeometry(0.34, 0.30, 0.17));
@@ -1232,21 +1364,21 @@ function buildMageHero(): { rig: AnimatedRig; extras: HeroExtras } {
   rightLeg.position.set(-0.16, 0.92, 0);
   rb.body.add(rightLeg);
 
-  // Layered Arcane Battle-Robe Skirt with Glowing Arcane-Gold Hem Contrast
-  const skirtGeo = cachedGeo('m_skirt', () => new THREE.CylinderGeometry(0.26, 0.52, 0.92, 10, 1, true));
+  // Layered Arcane Battle-Robe Skirt (Sculpted Fluted Bell Drape)
+  const skirtGeo = createSculptedRobeGeo('m_skirt_v6', 0.25, 0.40, 0.56, 0.94);
   rb.body.add(rb.mesh(skirtGeo, sapphireRobe, [0, 0.56, 0]));
-  const skirtTrimGeo = cachedGeo('m_skirt_trim', () => new THREE.TorusGeometry(0.51, 0.038, 6, 18));
+  const skirtTrimGeo = cachedGeo('m_skirt_trim', () => new THREE.TorusGeometry(0.55, 0.038, 8, 22));
   rb.body.add(rb.mesh(skirtTrimGeo, goldTrim, [0, 0.12, 0], [Math.PI * 0.5, 0, 0]));
-  rb.body.add(rb.mesh(cachedGeo('m_skirt_glow', () => new THREE.TorusGeometry(0.48, 0.018, 6, 18)), arcaneBlue, [0, 0.18, 0], [Math.PI * 0.5, 0, 0], undefined, false));
+  rb.body.add(rb.mesh(cachedGeo('m_skirt_glow', () => new THREE.TorusGeometry(0.51, 0.018, 8, 22)), arcaneBlue, [0, 0.18, 0], [Math.PI * 0.5, 0, 0], undefined, false));
 
   // Gold-embroidered Front Stole & Belt Sash
   const stoleGeo = cachedGeo('m_stole', () => createCapeGeo(0.22, 0.28, 0.86));
   rb.body.add(rb.mesh(stoleGeo, goldTrim, [0, 1.02, 0.26], [-0.14, 0, 0]));
-  rb.body.add(rb.mesh(cachedGeo('m_sash', () => new THREE.TorusGeometry(0.27, 0.065, 7, 14)), goldTrim, [0, 1.04, 0], [Math.PI * 0.5, 0, 0]));
+  rb.body.add(rb.mesh(cachedGeo('m_sash', () => new THREE.TorusGeometry(0.27, 0.065, 8, 18)), goldTrim, [0, 1.04, 0], [Math.PI * 0.5, 0, 0]));
 
-  // Regal Tunic Torso
-  const torsoGeo = cachedGeo('m_torso', () => new THREE.CylinderGeometry(0.35, 0.25, 0.72, 9));
-  rb.body.add(rb.mesh(torsoGeo, sapphireRobe, [0, 1.42, 0], undefined, [1.05, 1, 0.78]));
+  // Regal Sculpted Tunic Torso
+  const torsoGeo = createSculptedTorsoGeo('m_torso_v6', 0.26, 0.23, 0.35, 0.39, 0.72);
+  rb.body.add(rb.mesh(torsoGeo, sapphireRobe, [0, 1.42, 0], undefined, [1.05, 1, 0.80]));
   // Ornate gilded V-chest overlay + glowing sternum mana crystal
   rb.body.add(rb.mesh(cachedGeo('m_vtrim', () => new THREE.ConeGeometry(0.28, 0.52, 4)), goldTrim, [0, 1.48, 0.21], [Math.PI, Math.PI * 0.25, 0], [1, 1, 0.25]));
   rb.body.add(rb.mesh(cachedGeo('m_brooch', () => new THREE.OctahedronGeometry(0.095, 0)), arcaneBlue, [0, 1.56, 0.28], undefined, [0.9, 1.25, 0.55]));
@@ -1479,11 +1611,11 @@ function buildSummonerHero(): { rig: AnimatedRig; extras: HeroExtras } {
   rightLeg.position.set(-0.17, 0.94, 0);
   rb.body.add(rightLeg);
 
-  // Layered Obsidian-Violet & Emerald-Trimmed Priest Robe Skirt
-  const skirtGeo = cachedGeo('s_skirt', () => new THREE.CylinderGeometry(0.26, 0.54, 0.96, 10, 1, true));
+  // Layered Obsidian-Violet & Emerald-Trimmed Sculpted Priest Robe Skirt
+  const skirtGeo = createSculptedRobeGeo('s_skirt_v6', 0.26, 0.42, 0.58, 0.96);
   rb.body.add(rb.mesh(skirtGeo, obsidianViolet, [0, 0.56, 0]));
-  rb.body.add(rb.mesh(cachedGeo('s_hem_gold', () => new THREE.TorusGeometry(0.53, 0.036, 6, 18)), boneGold, [0, 0.10, 0], [Math.PI * 0.5, 0, 0]));
-  rb.body.add(rb.mesh(cachedGeo('s_hem_em', () => new THREE.TorusGeometry(0.50, 0.020, 6, 18)), emeraldSpirit, [0, 0.17, 0], [Math.PI * 0.5, 0, 0], undefined, false));
+  rb.body.add(rb.mesh(cachedGeo('s_hem_gold', () => new THREE.TorusGeometry(0.57, 0.036, 8, 22)), boneGold, [0, 0.10, 0], [Math.PI * 0.5, 0, 0]));
+  rb.body.add(rb.mesh(cachedGeo('s_hem_em', () => new THREE.TorusGeometry(0.53, 0.020, 8, 22)), emeraldSpirit, [0, 0.17, 0], [Math.PI * 0.5, 0, 0], undefined, false));
 
   // Ornate Ritual Belt + Gilded Hanging Talismans & Spirit Seal
   rb.body.add(rb.mesh(cachedGeo('s_sash', () => new THREE.TorusGeometry(0.28, 0.068, 7, 14)), boneGold, [0, 1.04, 0], [Math.PI * 0.5, 0, 0]));
@@ -1496,8 +1628,8 @@ function buildSummonerHero(): { rig: AnimatedRig; extras: HeroExtras } {
   // Glowing emerald rune inlays on front talisman
   rb.body.add(rb.mesh(cachedGeo('s_tal_rune', () => new THREE.BoxGeometry(0.042, 0.30, 0.045)), emeraldSpirit, [0, 0.78, 0.31], [-0.12, 0, 0], undefined, false));
 
-  // Layered Priest Robe Torso + Bone-Gold Rib Collar Crest
-  rb.body.add(rb.mesh(cachedGeo('s_torso', () => new THREE.CylinderGeometry(0.36, 0.25, 0.72, 9)), obsidianViolet, [0, 1.42, 0], undefined, [1.08, 1, 0.80]));
+  // Layered Sculpted Priest Robe Torso + Bone-Gold Rib Collar Crest
+  rb.body.add(rb.mesh(createSculptedTorsoGeo('s_torso_v6', 0.25, 0.23, 0.36, 0.40, 0.72), obsidianViolet, [0, 1.42, 0], undefined, [1.08, 1, 0.80]));
   // Ornate V-stole & glowing soul-pact chest medallion
   rb.body.add(rb.mesh(cachedGeo('s_vtrim', () => new THREE.ConeGeometry(0.30, 0.54, 4)), boneGold, [0, 1.48, 0.22], [Math.PI, Math.PI * 0.25, 0], [1, 1, 0.26]));
   rb.body.add(rb.mesh(cachedGeo('s_chest_orb', () => new THREE.OctahedronGeometry(0.10, 0)), emeraldSpirit, [0, 1.56, 0.30], undefined, [0.92, 1.32, 0.52], false));
@@ -3407,90 +3539,134 @@ export function createEnemyRig(enemy: EnemyEntity): EnemyRigController {
 }
 
 // ---------------------------------------------------------------------------
-// 3. SANCTUARY NPCS (createNpcRig)
+// 3. SANCTUARY NPCS (createNpcRig) — V6 High-Detail Sculpted Dioramas
 // ---------------------------------------------------------------------------
 function buildBlacksmithNpc(): {
   rig: AnimatedRig;
   extraAnim: (time: number, hasClaimable: boolean) => void;
 } {
   const rb = new RigBuilder();
-  const skin = rb.mat(0xd19c78, { roughness: 0.72, metalness: 0.04 });
-  const tunic = rb.mat(0x363230, { roughness: 0.86, metalness: 0.06 });
-  const apron = rb.mat(0x5c341d, { roughness: 0.84, metalness: 0.08 });
-  const darkIron = rb.mat(0x3a3e48, { metalness: 0.86, roughness: 0.34 });
-  const wood = rb.mat(0x5a3a22, { roughness: 0.88, metalness: 0.05 });
-  const beardMat = rb.mat(0x3c2c22, { roughness: 0.92 });
-  const redHot = rb.mat(0xff681a, { emissive: 0xff420a, emissiveIntensity: 2.6, roughness: 0.2 });
+  const skin = rb.mat(0xd59f7a, { roughness: 0.68, metalness: 0.04, surface: 'organic' });
+  const tunic = rb.mat(0x3a322d, { roughness: 0.84, metalness: 0.06, surface: 'cloth' });
+  const apron = rb.mat(0x6b3a1e, { roughness: 0.78, metalness: 0.08, surface: 'cloth' });
+  const forgedIron = rb.mat(0x525c6e, { metalness: 0.88, roughness: 0.30, surface: 'metal' });
+  const brass = rb.mat(0xd9a84a, { metalness: 0.88, roughness: 0.25, surface: 'metal' });
+  const stoneBrick = rb.mat(0x464148, { roughness: 0.90, metalness: 0.06, surface: 'stone' });
+  const wood = rb.mat(0x5d3b22, { roughness: 0.86, metalness: 0.04, surface: 'wood' });
+  const beardMat = rb.mat(0x3f2d21, { roughness: 0.90, surface: 'cloth' });
+  const redHot = rb.mat(0xff7222, { emissive: 0xff480a, emissiveIntensity: 2.8, roughness: 0.18, surface: 'none' });
+  const emberGold = rb.mat(0xffc94d, { emissive: 0xff8c1a, emissiveIntensity: 2.5, roughness: 0.15, surface: 'none' });
 
-  // Sturdy Blacksmith Body
-  const leftLeg = buildArmoredLeg(rb, tunic, tunic, darkIron, apron, 0.88);
-  leftLeg.position.set(0.20, 0.88, 0);
+  // Broad-Stance Sturdy Blacksmith Body (Sculpted Lathe Torso + Riveted Leather Apron)
+  const leftLeg = buildArmoredLeg(rb, tunic, tunic, forgedIron, apron, 0.88);
+  leftLeg.position.set(0.21, 0.88, 0);
   rb.body.add(leftLeg);
-  const rightLeg = buildArmoredLeg(rb, tunic, tunic, darkIron, apron, 0.88);
-  rightLeg.position.set(-0.20, 0.88, 0);
+  const rightLeg = buildArmoredLeg(rb, tunic, tunic, forgedIron, apron, 0.88);
+  rightLeg.position.set(-0.21, 0.88, 0);
   rb.body.add(rightLeg);
 
-  rb.body.add(rb.mesh(cachedGeo('bs_torso', () => new THREE.CylinderGeometry(0.42, 0.34, 0.76, 8)), tunic, [0, 1.34, 0], undefined, [1.1, 1, 0.84]));
-  // Leather Apron
-  rb.body.add(rb.mesh(cachedGeo('bs_apron', () => new THREE.BoxGeometry(0.54, 1.02, 0.10)), apron, [0, 1.12, 0.28]));
+  rb.body.add(rb.mesh(createSculptedTorsoGeo('bs_torso_v6', 0.33, 0.31, 0.43, 0.47, 0.78), tunic, [0, 1.35, 0], undefined, [1.08, 1, 0.86]));
+  // Contoured Draped Blacksmith Leather Apron + Brass Rivet Belt & Shoulder Straps
+  rb.body.add(rb.mesh(cachedGeo('bs_apron_v6', () => createCapeGeo(0.50, 0.62, 1.06)), apron, [0, 1.66, 0.28], [-0.08, 0, 0]));
+  rb.body.add(rb.mesh(cachedGeo('bs_belt_v6', () => new THREE.TorusGeometry(0.35, 0.055, 8, 18)), apron, [0, 1.04, 0], [Math.PI * 0.5, 0, 0], [1.08, 0.90, 1]));
+  rb.body.add(rb.mesh(cachedGeo('bs_buckle_v6', () => new THREE.BoxGeometry(0.14, 0.11, 0.06)), brass, [0, 1.04, 0.33]));
+  // Shoulder leather straps & heavy metal shoulder guard on left forge-arm
+  rb.body.add(rb.mesh(cachedGeo('bs_strap_v6', () => new THREE.TorusGeometry(0.22, 0.032, 6, 14)), apron, [0.18, 1.56, 0.04], [0, Math.PI * 0.5, 0.12]));
+  rb.body.add(rb.mesh(cachedGeo('bs_strap_v6', () => new THREE.TorusGeometry(0.22, 0.032, 6, 14)), apron, [-0.18, 1.56, 0.04], [0, Math.PI * 0.5, -0.12]));
 
-  // Bearded Head
+  // Sculpted Bearded Smith Head (Brow, Nose, Braided Full Beard & Forged Headband)
   const head = new THREE.Group();
-  head.position.set(0, 1.76, 0.02);
-  head.add(rb.mesh(cachedGeo('bs_head', () => new THREE.SphereGeometry(0.19, 10, 8)), skin, [0, 0.20, 0]));
-  head.add(rb.mesh(cachedGeo('bs_beard', () => new THREE.ConeGeometry(0.17, 0.28, 7)), beardMat, [0, 0.05, 0.12], [Math.PI, 0, 0]));
-  head.add(rb.mesh(cachedGeo('bs_hair', () => new THREE.SphereGeometry(0.20, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.55)), beardMat, [0, 0.24, -0.02]));
+  head.position.set(0, 1.78, 0.03);
+  head.add(rb.mesh(cachedGeo('bs_head_v6', () => new THREE.SphereGeometry(0.20, 14, 12)), skin, [0, 0.21, 0], undefined, [0.96, 1.06, 0.98]));
+  head.add(rb.mesh(cachedGeo('bs_nose_v6', () => new THREE.ConeGeometry(0.038, 0.09, 6)), skin, [0, 0.19, 0.20], [Math.PI * 0.42, 0, 0]));
+  head.add(rb.mesh(cachedGeo('bs_brow_v6', () => new THREE.BoxGeometry(0.24, 0.042, 0.08)), beardMat, [0, 0.25, 0.16]));
+  head.add(rb.mesh(cachedGeo('bs_mustache_v6', () => new THREE.TorusGeometry(0.09, 0.032, 6, 10, Math.PI)), beardMat, [0, 0.12, 0.17], [0.2, 0, 0]));
+  head.add(rb.mesh(cachedGeo('bs_beard_v6', () => createSculptedRobeGeo('bs_beard', 0.16, 0.14, 0.04, 0.30)), beardMat, [0, 0.02, 0.12], [Math.PI, 0, 0]));
+  head.add(rb.mesh(cachedGeo('bs_hair_v6', () => new THREE.SphereGeometry(0.212, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)), beardMat, [0, 0.24, -0.02]));
+  head.add(rb.mesh(cachedGeo('bs_band_v6', () => new THREE.TorusGeometry(0.205, 0.024, 6, 16)), brass, [0, 0.28, 0], [Math.PI * 0.5, 0, 0]));
   rb.body.add(head);
 
-  // Muscular Arms + Heavy Forge Hammer
-  const armGeo = cachedGeo('bs_arm', () => new THREE.CylinderGeometry(0.125, 0.105, 0.58, 8));
+  // Articulated Muscular Arms with Leather Bracers + Heavy Beveled Forge Hammer & Tongs
+  const upperArmGeo = cachedGeo('bs_uarm_v6', () => new THREE.CylinderGeometry(0.13, 0.11, 0.36, 10));
+  const forearmGeo = cachedGeo('bs_farm_v6', () => new THREE.CylinderGeometry(0.105, 0.09, 0.34, 10));
+  const bracerGeo = cachedGeo('bs_bracer_v6', () => new THREE.CylinderGeometry(0.115, 0.10, 0.20, 10));
+  const fistGeo = cachedGeo('bs_fist_v6', () => new THREE.SphereGeometry(0.088, 10, 8));
+
   const leftArm = new THREE.Group();
-  leftArm.position.set(0.46, 1.62, 0);
-  leftArm.add(rb.mesh(armGeo, skin, [0.04, -0.28, 0.06], [-0.35, 0, 0.14]));
+  leftArm.position.set(0.47, 1.64, 0);
+  leftArm.add(buildSpikedPauldron(rb, forgedIron, brass, brass, 1, 0.72, false));
+  leftArm.add(rb.mesh(upperArmGeo, skin, [0.05, -0.18, 0.04], [-0.25, 0, 0.14]));
+  leftArm.add(rb.mesh(forearmGeo, skin, [0.07, -0.44, 0.15], [-0.72, 0, 0.06]));
+  leftArm.add(rb.mesh(bracerGeo, apron, [0.07, -0.46, 0.17], [-0.72, 0, 0.06]));
+  leftArm.add(rb.mesh(fistGeo, skin, [0.06, -0.56, 0.28]));
+  // Iron smith tongs in left hand
+  leftArm.add(rb.mesh(cachedGeo('bs_tongs_v6', () => new THREE.CylinderGeometry(0.022, 0.028, 0.56, 6)), forgedIron, [0.06, -0.56, 0.48], [Math.PI * 0.48, 0, 0]));
   rb.body.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(-0.46, 1.62, 0);
-  rightArm.add(rb.mesh(armGeo, skin, [-0.04, -0.28, 0.06], [-0.35, 0, -0.14]));
+  rightArm.position.set(-0.47, 1.64, 0);
+  rightArm.add(rb.mesh(upperArmGeo, skin, [-0.05, -0.18, 0.04], [-0.28, 0, -0.14]));
+  rightArm.add(rb.mesh(forearmGeo, skin, [-0.06, -0.44, 0.16], [-0.78, 0, -0.06]));
+  rightArm.add(rb.mesh(bracerGeo, apron, [-0.06, -0.46, 0.18], [-0.78, 0, -0.06]));
+  rightArm.add(rb.mesh(fistGeo, skin, [-0.06, -0.56, 0.30]));
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(-0.08, -0.56, 0.18);
-  weaponPivot.rotation.set(Math.PI * 0.45, 0, 0);
-  weaponPivot.add(rb.mesh(cachedGeo('bs_hhaft', () => new THREE.CylinderGeometry(0.036, 0.04, 0.68, 6)), wood, [0, 0.24, 0]));
-  weaponPivot.add(rb.mesh(cachedGeo('bs_hhead', () => new THREE.BoxGeometry(0.18, 0.20, 0.34)), darkIron, [0, 0.58, 0]));
+  weaponPivot.position.set(-0.06, -0.56, 0.32);
+  weaponPivot.rotation.set(Math.PI * 0.46, 0, 0);
+  weaponPivot.add(rb.mesh(cachedGeo('bs_hhaft_v6', () => new THREE.CylinderGeometry(0.036, 0.044, 0.74, 8)), wood, [0, 0.26, 0]));
+  weaponPivot.add(rb.mesh(cachedGeo('bs_hhead_v6', () => new THREE.CylinderGeometry(0.11, 0.11, 0.38, 8)), forgedIron, [0, 0.62, 0], [Math.PI * 0.5, 0, 0]));
+  weaponPivot.add(rb.mesh(cachedGeo('bs_hband_v6', () => new THREE.TorusGeometry(0.112, 0.022, 6, 12)), brass, [0, 0.62, 0]));
   rightArm.add(weaponPivot);
   rb.body.add(rightArm);
 
-  // Prop 1: 3D Glowing Red-Hot Forge Anvil right beside him!
+  // Diorama Prop 1: Sculpted Medieval Horned Anvil on Iron-Banded Oak Stump + Glowing Sword Blank!
   const anvilGroup = new THREE.Group();
-  anvilGroup.position.set(1.06, 0, 0.30);
-  anvilGroup.add(rb.mesh(cachedGeo('bs_stump', () => new THREE.CylinderGeometry(0.36, 0.42, 0.56, 9)), wood, [0, 0.28, 0]));
-  anvilGroup.add(rb.mesh(cachedGeo('bs_anvil_base', () => new THREE.BoxGeometry(0.48, 0.22, 0.32)), darkIron, [0, 0.66, 0]));
-  anvilGroup.add(rb.mesh(cachedGeo('bs_anvil_top', () => new THREE.BoxGeometry(0.76, 0.18, 0.36)), darkIron, [0, 0.84, 0]));
-  anvilGroup.add(rb.mesh(cachedGeo('bs_anvil_horn', () => new THREE.ConeGeometry(0.14, 0.42, 6)), darkIron, [0.54, 0.84, 0], [0, 0, -Math.PI * 0.5]));
-  // Red-hot glowing forged ingot/blade on anvil!
-  anvilGroup.add(rb.mesh(cachedGeo('bs_ingot', () => new THREE.BoxGeometry(0.48, 0.05, 0.12)), redHot, [0, 0.96, 0], [0, 0.2, 0], undefined, false));
+  anvilGroup.position.set(1.08, 0, 0.28);
+  anvilGroup.add(rb.mesh(cachedGeo('bs_stump_v6', () => new THREE.CylinderGeometry(0.40, 0.48, 0.58, 12)), wood, [0, 0.29, 0]));
+  anvilGroup.add(rb.mesh(cachedGeo('bs_stump_ring', () => new THREE.TorusGeometry(0.43, 0.028, 6, 18)), forgedIron, [0, 0.46, 0], [Math.PI * 0.5, 0, 0]));
+  anvilGroup.add(rb.mesh(cachedGeo('bs_stump_ring2', () => new THREE.TorusGeometry(0.46, 0.028, 6, 18)), forgedIron, [0, 0.16, 0], [Math.PI * 0.5, 0, 0]));
+  anvilGroup.add(rb.mesh(createSculptedAnvilGeo(), forgedIron, [0, 0.58, 0], [0, -0.35, 0]));
+  // Red-hot glowing half-forged runeblade resting on anvil face!
+  anvilGroup.add(rb.mesh(createSwordBladeGeo(0.76, 0.13, 0.03), redHot, [-0.14, 1.11, 0.04], [Math.PI * 0.5, 0.12, -1.2], undefined, false));
   rb.root.add(anvilGroup);
 
-  // Prop 2: Burning Hearth Brazier
-  const brazier = new THREE.Group();
-  brazier.position.set(-1.08, 0, -0.18);
-  brazier.add(rb.mesh(cachedGeo('bs_brz_ped', () => new THREE.CylinderGeometry(0.28, 0.42, 0.72, 8)), darkIron, [0, 0.36, 0]));
-  brazier.add(rb.mesh(cachedGeo('bs_brz_bowl', () => new THREE.CylinderGeometry(0.48, 0.28, 0.26, 8)), darkIron, [0, 0.82, 0]));
-  brazier.add(rb.mesh(cachedGeo('bs_coals', () => new THREE.DodecahedronGeometry(0.32, 0)), redHot, [0, 0.94, 0], undefined, [1.15, 0.48, 1.15], false));
-  const flame = rb.mesh(cachedGeo('bs_flame', () => new THREE.ConeGeometry(0.22, 0.56, 6)), redHot, [0, 1.24, 0], undefined, undefined, false);
-  brazier.add(flame);
-  rb.root.add(brazier);
+  // Diorama Prop 2: Arched Stone Forge Hearth with Glowing Coal Bed & Chimney Hood!
+  const hearth = new THREE.Group();
+  hearth.position.set(-1.18, 0, -0.26);
+  hearth.rotation.y = 0.42;
+  hearth.add(rb.mesh(cachedGeo('bs_h_base', () => new THREE.BoxGeometry(1.16, 0.88, 0.92)), stoneBrick, [0, 0.44, 0]));
+  hearth.add(rb.mesh(cachedGeo('bs_h_lip', () => new THREE.BoxGeometry(1.26, 0.12, 1.02)), forgedIron, [0, 0.90, 0]));
+  // Back chimney pillars & hooded flue
+  hearth.add(rb.mesh(cachedGeo('bs_h_pil', () => new THREE.BoxGeometry(0.22, 1.05, 0.24)), stoneBrick, [-0.46, 1.44, -0.28]));
+  hearth.add(rb.mesh(cachedGeo('bs_h_pil', () => new THREE.BoxGeometry(0.22, 1.05, 0.24)), stoneBrick, [0.46, 1.44, -0.28]));
+  hearth.add(rb.mesh(cachedGeo('bs_h_back', () => new THREE.BoxGeometry(1.04, 1.05, 0.16)), stoneBrick, [0, 1.44, -0.36]));
+  hearth.add(rb.mesh(cachedGeo('bs_h_hood', () => new THREE.CylinderGeometry(0.32, 0.78, 0.76, 4)), forgedIron, [0, 2.30, -0.10], [0, Math.PI * 0.25, 0]));
+  hearth.add(rb.mesh(cachedGeo('bs_coals_v6', () => new THREE.DodecahedronGeometry(0.42, 1)), redHot, [0, 1.02, 0.04], undefined, [1.22, 0.42, 0.95], false));
+  const flame = rb.mesh(cachedGeo('bs_flame_v6', () => new THREE.ConeGeometry(0.26, 0.68, 8)), emberGold, [0, 1.36, 0.04], undefined, undefined, false);
+  hearth.add(flame);
+  rb.root.add(hearth);
 
-  const rig = rb.finalize(2.16, { head, leftArm, rightArm, leftLeg, rightLeg, weaponPivot });
+  // Diorama Prop 3: Wooden Weapon Rack with Forged Swords behind Blacksmith
+  const rack = new THREE.Group();
+  rack.position.set(0.05, 0, -1.02);
+  rack.add(rb.mesh(cachedGeo('bs_rpost', () => new THREE.CylinderGeometry(0.055, 0.065, 1.32, 8)), wood, [-0.52, 0.66, 0]));
+  rack.add(rb.mesh(cachedGeo('bs_rpost', () => new THREE.CylinderGeometry(0.055, 0.065, 1.32, 8)), wood, [0.52, 0.66, 0]));
+  rack.add(rb.mesh(cachedGeo('bs_rbar', () => new THREE.BoxGeometry(1.16, 0.09, 0.10)), wood, [0, 1.12, 0]));
+  rack.add(rb.mesh(cachedGeo('bs_rbar', () => new THREE.BoxGeometry(1.16, 0.09, 0.10)), wood, [0, 0.42, 0]));
+  for (let i = -1; i <= 1; i++) {
+    rack.add(rb.mesh(createSwordBladeGeo(0.95, 0.14, 0.028), forgedIron, [i * 0.30, 0.45, 0.08], [0.18, 0, 0]));
+    rack.add(rb.mesh(cachedGeo('bs_rguard', () => new THREE.BoxGeometry(0.26, 0.05, 0.06)), brass, [i * 0.30, 0.44, 0.08], [0.18, 0, 0]));
+  }
+  rb.root.add(rack);
+
+  const rig = rb.finalize(2.22, { head, leftArm, rightArm, leftLeg, rightLeg, weaponPivot });
   return {
     rig,
     extraAnim(time: number): void {
       rig.body.position.y = Math.sin(time * 2.2) * 0.02;
-      // Rhythmic smith hammer tap gesture
-      rightArm.rotation.x = -0.35 + Math.sin(time * 2.8) * 0.28;
-      leftArm.rotation.x = -0.22 + Math.cos(time * 2.8) * 0.10;
-      flame.scale.set(0.9 + 0.18 * Math.sin(time * 11), 0.85 + 0.32 * Math.cos(time * 9), 0.9 + 0.18 * Math.sin(time * 11));
-      redHot.emissiveIntensity = 2.2 + 0.6 * Math.sin(time * 7.5);
+      rightArm.rotation.x = -0.32 + Math.sin(time * 3.0) * 0.34;
+      leftArm.rotation.x = -0.20 + Math.cos(time * 3.0) * 0.08;
+      flame.scale.set(0.88 + 0.18 * Math.sin(time * 11), 0.84 + 0.34 * Math.cos(time * 9.5), 0.88 + 0.18 * Math.sin(time * 11));
+      redHot.emissiveIntensity = 2.4 + 0.65 * Math.sin(time * 7.5);
     },
   };
 }
@@ -3500,74 +3676,113 @@ function buildMerchantNpc(): {
   extraAnim: (time: number, hasClaimable: boolean) => void;
 } {
   const rb = new RigBuilder();
-  const robeBlue = rb.mat(0x1f5682, { roughness: 0.78, metalness: 0.12, side: THREE.DoubleSide });
-  const shawlGold = rb.mat(0xdab254, { metalness: 0.84, roughness: 0.28 });
-  const wood = rb.mat(0x523420, { roughness: 0.84, metalness: 0.06 });
-  const sapphireGlow = rb.mat(0x4dd8ff, { emissive: 0x26b2ff, emissiveIntensity: 2.4, roughness: 0.12 });
-  const rubyPotion = rb.mat(0xff3852, { emissive: 0xe61c38, emissiveIntensity: 1.9, roughness: 0.15 });
+  const robeBlue = rb.mat(0x1f558c, { roughness: 0.74, metalness: 0.14, side: THREE.DoubleSide, surface: 'cloth' });
+  const deepIndigo = rb.mat(0x122a4e, { roughness: 0.82, metalness: 0.10, side: THREE.DoubleSide, surface: 'cloth' });
+  const shawlGold = rb.mat(0xe6be5c, { metalness: 0.90, roughness: 0.22, surface: 'metal' });
+  const darkWood = rb.mat(0x523420, { roughness: 0.84, metalness: 0.05, surface: 'wood' });
+  const parchment = rb.mat(0xe8d7b4, { roughness: 0.86, surface: 'cloth' });
+  const cork = rb.mat(0x9a7048, { roughness: 0.92, surface: 'wood' });
+  const sapphireGlow = rb.mat(0x4dd8ff, { emissive: 0x24b4ff, emissiveIntensity: 2.5, roughness: 0.12, surface: 'none' });
+  const rubyPotion = rb.mat(0xff3b58, { emissive: 0xe61c38, emissiveIntensity: 2.2, roughness: 0.14, surface: 'none' });
+  const emeraldElixir = rb.mat(0x40f09e, { emissive: 0x16c776, emissiveIntensity: 2.1, roughness: 0.14, surface: 'none' });
 
-  // Flowing Robed Apothecary Silhouette
-  rb.body.add(rb.mesh(cachedGeo('mr_skirt', () => new THREE.CylinderGeometry(0.24, 0.48, 1.05, 10)), robeBlue, [0, 0.525, 0]));
-  rb.body.add(rb.mesh(cachedGeo('mr_torso', () => new THREE.CylinderGeometry(0.32, 0.24, 0.68, 9)), robeBlue, [0, 1.38, 0]));
-  rb.body.add(rb.mesh(cachedGeo('mr_shawl', () => new THREE.CylinderGeometry(0.36, 0.44, 0.24, 9)), shawlGold, [0, 1.62, 0]));
+  // Sculpted LatheGeometry Layered Apothecary Robe + Golden Embroidered Mantle
+  rb.body.add(rb.mesh(createSculptedRobeGeo('mr_skirt_v6', 0.24, 0.38, 0.54, 1.06), robeBlue, [0, 0.54, 0]));
+  rb.body.add(rb.mesh(cachedGeo('mr_hem_v6', () => new THREE.TorusGeometry(0.53, 0.034, 8, 22)), shawlGold, [0, 0.06, 0], [Math.PI * 0.5, 0, 0]));
+  rb.body.add(rb.mesh(createSculptedTorsoGeo('mr_torso_v6', 0.25, 0.22, 0.34, 0.38, 0.70), deepIndigo, [0, 1.38, 0]));
+  rb.body.add(rb.mesh(cachedGeo('mr_stole_v6', () => createCapeGeo(0.22, 0.26, 0.96)), shawlGold, [0, 1.62, 0.24], [-0.14, 0, 0]));
+  // Draped Layered Shoulder Capelet + Gilded Clasp
+  rb.body.add(rb.mesh(createSculptedRobeGeo('mr_mantle_v6', 0.22, 0.40, 0.52, 0.36), robeBlue, [0, 1.58, 0]));
+  rb.body.add(rb.mesh(cachedGeo('mr_clasp_v6', () => new THREE.OctahedronGeometry(0.085, 0)), sapphireGlow, [0, 1.64, 0.30], undefined, [1.0, 1.25, 0.5], false));
 
+  // Sculpted Hooded Mystic Head with Gilded Rim & Glowing Eyes
   const head = new THREE.Group();
   head.position.set(0, 1.76, 0.02);
-  head.add(rb.mesh(cachedGeo('mr_hood', () => new THREE.SphereGeometry(0.21, 10, 8)), robeBlue, [0, 0.19, -0.02], undefined, [1, 1.08, 1.12]));
-  const eyeGeo = cachedGeo('mr_eye', () => new THREE.SphereGeometry(0.03, 6, 6));
+  const shadowFace = rb.mat(0x0b1020, { roughness: 0.95, surface: 'none' });
+  head.add(rb.mesh(cachedGeo('mr_face_v6', () => new THREE.SphereGeometry(0.16, 12, 10)), shadowFace, [0, 0.18, 0.02]));
+  head.add(rb.mesh(cachedGeo('mr_hood_v6', () => new THREE.ConeGeometry(0.27, 0.48, 10)), robeBlue, [0, 0.30, -0.02], [-0.28, 0, 0], [1.04, 1.0, 1.15]));
+  head.add(rb.mesh(cachedGeo('mr_hood_trim', () => new THREE.TorusGeometry(0.20, 0.026, 8, 16, Math.PI * 1.2)), shawlGold, [0, 0.22, 0.07], [0.22, 0, -0.2]));
+  const eyeGeo = cachedGeo('mr_eye_v6', () => new THREE.SphereGeometry(0.030, 8, 8));
   head.add(rb.mesh(eyeGeo, sapphireGlow, [0.062, 0.19, 0.175], undefined, undefined, false));
   head.add(rb.mesh(eyeGeo, sapphireGlow, [-0.062, 0.19, 0.175], undefined, undefined, false));
   rb.body.add(head);
 
-  // Arms + Glowing Sapphire Staff
-  const slvGeo = cachedGeo('mr_slv', () => new THREE.CylinderGeometry(0.088, 0.14, 0.52, 8));
+  // Bell-Sleeved Arms + Ornate Astrolabe Apothecary Staff
+  const slvGeo = cachedGeo('mr_slv_v6', () => createSculptedRobeGeo('mr_slv', 0.09, 0.13, 0.17, 0.54));
   const leftArm = new THREE.Group();
-  leftArm.position.set(0.36, 1.60, 0);
-  leftArm.add(rb.mesh(slvGeo, robeBlue, [0.04, -0.28, 0.05], [-0.28, 0, 0.12]));
+  leftArm.position.set(0.38, 1.60, 0);
+  leftArm.add(rb.mesh(slvGeo, robeBlue, [0.04, -0.28, 0.06], [-0.36, 0, 0.14]));
+  // Holding glowing ruby elixir flask in left hand!
+  leftArm.add(rb.mesh(createSculptedFlaskGeo(0.75), rubyPotion, [0.06, -0.52, 0.24], undefined, undefined, false));
   rb.body.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(-0.36, 1.60, 0);
-  rightArm.add(rb.mesh(slvGeo, robeBlue, [-0.04, -0.28, 0.05], [-0.28, 0, -0.12]));
+  rightArm.position.set(-0.38, 1.60, 0);
+  rightArm.add(rb.mesh(slvGeo, robeBlue, [-0.04, -0.28, 0.06], [-0.28, 0, -0.14]));
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(-0.08, -0.54, 0.14);
-  weaponPivot.add(rb.mesh(cachedGeo('mr_staff', () => new THREE.CylinderGeometry(0.034, 0.04, 1.88, 7)), shawlGold, [0, 0.35, 0]));
-  const staffOrb = rb.mesh(cachedGeo('mr_sorb', () => new THREE.OctahedronGeometry(0.16, 0)), sapphireGlow, [0, 1.38, 0], undefined, undefined, false);
+  weaponPivot.position.set(-0.08, -0.54, 0.16);
+  const staffCurve = cachedGeo('mr_staff_v6', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(0, -0.58, 0), new THREE.Vector3(0.02, 0.45, 0), new THREE.Vector3(-0.04, 1.15, 0.04), new THREE.Vector3(0.04, 1.44, 0)],
+      0.042,
+      0.028,
+      14,
+      8,
+    ),
+  );
+  weaponPivot.add(rb.mesh(staffCurve, shawlGold));
+  const staffOrb = new THREE.Group();
+  staffOrb.position.set(0.02, 1.50, 0);
+  staffOrb.add(rb.mesh(cachedGeo('mr_sorb_v6', () => new THREE.OctahedronGeometry(0.16, 1)), sapphireGlow, undefined, undefined, undefined, false));
+  staffOrb.add(rb.mesh(cachedGeo('mr_sring_v6', () => new THREE.TorusGeometry(0.24, 0.022, 8, 18)), shawlGold, undefined, [0.5, 0.3, 0]));
   weaponPivot.add(staffOrb);
   rightArm.add(weaponPivot);
   rb.body.add(rightArm);
 
-  // Prop 1: Potion Stand with Glowing Red/Blue Flasks
+  // Diorama Prop 1: Ornate Apothecary Counter with Awning Canopy & Contoured Lathe Glass Flasks!
   const stand = new THREE.Group();
-  stand.position.set(1.06, 0, 0.22);
-  stand.add(rb.mesh(cachedGeo('mr_table', () => new THREE.BoxGeometry(0.92, 0.10, 0.54)), wood, [0, 0.78, 0]));
-  const legGeo = cachedGeo('mr_tleg', () => new THREE.BoxGeometry(0.09, 0.78, 0.09));
-  stand.add(rb.mesh(legGeo, wood, [0.38, 0.39, 0.20]));
-  stand.add(rb.mesh(legGeo, wood, [-0.38, 0.39, 0.20]));
-  stand.add(rb.mesh(legGeo, wood, [0.38, 0.39, -0.20]));
-  stand.add(rb.mesh(legGeo, wood, [-0.38, 0.39, -0.20]));
-  const flaskGeo = cachedGeo('mr_flask', () => new THREE.SphereGeometry(0.11, 8, 7));
-  stand.add(rb.mesh(flaskGeo, rubyPotion, [-0.26, 0.94, 0.06], undefined, undefined, false));
-  stand.add(rb.mesh(flaskGeo, rubyPotion, [-0.06, 0.94, -0.08], undefined, undefined, false));
-  stand.add(rb.mesh(flaskGeo, sapphireGlow, [0.16, 0.94, 0.08], undefined, undefined, false));
-  stand.add(rb.mesh(flaskGeo, sapphireGlow, [0.32, 0.94, -0.06], undefined, undefined, false));
+  stand.position.set(1.16, 0, 0.18);
+  stand.rotation.y = -0.22;
+  // Counter cabinet base + beveled wooden counter top
+  stand.add(rb.mesh(cachedGeo('mr_cab_v6', () => new THREE.BoxGeometry(1.12, 0.78, 0.56)), darkWood, [0, 0.39, 0]));
+  stand.add(rb.mesh(cachedGeo('mr_top_v6', () => new THREE.BoxGeometry(1.26, 0.10, 0.68)), darkWood, [0, 0.82, 0]));
+  stand.add(rb.mesh(cachedGeo('mr_trim_v6', () => new THREE.BoxGeometry(1.28, 0.045, 0.70)), shawlGold, [0, 0.87, 0]));
+  // Timber canopy posts & sloped blue velvet awning
+  const postGeo = cachedGeo('mr_post_v6', () => new THREE.CylinderGeometry(0.042, 0.048, 1.45, 8));
+  stand.add(rb.mesh(postGeo, darkWood, [-0.54, 1.54, -0.24]));
+  stand.add(rb.mesh(postGeo, darkWood, [0.54, 1.54, -0.24]));
+  stand.add(rb.mesh(cachedGeo('mr_awn_v6', () => new THREE.BoxGeometry(1.36, 0.08, 0.86)), robeBlue, [0, 2.24, 0.02], [0.22, 0, 0]));
+  stand.add(rb.mesh(cachedGeo('mr_awn_t', () => new THREE.BoxGeometry(1.38, 0.045, 0.06)), shawlGold, [0, 2.15, 0.44]));
+  // Sculpted LatheGeometry Glass Potion Flasks with Cork Stoppers!
+  const addFlask = (x: number, z: number, mat: THREE.Material, sc: number): void => {
+    stand.add(rb.mesh(createSculptedFlaskGeo(sc), mat, [x, 0.89, z], undefined, undefined, false));
+    stand.add(rb.mesh(cachedGeo('mr_cork', () => new THREE.CylinderGeometry(0.032, 0.026, 0.06, 8)), cork, [x, 0.89 + 0.31 * sc, z]));
+  };
+  addFlask(-0.38, 0.10, rubyPotion, 1.05);
+  addFlask(-0.18, -0.08, rubyPotion, 0.88);
+  addFlask(0.04, 0.08, emeraldElixir, 0.96);
+  addFlask(0.24, 0.10, sapphireGlow, 1.08);
+  addFlask(0.42, -0.06, sapphireGlow, 0.84);
+  // Rolled Alchemy Scroll & Brass Candle on counter
+  stand.add(rb.mesh(cachedGeo('mr_scroll', () => new THREE.CylinderGeometry(0.045, 0.045, 0.32, 8)), parchment, [-0.36, 0.93, -0.16], [0, 0.4, Math.PI * 0.5]));
   rb.root.add(stand);
 
-  // Prop 2: Floating Arcane Lantern
+  // Diorama Prop 2: Orbiting Gilded Arcane Crystal Lantern
   const lantern = new THREE.Group();
-  lantern.position.set(-0.98, 1.85, 0.10);
-  lantern.add(rb.mesh(cachedGeo('mr_lant_cage', () => new THREE.OctahedronGeometry(0.24, 0)), shawlGold, undefined, undefined, [0.95, 1.25, 0.95]));
-  lantern.add(rb.mesh(cachedGeo('mr_lant_core', () => new THREE.OctahedronGeometry(0.14, 0)), sapphireGlow, undefined, undefined, undefined, false));
+  lantern.position.set(-1.02, 1.92, 0.12);
+  lantern.add(rb.mesh(cachedGeo('mr_lant_cage_v6', () => new THREE.TorusGeometry(0.26, 0.026, 8, 20)), shawlGold, undefined, [0.4, 0.2, 0]));
+  lantern.add(rb.mesh(cachedGeo('mr_lant_cage2_v6', () => new THREE.TorusGeometry(0.22, 0.022, 8, 20)), shawlGold, undefined, [-0.5, 0.8, 0.4]));
+  lantern.add(rb.mesh(cachedGeo('mr_lant_core_v6', () => new THREE.OctahedronGeometry(0.14, 1)), sapphireGlow, undefined, undefined, undefined, false));
   rb.root.add(lantern);
 
-  const rig = rb.finalize(2.12, { head, leftArm, rightArm, weaponPivot });
+  const rig = rb.finalize(2.24, { head, leftArm, rightArm, weaponPivot });
   return {
     rig,
     extraAnim(time: number): void {
       rig.body.position.y = Math.sin(time * 2.1) * 0.025;
-      staffOrb.rotation.y = time * 1.8;
-      lantern.position.y = 1.85 + Math.sin(time * 2.6) * 0.14;
-      lantern.rotation.y = time * 1.1;
+      staffOrb.rotation.y = time * 1.9;
+      lantern.position.y = 1.92 + Math.sin(time * 2.6) * 0.14;
+      lantern.rotation.y = time * 1.25;
     },
   };
 }
@@ -3577,79 +3792,96 @@ function buildBountyNpc(): {
   extraAnim: (time: number, hasClaimable: boolean) => void;
 } {
   const rb = new RigBuilder();
-  const crimsonRobe = rb.mat(0x7c1d24, { roughness: 0.80, metalness: 0.10, side: THREE.DoubleSide });
-  const goldTrim = rb.mat(0xe6bf52, { metalness: 0.88, roughness: 0.24 });
-  const skin = rb.mat(0xd8aa88, { roughness: 0.72 });
-  const silverBeard = rb.mat(0xdcdde6, { roughness: 0.85 });
-  const wood = rb.mat(0x523620, { roughness: 0.86 });
-  const parchment = rb.mat(0xe6d6b4, { roughness: 0.88 });
-  const questGold = rb.mat(0xffdc4d, { emissive: 0xffb01a, emissiveIntensity: 2.4, roughness: 0.15, metalness: 0.6 });
+  const crimsonRobe = rb.mat(0x881d26, { roughness: 0.76, metalness: 0.12, side: THREE.DoubleSide, surface: 'cloth' });
+  const deepCrimson = rb.mat(0x521018, { roughness: 0.82, metalness: 0.10, side: THREE.DoubleSide, surface: 'cloth' });
+  const goldTrim = rb.mat(0xebbf56, { metalness: 0.90, roughness: 0.22, surface: 'metal' });
+  const skin = rb.mat(0xd8aa88, { roughness: 0.70, surface: 'organic' });
+  const silverBeard = rb.mat(0xe2e4ee, { roughness: 0.82, surface: 'cloth' });
+  const wood = rb.mat(0x563822, { roughness: 0.85, surface: 'wood' });
+  const shingle = rb.mat(0x3a2d36, { roughness: 0.88, surface: 'stone' });
+  const parchment = rb.mat(0xebdcba, { roughness: 0.86, surface: 'cloth' });
+  const waxRed = rb.mat(0xc42228, { roughness: 0.42, metalness: 0.1, surface: 'none' });
+  const questGold = rb.mat(0xffe054, { emissive: 0xffb21a, emissiveIntensity: 2.6, roughness: 0.14, metalness: 0.6, surface: 'none' });
 
-  // Wise Elder in Gold-Trimmed Crimson Robe
-  rb.body.add(rb.mesh(cachedGeo('bn_skirt', () => new THREE.CylinderGeometry(0.25, 0.48, 1.06, 10)), crimsonRobe, [0, 0.53, 0]));
-  rb.body.add(rb.mesh(cachedGeo('bn_torso', () => new THREE.CylinderGeometry(0.34, 0.25, 0.68, 9)), crimsonRobe, [0, 1.38, 0]));
-  rb.body.add(rb.mesh(cachedGeo('bn_stole', () => createCapeGeo(0.24, 0.30, 1.12)), goldTrim, [0, 1.66, 0.24], [-0.14, 0, 0]));
+  // Wise Sage Elder Cain in Layered Sculpted Crimson & Gold Robes
+  rb.body.add(rb.mesh(createSculptedRobeGeo('bn_skirt_v6', 0.25, 0.40, 0.54, 1.06), crimsonRobe, [0, 0.54, 0]));
+  rb.body.add(rb.mesh(cachedGeo('bn_hem_v6', () => new THREE.TorusGeometry(0.53, 0.032, 8, 22)), goldTrim, [0, 0.06, 0], [Math.PI * 0.5, 0, 0]));
+  rb.body.add(rb.mesh(createSculptedTorsoGeo('bn_torso_v6', 0.26, 0.24, 0.35, 0.40, 0.70), deepCrimson, [0, 1.38, 0]));
+  rb.body.add(rb.mesh(createSculptedRobeGeo('bn_mantle_v6', 0.24, 0.42, 0.52, 0.34), crimsonRobe, [0, 1.60, 0]));
+  rb.body.add(rb.mesh(cachedGeo('bn_stole_v6', () => createCapeGeo(0.24, 0.30, 1.12)), goldTrim, [0, 1.68, 0.24], [-0.14, 0, 0]));
 
   const head = new THREE.Group();
-  head.position.set(0, 1.76, 0.02);
-  head.add(rb.mesh(cachedGeo('bn_head', () => new THREE.SphereGeometry(0.18, 10, 8)), skin, [0, 0.18, 0]));
-  head.add(rb.mesh(cachedGeo('bn_beard', () => new THREE.ConeGeometry(0.14, 0.34, 6)), silverBeard, [0, 0.02, 0.12], [Math.PI, 0, 0]));
-  head.add(rb.mesh(cachedGeo('bn_hood', () => new THREE.SphereGeometry(0.21, 9, 7, 0, Math.PI * 2, 0, Math.PI * 0.65)), crimsonRobe, [0, 0.22, -0.02]));
+  head.position.set(0, 1.78, 0.02);
+  head.add(rb.mesh(cachedGeo('bn_head_v6', () => new THREE.SphereGeometry(0.185, 14, 12)), skin, [0, 0.19, 0]));
+  head.add(rb.mesh(cachedGeo('bn_beard_v6', () => createSculptedRobeGeo('bn_beard', 0.14, 0.11, 0.03, 0.38)), silverBeard, [0, 0.0, 0.12], [Math.PI, 0, 0]));
+  head.add(rb.mesh(cachedGeo('bn_hood_v6', () => new THREE.SphereGeometry(0.22, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.66)), crimsonRobe, [0, 0.23, -0.02]));
+  head.add(rb.mesh(cachedGeo('bn_hood_rim', () => new THREE.TorusGeometry(0.21, 0.024, 8, 16, Math.PI * 1.15)), goldTrim, [0, 0.22, 0.05], [0.22, 0, -0.15]));
   rb.body.add(head);
 
-  const armGeo = cachedGeo('bn_arm', () => new THREE.CylinderGeometry(0.09, 0.13, 0.52, 8));
+  const armGeo = cachedGeo('bn_arm_v6', () => createSculptedRobeGeo('bn_slv', 0.09, 0.13, 0.16, 0.52));
   const leftArm = new THREE.Group();
   leftArm.position.set(0.38, 1.60, 0);
-  leftArm.add(rb.mesh(armGeo, crimsonRobe, [0.04, -0.26, 0.06], [-0.45, 0, 0.12]));
-  // Elder Tome
-  leftArm.add(rb.mesh(cachedGeo('bn_tome', () => new THREE.BoxGeometry(0.24, 0.08, 0.32)), goldTrim, [0.06, -0.50, 0.22], [0.25, 0, 0]));
+  leftArm.add(rb.mesh(armGeo, crimsonRobe, [0.04, -0.26, 0.06], [-0.46, 0, 0.12]));
+  // Ornate Gilded Horadric Tome with Glowing Bookmark
+  leftArm.add(rb.mesh(cachedGeo('bn_tome_v6', () => new THREE.BoxGeometry(0.28, 0.09, 0.36)), goldTrim, [0.06, -0.50, 0.24], [0.25, 0, 0]));
+  leftArm.add(rb.mesh(cachedGeo('bn_pages_v6', () => new THREE.BoxGeometry(0.24, 0.07, 0.32)), parchment, [0.06, -0.49, 0.25], [0.25, 0, 0]));
   rb.body.add(leftArm);
 
   const rightArm = new THREE.Group();
   rightArm.position.set(-0.38, 1.60, 0);
-  rightArm.add(rb.mesh(armGeo, crimsonRobe, [-0.04, -0.26, 0.06], [-0.25, 0, -0.12]));
+  rightArm.add(rb.mesh(armGeo, crimsonRobe, [-0.04, -0.26, 0.06], [-0.26, 0, -0.12]));
+  // Sage Lantern Staff
+  rightArm.add(rb.mesh(cachedGeo('bn_staff_v6', () => new THREE.CylinderGeometry(0.036, 0.044, 1.98, 8)), wood, [-0.08, -0.22, 0.16]));
+  rightArm.add(rb.mesh(cachedGeo('bn_lantern_v6', () => new THREE.OctahedronGeometry(0.14, 1)), questGold, [-0.08, 0.86, 0.16], undefined, undefined, false));
   rb.body.add(rightArm);
 
-  // Prop 1: 3D Wooden Bounty Notice Board with Pinned Parchments!
+  // Diorama Prop 1: Timber-Framed Gothic Bounty Notice Board with Pitched Shingled Roof & Wax-Sealed Scrolls!
   const board = new THREE.Group();
-  board.position.set(1.18, 0, -0.14);
-  board.rotation.y = -0.26;
-  const postGeo = cachedGeo('bn_post', () => new THREE.BoxGeometry(0.11, 2.05, 0.11));
-  board.add(rb.mesh(postGeo, wood, [-0.56, 1.02, 0]));
-  board.add(rb.mesh(postGeo, wood, [0.56, 1.02, 0]));
-  board.add(rb.mesh(cachedGeo('bn_panel', () => new THREE.BoxGeometry(1.18, 0.96, 0.09)), wood, [0, 1.44, 0]));
-  board.add(rb.mesh(cachedGeo('bn_roof', () => new THREE.BoxGeometry(1.38, 0.12, 0.34)), goldTrim, [0, 1.98, 0]));
-  // Pinned bounty notices
-  const paperGeo = cachedGeo('bn_paper', () => new THREE.BoxGeometry(0.28, 0.34, 0.02));
-  board.add(rb.mesh(paperGeo, parchment, [-0.28, 1.54, 0.06], [0, 0, 0.06]));
-  board.add(rb.mesh(paperGeo, parchment, [0.06, 1.46, 0.06], [0, 0, -0.05]));
-  board.add(rb.mesh(paperGeo, parchment, [0.34, 1.56, 0.06], [0, 0, 0.04]));
+  board.position.set(1.22, 0, -0.14);
+  board.rotation.y = -0.28;
+  const postGeo = cachedGeo('bn_post_v6', () => new THREE.BoxGeometry(0.13, 2.15, 0.13));
+  board.add(rb.mesh(postGeo, wood, [-0.62, 1.07, 0]));
+  board.add(rb.mesh(postGeo, wood, [0.62, 1.07, 0]));
+  board.add(rb.mesh(cachedGeo('bn_panel_v6', () => new THREE.BoxGeometry(1.24, 1.02, 0.10)), wood, [0, 1.44, 0]));
+  // Pitched gabled roof over board
+  board.add(rb.mesh(cachedGeo('bn_roof_l', () => new THREE.BoxGeometry(1.52, 0.08, 0.42)), shingle, [0, 2.16, 0.14], [0.42, 0, 0]));
+  board.add(rb.mesh(cachedGeo('bn_roof_r', () => new THREE.BoxGeometry(1.52, 0.08, 0.42)), shingle, [0, 2.16, -0.14], [-0.42, 0, 0]));
+  board.add(rb.mesh(cachedGeo('bn_ridge', () => new THREE.CylinderGeometry(0.055, 0.055, 1.54, 8)), goldTrim, [0, 2.26, 0], [0, 0, Math.PI * 0.5]));
+  // Pinned bounty notices with crimson wax seals!
+  const paperGeo = cachedGeo('bn_paper_v6', () => new THREE.BoxGeometry(0.30, 0.38, 0.02));
+  const sealGeo = cachedGeo('bn_seal_v6', () => new THREE.CylinderGeometry(0.036, 0.036, 0.025, 8));
+  const pins: Array<[number, number, number]> = [[-0.32, 1.54, 0.06], [0.04, 1.44, -0.05], [0.36, 1.56, 0.04]];
+  for (const [px, py, rotZ] of pins) {
+    board.add(rb.mesh(paperGeo, parchment, [px, py, 0.065], [0, 0, rotZ]));
+    board.add(rb.mesh(sealGeo, waxRed, [px, py + 0.13, 0.08], [Math.PI * 0.5, 0, 0]));
+  }
   rb.root.add(board);
 
-  // Prop 2: Tall Gilded Guild Banner
+  // Diorama Prop 2: Tall Gilded Sanctuary Standard Banner
   const banner = new THREE.Group();
-  banner.position.set(-1.05, 0, -0.22);
-  banner.add(rb.mesh(cachedGeo('bn_pole', () => new THREE.CylinderGeometry(0.042, 0.048, 2.75, 7)), goldTrim, [0, 1.375, 0]));
-  banner.add(rb.mesh(cachedGeo('bn_cross', () => new THREE.CylinderGeometry(0.032, 0.032, 0.86, 6)), goldTrim, [0, 2.58, 0], [0, 0, Math.PI * 0.5]));
-  banner.add(rb.mesh(cachedGeo('bn_cloth', () => createCapeGeo(0.72, 0.64, 1.48)), crimsonRobe, [0, 2.55, 0.03]));
+  banner.position.set(-1.10, 0, -0.22);
+  banner.add(rb.mesh(cachedGeo('bn_pole_v6', () => new THREE.CylinderGeometry(0.044, 0.052, 2.85, 8)), goldTrim, [0, 1.425, 0]));
+  banner.add(rb.mesh(cachedGeo('bn_finial_v6', () => new THREE.OctahedronGeometry(0.11, 0)), goldTrim, [0, 2.92, 0], undefined, [0.85, 1.5, 0.85]));
+  banner.add(rb.mesh(cachedGeo('bn_cross_v6', () => new THREE.CylinderGeometry(0.034, 0.034, 0.92, 8)), goldTrim, [0, 2.66, 0], [0, 0, Math.PI * 0.5]));
+  banner.add(rb.mesh(cachedGeo('bn_cloth_v6', () => createCapeGeo(0.76, 0.66, 1.56)), crimsonRobe, [0, 2.62, 0.03]));
   rb.root.add(banner);
 
-  // Overhead Bobbing Golden 3D `!` Crystal Marker (shown when hasClaimableQuest === true)
+  // Overhead Bobbing Golden 3D `!` Crystal Marker
   const questMarker = new THREE.Group();
-  questMarker.position.set(0, 2.76, 0);
-  questMarker.add(rb.mesh(cachedGeo('bn_qbar', () => new THREE.CylinderGeometry(0.11, 0.055, 0.52, 6)), questGold, [0, 0.34, 0], undefined, undefined, false));
-  questMarker.add(rb.mesh(cachedGeo('bn_qdot', () => new THREE.OctahedronGeometry(0.10, 0)), questGold, [0, -0.06, 0], undefined, undefined, false));
+  questMarker.position.set(0, 2.82, 0);
+  questMarker.add(rb.mesh(cachedGeo('bn_qbar_v6', () => new THREE.CylinderGeometry(0.12, 0.055, 0.56, 8)), questGold, [0, 0.36, 0], undefined, undefined, false));
+  questMarker.add(rb.mesh(cachedGeo('bn_qdot_v6', () => new THREE.OctahedronGeometry(0.11, 0)), questGold, [0, -0.06, 0], undefined, undefined, false));
   questMarker.visible = false;
   rb.root.add(questMarker);
 
-  const rig = rb.finalize(2.14, { head, leftArm, rightArm });
+  const rig = rb.finalize(2.22, { head, leftArm, rightArm });
   return {
     rig,
     extraAnim(time: number, hasClaimable: boolean): void {
       rig.body.position.y = Math.sin(time * 2.0) * 0.02;
       questMarker.visible = hasClaimable;
       if (hasClaimable) {
-        questMarker.position.y = 2.74 + Math.sin(time * 4.5) * 0.16;
+        questMarker.position.y = 2.80 + Math.sin(time * 4.5) * 0.16;
         questMarker.rotation.y = time * 2.2;
       }
     },
@@ -3661,54 +3893,71 @@ function buildRiftObeliskNpc(): {
   extraAnim: (time: number, hasClaimable: boolean) => void;
 } {
   const rb = new RigBuilder();
-  const obsidian = rb.mat(0x1b1526, { roughness: 0.44, metalness: 0.68, flatShading: true });
-  const runeGold = rb.mat(0xe0b550, { metalness: 0.90, roughness: 0.24 });
-  const riftViolet = rb.mat(0xb84dff, { emissive: 0x9b2aff, emissiveIntensity: 2.8, roughness: 0.12 });
-  const riftCore = rb.mat(0xfff0aa, { emissive: 0xffc84d, emissiveIntensity: 3.0, roughness: 0.1 });
+  const obsidian = rb.mat(0x282136, { roughness: 0.40, metalness: 0.62, flatShading: true, surface: 'stone' });
+  const carvedGranite = rb.mat(0x3a3448, { roughness: 0.72, metalness: 0.25, flatShading: true, surface: 'stone' });
+  const runeGold = rb.mat(0xe8be56, { metalness: 0.92, roughness: 0.20, surface: 'metal' });
+  const riftViolet = rb.mat(0xc05cff, { emissive: 0x9b2aff, emissiveIntensity: 2.9, roughness: 0.12, surface: 'none' });
+  const riftCore = rb.mat(0xfff2b8, { emissive: 0xffc84d, emissiveIntensity: 3.1, roughness: 0.1, surface: 'none' });
 
-  // Stepped Carved Obsidian Pedestal
-  rb.root.add(rb.mesh(cachedGeo('rf_base1', () => new THREE.CylinderGeometry(1.18, 1.38, 0.26, 8)), obsidian, [0, 0.13, 0]));
-  rb.root.add(rb.mesh(cachedGeo('rf_base2', () => new THREE.CylinderGeometry(0.86, 1.06, 0.26, 8)), obsidian, [0, 0.38, 0]));
+  // 3-Tier Stepped Carved Octagonal Stone Dais with Golden Trim Rings
+  rb.root.add(rb.mesh(cachedGeo('rf_base1_v6', () => new THREE.CylinderGeometry(1.42, 1.62, 0.24, 8)), carvedGranite, [0, 0.12, 0]));
+  rb.root.add(rb.mesh(cachedGeo('rf_base2_v6', () => new THREE.CylinderGeometry(1.12, 1.28, 0.24, 8)), obsidian, [0, 0.34, 0]));
+  rb.root.add(rb.mesh(cachedGeo('rf_base3_v6', () => new THREE.CylinderGeometry(0.84, 0.98, 0.20, 8)), carvedGranite, [0, 0.54, 0]));
+  rb.root.add(rb.mesh(cachedGeo('rf_dais_gold', () => new THREE.TorusGeometry(1.14, 0.036, 8, 24)), runeGold, [0, 0.46, 0], [Math.PI * 0.5, 0, 0]));
 
-  // Fractured Split Obsidian Monolith Halves Framing Vertical Dimensional Tear!
-  const monolithHalf = cachedGeo('rf_half', () => new THREE.CylinderGeometry(0.16, 0.42, 3.15, 5));
-  rb.body.add(rb.mesh(monolithHalf, obsidian, [0.46, 2.08, 0], [0, 0.4, -0.06]));
-  rb.body.add(rb.mesh(monolithHalf, obsidian, [-0.46, 2.08, 0], [0, -0.4, 0.06]));
+  // Monumental Twin Carved Gothic Archway Spires + Golden Rune Bands!
+  const makeSpire = (side: 1 | -1): THREE.Group => {
+    const g = new THREE.Group();
+    g.position.set(side * 0.68, 0.58, 0);
+    g.rotation.z = -side * 0.08;
+    g.add(rb.mesh(cachedGeo('rf_spire_b', () => new THREE.CylinderGeometry(0.22, 0.36, 2.55, 6)), obsidian, [0, 1.28, 0]));
+    g.add(rb.mesh(cachedGeo('rf_spire_cap', () => new THREE.ConeGeometry(0.26, 0.92, 6)), carvedGranite, [0, 3.00, 0]));
+    g.add(rb.mesh(cachedGeo('rf_band_v6', () => new THREE.TorusGeometry(0.30, 0.042, 8, 12)), runeGold, [0, 0.72, 0], [Math.PI * 0.5, 0, 0]));
+    g.add(rb.mesh(cachedGeo('rf_band_v6', () => new THREE.TorusGeometry(0.26, 0.038, 8, 12)), runeGold, [0, 1.85, 0], [Math.PI * 0.5, 0, 0]));
+    // Vertical glowing violet rune inlay strip facing inward
+    g.add(rb.mesh(cachedGeo('rf_rune_strip', () => new THREE.BoxGeometry(0.055, 2.15, 0.07)), riftViolet, [-side * 0.24, 1.38, 0], undefined, undefined, false));
+    return g;
+  };
+  rb.body.add(makeSpire(1), makeSpire(-1));
 
-  // Blazing Vertical Violet-Gold Dimensional Tear!
-  const tearOuter = rb.mesh(cachedGeo('rf_tear_o', () => new THREE.OctahedronGeometry(0.42, 0)), riftViolet, [0, 2.15, 0], undefined, [0.72, 3.2, 0.35], false);
-  const tearInner = rb.mesh(cachedGeo('rf_tear_i', () => new THREE.OctahedronGeometry(0.24, 0)), riftCore, [0, 2.15, 0], undefined, [0.45, 2.8, 0.24], false);
+  // Curved Carved Arch Keystone crowning the twin spires
+  rb.body.add(rb.mesh(cachedGeo('rf_arch_v6', () => new THREE.TorusGeometry(0.76, 0.14, 8, 18, Math.PI)), obsidian, [0, 2.92, 0]));
+  rb.body.add(rb.mesh(cachedGeo('rf_keystone', () => new THREE.OctahedronGeometry(0.24, 0)), runeGold, [0, 3.72, 0], undefined, [0.95, 1.4, 0.65]));
+
+  // Blazing Multi-Layer Violet-Gold Dimensional Rift Vortex!
+  const tearOuter = rb.mesh(cachedGeo('rf_tear_o_v6', () => new THREE.OctahedronGeometry(0.46, 1)), riftViolet, [0, 2.02, 0], undefined, [0.85, 2.45, 0.30], false);
+  const tearInner = rb.mesh(cachedGeo('rf_tear_i_v6', () => new THREE.OctahedronGeometry(0.26, 1)), riftCore, [0, 2.02, 0], undefined, [0.55, 2.05, 0.22], false);
   rb.body.add(tearOuter, tearInner);
 
-  // Two Counter-Rotating Glowing Arcane Rings!
+  // Two Counter-Rotating Gilded Astrolabe Portal Rings!
   const ring1 = new THREE.Group();
-  ring1.position.set(0, 2.18, 0);
+  ring1.position.set(0, 2.06, 0);
   ring1.rotation.set(0.45, 0, 0.35);
-  ring1.add(rb.mesh(cachedGeo('rf_ring1', () => new THREE.TorusGeometry(1.12, 0.042, 7, 28)), runeGold, undefined, undefined, undefined, false));
+  ring1.add(rb.mesh(cachedGeo('rf_ring1_v6', () => new THREE.TorusGeometry(1.18, 0.048, 8, 32)), runeGold, undefined, undefined, undefined, false));
   rb.body.add(ring1);
 
   const ring2 = new THREE.Group();
-  ring2.position.set(0, 2.18, 0);
+  ring2.position.set(0, 2.06, 0);
   ring2.rotation.set(-0.55, 0, -0.42);
-  ring2.add(rb.mesh(cachedGeo('rf_ring2', () => new THREE.TorusGeometry(0.88, 0.036, 7, 24)), riftViolet, undefined, undefined, undefined, false));
+  ring2.add(rb.mesh(cachedGeo('rf_ring2_v6', () => new THREE.TorusGeometry(0.92, 0.040, 8, 28)), riftViolet, undefined, undefined, undefined, false));
   rb.body.add(ring2);
 
-  // 4 Orbiting Levitating Monolith Shards!
+  // 6 Orbiting Levitating Beveled Obsidian Shards!
   const shards = new THREE.Group();
-  shards.position.set(0, 2.15, 0);
-  const shardGeo = cachedGeo('rf_shard', () => new THREE.OctahedronGeometry(0.20, 0));
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const s = rb.mesh(shardGeo, obsidian, [Math.cos(a) * 1.42, (i % 2 === 0 ? 0.32 : -0.28), Math.sin(a) * 1.42], [0.2, a, 0.15], [0.75, 1.85, 0.75]);
+  shards.position.set(0, 2.05, 0);
+  const shardGeo = cachedGeo('rf_shard_v6', () => new THREE.OctahedronGeometry(0.19, 0));
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const s = rb.mesh(shardGeo, i % 2 === 0 ? obsidian : runeGold, [Math.cos(a) * 1.48, (i % 2 === 0 ? 0.36 : -0.30), Math.sin(a) * 1.48], [0.25, a, 0.15], [0.72, 1.95, 0.72]);
     shards.add(s);
   }
   rb.body.add(shards);
 
   // Underfoot Glowing Portal Ring
-  const { group: auraRing } = createRuneAuraRing(1.55, 0xb45eff, true);
+  const { group: auraRing } = createRuneAuraRing(1.68, 0xb866ff, true);
   rb.root.add(auraRing);
 
-  const rig = rb.finalize(4.1, { auraRing });
+  const rig = rb.finalize(4.2, { auraRing });
   return {
     rig,
     extraAnim(time: number): void {
@@ -3716,10 +3965,10 @@ function buildRiftObeliskNpc(): {
       ring1.rotation.y = time * 0.55;
       ring2.rotation.z = -time * 1.65;
       ring2.rotation.x = -0.55 + Math.sin(time * 0.9) * 0.25;
-      shards.rotation.y = time * 0.75;
-      shards.position.y = 2.15 + Math.sin(time * 2.2) * 0.16;
+      shards.rotation.y = time * 0.78;
+      shards.position.y = 2.05 + Math.sin(time * 2.2) * 0.16;
       const p = 0.92 + 0.14 * Math.sin(time * 5.2);
-      tearOuter.scale.set(0.72 * p, 3.2, 0.35 * p);
+      tearOuter.scale.set(0.85 * p, 2.45, 0.30 * p);
       tearInner.rotation.y = time * 2.5;
       auraRing.rotation.y = -time * 0.65;
     },

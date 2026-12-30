@@ -34,6 +34,59 @@ interface SummonRigEntry {
 
 const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+/**
+ * Generates a procedural dark-fantasy HDR studio IBL environment map via PMREM.
+ * Gives metallic armor, runeblades, gilded trim, obsidian, and gems genuine
+ * specular reflections instead of flat black surfaces.
+ */
+function buildDarkFantasyEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x161422);
+
+  // Overhead warm gilded cathedral skylight
+  const skyPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 24),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe0b2).multiplyScalar(2.4), side: THREE.DoubleSide }),
+  );
+  skyPanel.position.set(0, 14, 0);
+  skyPanel.rotation.x = Math.PI * 0.5;
+  envScene.add(skyPanel);
+
+  // Front-left warm forge/torch key strip (for strong metallic edge highlights)
+  const warmKey = new THREE.Mesh(
+    new THREE.PlaneGeometry(18, 10),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffaa55).multiplyScalar(2.6), side: THREE.DoubleSide }),
+  );
+  warmKey.position.set(-14, 6, 12);
+  warmKey.lookAt(0, 0, 0);
+  envScene.add(warmKey);
+
+  // Back-right cool moonlight/steel rim strip (separates dark armor silhouettes)
+  const coolRim = new THREE.Mesh(
+    new THREE.PlaneGeometry(20, 11),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x7cb8ff).multiplyScalar(2.3), side: THREE.DoubleSide }),
+  );
+  coolRim.position.set(14, 7, -12);
+  coolRim.lookAt(0, 0, 0);
+  envScene.add(coolRim);
+
+  // Subtle crimson-amber ground bounce panel (under-lighting on armor undersides)
+  const floorBounce = new THREE.Mesh(
+    new THREE.PlaneGeometry(28, 28),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4a2620).multiplyScalar(1.1), side: THREE.DoubleSide }),
+  );
+  floorBounce.position.set(0, -10, 0);
+  floorBounce.rotation.x = -Math.PI * 0.5;
+  envScene.add(floorBounce);
+
+  const rt = pmrem.fromScene(envScene, 0.04);
+  pmrem.dispose();
+  return rt.texture;
+}
+
 export class GameRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -86,12 +139,14 @@ export class GameRenderer {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.toneMappingExposure = 1.28;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#0c0a0e');
+    this.scene.environment = buildDarkFantasyEnvironment(this.renderer);
+    this.scene.environmentIntensity = 1.32;
 
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 16 / 9, 0.5, 220);
 
