@@ -1175,14 +1175,14 @@ export class Vfx3DSystem {
       return g;
     }
 
-    // V8 AAA Crisp Metallic PBR Equipment Drops (subtle rim glow only so sculpted metal never blows out white!)
+    // V9 AAA Crisp Metallic PBR Equipment Drops (dark forged steel/gold contrast so Legendary/Set armor never clips white!)
     const rarityEmissive: Record<'common' | 'magic' | 'rare' | 'epic' | 'legendary' | 'set', [number, number]> = {
-      common: [0x111111, 0.02],
-      magic: [0x1e60d8, 0.08],
-      rare: [0xc49222, 0.10],
-      epic: [0x7e28d8, 0.13],
-      legendary: [0xd85814, 0.16],
-      set: [0x18a852, 0.16],
+      common: [0x111111, 0.01],
+      magic: [0x1e60d8, 0.03],
+      rare: [0xc49222, 0.04],
+      epic: [0x7e28d8, 0.05],
+      legendary: [0xd85814, 0.05],
+      set: [0x18a852, 0.05],
     };
     const [emHex, emInt] = rarityEmissive[kind];
 
@@ -1206,12 +1206,12 @@ export class Vfx3DSystem {
 
     mountGltfIntoGroup(cfg.key, holder, {
       targetHeight: cfg.height,
-      albedoScale: 0.74,
+      albedoScale: 0.54,
       emissiveColor: emHex,
       emissiveIntensity: emInt,
-      metalnessFloor: 0.76,
-      roughnessCeil: 0.34,
-      envMapIntensity: 1.55,
+      metalnessFloor: 0.78,
+      roughnessCeil: 0.32,
+      envMapIntensity: 1.15,
       castShadow: true,
       receiveShadow: false,
     });

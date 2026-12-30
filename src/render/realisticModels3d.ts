@@ -646,15 +646,15 @@ export function createRealisticNpcRig(
       {
         targetHeight: 2.85,
         replaceAlbedoMap: stonePbr.map,
-        albedoScale: 0.58,
-        tintColor: 0x4c4260,
-        tintStrength: 0.32,
+        albedoScale: 0.40,
+        tintColor: 0x2b2438,
+        tintStrength: 0.42,
         overrideNormalMap: stonePbr.normalMap,
         overrideRoughnessMap: stonePbr.roughnessMap,
-        roughnessFloor: 0.84,
+        roughnessFloor: 0.86,
         emissiveColor: 0x3b187a,
-        emissiveIntensity: 0.20,
-        envMapIntensity: 1.05,
+        emissiveIntensity: 0.025,
+        envMapIntensity: 0.92,
       },
       (inst) => {
         gltfInst = inst;
