@@ -4,6 +4,7 @@ import { SoundManager } from './render/audio.ts';
 import { GameRenderer } from './render/renderer.ts';
 import { HudView } from './ui/hud.ts';
 import { ModalView } from './ui/modals.ts';
+import { TouchControlsView } from './ui/touch.ts';
 import type { GameActions, InputState, QaSceneId } from './shared/types.ts';
 
 const VALID_QA_SCENES: Set<QaSceneId> = new Set([
@@ -271,6 +272,15 @@ function bootstrap(): void {
     mouseDown: false,
   };
 
+  const touchControls = new TouchControlsView(hudRoot, actions, input, () => {
+    sound.unlock();
+    const st = engine.getState();
+    const p = st.player;
+    const tx = p.x + Math.cos(p.facing) * 140;
+    const ty = p.y + Math.sin(p.facing) * 140;
+    engine.handleWorldClick(tx, ty);
+  });
+
   let lastMouseScreenX = window.innerWidth * 0.5;
   let lastMouseScreenY = window.innerHeight * 0.5;
 
@@ -530,6 +540,7 @@ function bootstrap(): void {
 
     renderer.render(state);
     hud.render(state);
+    touchControls.render(state);
     modals.render(state);
 
     requestAnimationFrame(frame);
