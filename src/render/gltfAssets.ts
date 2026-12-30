@@ -38,8 +38,7 @@ export type GltfAssetKey =
   // Architectural & Dungeon Props
   | 'env_brazier'
   | 'env_pillar'
-  | 'env_statue_knight'
-  | 'env_statue_mage'
+  | 'statue_paladin'
   | 'env_mine_shoring'
   | 'env_sunken_altar';
 
@@ -59,7 +58,7 @@ export const GLTF_ASSET_URLS: Record<GltfAssetKey, string> = {
   monster_knight: 'https://characters.opengame.io/m/hakan-cetin.d94382d8e8e2778f.glb?via=api',
   monster_necromancer: 'https://characters.opengame.io/m/farhad-shirazi.e9bf0553b23a4f2d.glb?via=api',
   monster_skeleton: 'https://characters.opengame.io/m/bone-golem-ossian.f3994c4d0050dbd1.glb?via=api',
-  monster_wolf: './assets/models/monsters/wolf.glb',
+  monster_wolf: 'https://characters.opengame.io/m/borak-stonehoof.ddadde1ad6bc93f8.glb?via=api',
   monster_goblin: 'https://characters.opengame.io/m/vexx-oilgrease.c65b343b301ca68e.glb?via=api',
   monster_imp: 'https://characters.opengame.io/m/salamander-knight-ignis.bddb6100c3001366.glb?via=api',
   monster_golem: 'https://characters.opengame.io/m/crystal-titan-topaz.cc9f6034860f0c6b.glb?via=api',
@@ -79,14 +78,12 @@ export const GLTF_ASSET_URLS: Record<GltfAssetKey, string> = {
 
   env_brazier: './assets/models/env/brazier.glb',
   env_pillar: './assets/models/env/pillar.glb',
-  env_statue_knight: './assets/models/env/statue_knight.glb',
-  env_statue_mage: './assets/models/env/statue_mage.glb',
+  statue_paladin: 'https://characters.opengame.io/m/cedric-beaumont.7cfd185500d4dd7e.glb?via=api',
   env_mine_shoring: './assets/models/env/mine_shoring.glb',
   env_sunken_altar: './assets/models/env/sunken_altar.glb',
 };
 
 const LOCAL_PRELOAD_KEYS: GltfAssetKey[] = [
-  'monster_wolf',
   'item_weapon_sword',
   'item_weapon_staff',
   'item_helmet',
@@ -100,8 +97,6 @@ const LOCAL_PRELOAD_KEYS: GltfAssetKey[] = [
   'item_rift_altar',
   'env_brazier',
   'env_pillar',
-  'env_statue_knight',
-  'env_statue_mage',
   'env_mine_shoring',
 ];
 
@@ -153,11 +148,16 @@ export interface GltfInstanceOptions {
   emissiveIntensity?: number;
   opacity?: number;
   envMapIntensity?: number;
-  /** Optional PBR detail override (e.g. Poly Haven stone_wall normal/roughness for altars/chests) */
+  /** Optional PBR detail override (e.g. Poly Haven stone_wall albedo/normal/roughness for altars/chests/statues) */
+  replaceAlbedoMap?: THREE.Texture;
   overrideNormalMap?: THREE.Texture;
   overrideRoughnessMap?: THREE.Texture;
   overrideBumpMap?: THREE.Texture;
   roughnessFloor?: number;
+  roughnessCeil?: number;
+  metalnessFloor?: number;
+  /** Freeze character in heroic idle pose (for carved stone statues) */
+  freezePose?: boolean;
   castShadow?: boolean;
   receiveShadow?: boolean;
   cloneMaterials?: boolean;
@@ -536,6 +536,10 @@ export function instantiateGltfModel(
       const target = cloneMats ? std.clone() : std;
       target.envMapIntensity = envMapIntensity;
 
+      if (opts.replaceAlbedoMap) {
+        target.map = opts.replaceAlbedoMap;
+        target.color.setHex(0xffffff);
+      }
       if (opts.albedoScale !== undefined && opts.albedoScale !== 1) {
         target.color.multiplyScalar(opts.albedoScale);
       }
@@ -548,7 +552,7 @@ export function instantiateGltfModel(
       }
       if (opts.overrideNormalMap) {
         target.normalMap = opts.overrideNormalMap;
-        target.normalScale = new THREE.Vector2(1.25, 1.25);
+        target.normalScale = new THREE.Vector2(1.35, 1.35);
       }
       if (opts.overrideRoughnessMap) {
         target.roughnessMap = opts.overrideRoughnessMap;
@@ -559,6 +563,12 @@ export function instantiateGltfModel(
       }
       if (opts.roughnessFloor !== undefined && target.roughness < opts.roughnessFloor) {
         target.roughness = opts.roughnessFloor;
+      }
+      if (opts.roughnessCeil !== undefined && target.roughness > opts.roughnessCeil) {
+        target.roughness = opts.roughnessCeil;
+      }
+      if (opts.metalnessFloor !== undefined && target.metalness < opts.metalnessFloor) {
+        target.metalness = opts.metalnessFloor;
       }
       if (opts.opacity !== undefined && opts.opacity < 1) {
         target.transparent = true;
@@ -614,7 +624,13 @@ export function instantiateGltfModel(
           m.receiveShadow = true;
           const std = m.material as THREE.MeshStandardMaterial;
           if (std && std.isMeshStandardMaterial) {
-            std.envMapIntensity = 1.4;
+            const forged = std.clone();
+            forged.color.multiplyScalar(0.68);
+            forged.metalness = Math.max(forged.metalness, 0.82);
+            forged.roughness = Math.min(Math.max(forged.roughness, 0.22), 0.36);
+            forged.envMapIntensity = 1.55;
+            forged.needsUpdate = true;
+            m.material = forged;
           }
         }
       });
@@ -647,7 +663,11 @@ export function mountGltfIntoGroup(
   opts: GltfInstanceOptions,
   onMounted?: (inst: GltfModelInstance) => void,
 ): void {
-  const needsSharedAnims = key.startsWith('hero_') || key.startsWith('npc_') || (key.startsWith('monster_') && key !== 'monster_wolf');
+  const needsSharedAnims =
+    key.startsWith('hero_') ||
+    key.startsWith('npc_') ||
+    key.startsWith('monster_') ||
+    key === 'statue_paladin';
 
   const apply = (gltf: GLTF | null, clips: THREE.AnimationClip[]) => {
     if (!gltf) return;

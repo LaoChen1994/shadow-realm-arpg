@@ -216,6 +216,126 @@ function cloneWithRepeat(tex: THREE.Texture, rx: number, ry: number): THREE.Text
   return c;
 }
 
+/**
+ * Builds a 3-plane crossed volumetric flame BufferGeometry (60 deg apart)
+ * so fires look organic and dimensional from every isometric camera angle
+ * instead of rigid low-poly pyramid cones.
+ */
+function createVolumetricFlameGeo(width: number, height: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let p = 0; p < 3; p++) {
+    const ang = (p / 3) * Math.PI;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const hw = width * 0.5;
+    const hh = height * 0.5;
+    const base = p * 4;
+
+    const corners: Array<[number, number, number, number]> = [
+      [-hw, -hh, 0, 0],
+      [hw, -hh, 1, 0],
+      [hw, hh, 1, 1],
+      [-hw, hh, 0, 1],
+    ];
+    for (const [lx, ly, u, v] of corners) {
+      positions.push(lx * c, ly, lx * s);
+      normals.push(-s, 0, c);
+      uvs.push(u, v);
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/**
+ * Paints an organic soft-feathered volumetric flame tongue + rising ember sparks
+ * onto a 256x256 alpha texture for realistic Diablo-style cast-iron braziers.
+ */
+function createVolumetricFlameTexture(isNecro: boolean, isInner: boolean): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return new THREE.CanvasTexture(canvas);
+
+  const cx = size * 0.5;
+
+  // Soft rising wispy flame tongues
+  const drawTongue = (
+    ox: number,
+    baseY: number,
+    tipY: number,
+    halfW: number,
+    c0: string,
+    c1: string,
+    c2: string,
+  ) => {
+    const grad = ctx.createLinearGradient(ox, baseY, ox, tipY);
+    grad.addColorStop(0, c0);
+    grad.addColorStop(0.45, c1);
+    grad.addColorStop(0.82, c2);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(ox, baseY);
+    ctx.bezierCurveTo(ox - halfW * 1.15, baseY - 26, ox - halfW * 0.72, (baseY + tipY) * 0.48, ox, tipY);
+    ctx.bezierCurveTo(ox + halfW * 0.72, (baseY + tipY) * 0.48, ox + halfW * 1.15, baseY - 26, ox, baseY);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  if (isNecro) {
+    if (isInner) {
+      drawTongue(cx, 232, 72, 42, 'rgba(235,248,255,0.95)', 'rgba(130,210,255,0.82)', 'rgba(65,120,255,0.22)');
+    } else {
+      drawTongue(cx - 24, 236, 62, 46, 'rgba(80,140,255,0.75)', 'rgba(65,105,255,0.48)', 'rgba(40,60,220,0.12)');
+      drawTongue(cx + 22, 236, 70, 44, 'rgba(80,140,255,0.72)', 'rgba(75,115,255,0.44)', 'rgba(40,60,220,0.10)');
+      drawTongue(cx, 240, 26, 62, 'rgba(110,175,255,0.88)', 'rgba(75,130,255,0.62)', 'rgba(45,80,240,0.16)');
+    }
+  } else if (isInner) {
+    drawTongue(cx, 234, 78, 40, 'rgba(255,252,220,0.96)', 'rgba(255,212,92,0.85)', 'rgba(255,118,24,0.22)');
+  } else {
+    drawTongue(cx - 26, 238, 66, 48, 'rgba(255,120,24,0.78)', 'rgba(238,72,14,0.52)', 'rgba(165,24,6,0.14)');
+    drawTongue(cx + 24, 238, 74, 46, 'rgba(255,132,28,0.74)', 'rgba(235,68,14,0.48)', 'rgba(165,24,6,0.12)');
+    drawTongue(cx, 242, 22, 66, 'rgba(255,172,44,0.92)', 'rgba(250,96,18,0.68)', 'rgba(190,32,8,0.16)');
+  }
+
+  // Rising glowing ember sparks above the flame tips
+  const sparks = [
+    [cx - 32, 48, 3.2],
+    [cx + 28, 38, 2.8],
+    [cx - 10, 18, 2.5],
+    [cx + 42, 74, 2.4],
+    [cx - 44, 86, 2.6],
+  ];
+  for (const [sx, sy, sr] of sparks) {
+    const sg = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, sr * 2.8);
+    sg.addColorStop(0, isNecro ? 'rgba(210,240,255,0.95)' : 'rgba(255,235,140,0.95)');
+    sg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr * 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** Procedural transparent high-contrast sacred/arcane ritual sigil texture */
 function createSigilTexture(
   primaryHex: string,
@@ -580,8 +700,8 @@ export class Environment3D {
     this.sharedGeos.torchCollar = new THREE.TorusGeometry(0.2, 0.055, 6, 10);
     this.sharedGeos.torchBowl = new THREE.CylinderGeometry(0.46, 0.22, 0.42, 8);
     this.sharedGeos.torchCoals = new THREE.SphereGeometry(0.34, 8, 6);
-    this.sharedGeos.flameOuter = new THREE.ConeGeometry(0.27, 0.88, 6);
-    this.sharedGeos.flameInner = new THREE.ConeGeometry(0.14, 0.56, 5);
+    this.sharedGeos.flameOuter = createVolumetricFlameGeo(0.78, 1.12);
+    this.sharedGeos.flameInner = createVolumetricFlameGeo(0.46, 0.74);
 
     // Lava vent parts
     this.sharedGeos.ventMound = new THREE.CylinderGeometry(0.74, 1.32, 0.58, 9);
@@ -730,35 +850,48 @@ export class Environment3D {
       emissiveIntensity: 1.7,
     });
 
+    const texFlameOuterWarm = createVolumetricFlameTexture(false, false);
+    const texFlameInnerWarm = createVolumetricFlameTexture(false, true);
+    const texFlameOuterNecro = createVolumetricFlameTexture(true, false);
+    const texFlameInnerNecro = createVolumetricFlameTexture(true, true);
+
     this.sharedMats.flameOuterWarm = new THREE.MeshBasicMaterial({
-      color: '#ff7b1c',
+      map: texFlameOuterWarm,
+      color: '#ff9642',
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
 
     this.sharedMats.flameInnerWarm = new THREE.MeshBasicMaterial({
-      color: '#fff0a8',
+      map: texFlameInnerWarm,
+      color: '#fff4c4',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
 
     this.sharedMats.flameOuterNecro = new THREE.MeshBasicMaterial({
-      color: '#5c7cff',
+      map: texFlameOuterNecro,
+      color: '#789eff',
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.90,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
 
     this.sharedMats.flameInnerNecro = new THREE.MeshBasicMaterial({
-      color: '#dce8ff',
+      map: texFlameInnerNecro,
+      color: '#e0f0ff',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
 
@@ -842,37 +975,39 @@ export class Environment3D {
       side: THREE.DoubleSide,
     });
 
+    const photoBoneRock = loadPolyHavenPbrSet('bonegrave', 2, 2);
     this.sharedMats.caveCliff = new THREE.MeshStandardMaterial({
-      color: '#3e455c',
-      map: this.textures.bonegrave.map,
-      bumpMap: this.textures.bonegrave.bumpMap,
-      bumpScale: 0.28,
-      roughness: 0.82,
-      metalness: 0.18,
-      flatShading: true,
+      color: '#666e85',
+      map: photoBoneRock.map,
+      normalMap: photoBoneRock.normalMap,
+      normalScale: new THREE.Vector2(1.45, 1.45),
+      roughnessMap: photoBoneRock.roughnessMap,
+      roughness: 0.86,
+      metalness: 0.16,
+      envMapIntensity: 1.0,
     });
 
     this.sharedMats.crystalAmethyst = new THREE.MeshStandardMaterial({
-      color: '#8b4dff',
+      color: '#34165c',
       roughness: 0.14,
-      metalness: 0.34,
-      envMapIntensity: 1.6,
-      emissive: new THREE.Color('#6424df'),
-      emissiveIntensity: 0.92,
+      metalness: 0.38,
+      envMapIntensity: 1.85,
+      emissive: new THREE.Color('#6b28d8'),
+      emissiveIntensity: 0.48,
       transparent: true,
-      opacity: 0.90,
+      opacity: 0.88,
       flatShading: true,
     });
 
     this.sharedMats.crystalCyan = new THREE.MeshStandardMaterial({
-      color: '#28caff',
+      color: '#124664',
       roughness: 0.14,
-      metalness: 0.34,
-      envMapIntensity: 1.6,
-      emissive: new THREE.Color('#0f8cd8'),
-      emissiveIntensity: 0.92,
+      metalness: 0.38,
+      envMapIntensity: 1.85,
+      emissive: new THREE.Color('#1898dc'),
+      emissiveIntensity: 0.50,
       transparent: true,
-      opacity: 0.90,
+      opacity: 0.88,
       flatShading: true,
     });
 
@@ -1157,23 +1292,57 @@ export class Environment3D {
       plaza.add(wg);
     }
 
-    // 4 Realistic High-Poly Gothic Hero Statues flanking the Sanctuary Plaza Court (V7 AAA)
-    const plazaStatues: Array<{ key: 'env_statue_knight' | 'env_statue_mage'; x: number; z: number; yaw: number }> = [
-      { key: 'env_statue_knight', x: -11.4, z: -10.8, yaw: 0.65 },
-      { key: 'env_statue_mage', x: 11.4, z: -10.8, yaw: -0.65 },
-      { key: 'env_statue_knight', x: -11.8, z: 9.8, yaw: 2.35 },
-      { key: 'env_statue_mage', x: 11.8, z: 9.8, yaw: -2.35 },
+    // 4 Towering 8-Head Photoreal Carved Granite Hero Statues guarding Sanctuary Plaza (V8 AAA)
+    const statueStonePbr = loadPolyHavenPbrSet('stone_wall', 2, 2);
+    const plinthBaseGeo = new THREE.CylinderGeometry(1.18, 1.38, 0.42, 8);
+    const plinthTopGeo = new THREE.CylinderGeometry(0.96, 1.12, 0.46, 8);
+    const plinthTrimGeo = new THREE.TorusGeometry(1.04, 0.045, 6, 8);
+
+    const plazaStatues: Array<{ key: 'statue_paladin' | 'hero_mage'; idleClip: string; x: number; z: number; yaw: number }> = [
+      { key: 'statue_paladin', idleClip: 'great_sword_idle', x: -11.4, z: -10.8, yaw: 0.65 },
+      { key: 'statue_paladin', idleClip: 'breathing_idle', x: 11.4, z: -10.8, yaw: -0.65 },
+      { key: 'statue_paladin', idleClip: 'great_sword_idle', x: -11.8, z: 9.8, yaw: 2.35 },
+      { key: 'statue_paladin', idleClip: 'breathing_idle', x: 11.8, z: 9.8, yaw: -2.35 },
     ];
     for (const st of plazaStatues) {
       const sg = new THREE.Group();
       sg.position.set(st.x, 0.12, st.z);
       sg.rotation.y = st.yaw;
-      mountGltfIntoGroup(st.key, sg, {
-        targetHeight: 4.15,
-        albedoScale: 0.90,
-        envMapIntensity: 1.15,
-        cloneMaterials: false,
+
+      const pBase = new THREE.Mesh(plinthBaseGeo, this.sharedMats.stoneSanctuary);
+      pBase.position.y = 0.21;
+      pBase.castShadow = true;
+      pBase.receiveShadow = true;
+      sg.add(pBase);
+
+      const pTop = new THREE.Mesh(plinthTopGeo, this.sharedMats.stoneSanctuary);
+      pTop.position.y = 0.65;
+      pTop.castShadow = true;
+      pTop.receiveShadow = true;
+      sg.add(pTop);
+
+      const pTrim = new THREE.Mesh(plinthTrimGeo, this.sharedMats.brassTrim);
+      pTrim.rotation.x = Math.PI * 0.5;
+      pTrim.position.y = 0.88;
+      sg.add(pTrim);
+
+      const statueHolder = new THREE.Group();
+      statueHolder.position.y = 0.88;
+      mountGltfIntoGroup(st.key, statueHolder, {
+        targetHeight: 3.45,
+        preferredIdleClip: st.idleClip,
+        replaceAlbedoMap: statueStonePbr.map,
+        overrideNormalMap: statueStonePbr.normalMap,
+        overrideRoughnessMap: statueStonePbr.roughnessMap,
+        albedoScale: 0.78,
+        tintColor: 0x9b9588,
+        tintStrength: 0.42,
+        roughnessFloor: 0.78,
+        envMapIntensity: 1.08,
+        freezePose: true,
+        cloneMaterials: true,
       });
+      sg.add(statueHolder);
       plaza.add(sg);
     }
 
@@ -3259,11 +3428,10 @@ export class Environment3D {
     const sigilTex = createSigilTexture('#68ecff', '#ffd97a', 12, 'arcane');
     const platformGeo = new THREE.CylinderGeometry(2.35, 2.75, 0.26, 8);
     const padGeo = new THREE.CylinderGeometry(1.75, 1.95, 0.14, 8);
-    const pylonGeo = new THREE.BoxGeometry(0.44, 2.1, 0.44);
-    const crystalGeo = new THREE.OctahedronGeometry(0.58, 0);
-    const haloGeo = new THREE.TorusGeometry(0.95, 0.055, 8, 24);
+    const crystalGeo = new THREE.OctahedronGeometry(0.42, 0);
+    const haloGeo = new THREE.TorusGeometry(0.86, 0.042, 10, 28);
     const sigilGeo = new THREE.PlaneGeometry(4.4, 4.4);
-    const beamGeo = new THREE.CylinderGeometry(0.55, 1.15, 7.5, 12, 1, true);
+    const beamGeo = new THREE.CylinderGeometry(0.42, 0.92, 6.2, 14, 1, true);
 
     for (const wp of waypoints) {
       const wx = wp.x * WORLD_SCALE;
@@ -3283,35 +3451,43 @@ export class Environment3D {
       pad.receiveShadow = true;
       grp.add(pad);
 
-      // 4 Angled runic pylons around platform rim
+      // 4 Sculpted High-Poly Gothic Stone Rune Monoliths (V8 replaces blocky boxes!)
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
-        const pylon = new THREE.Mesh(pylonGeo, this.sharedMats.stoneSanctuary);
-        pylon.position.set(Math.cos(a) * 2.0, 1.1, Math.sin(a) * 2.0);
-        pylon.rotation.y = -a;
-        pylon.rotation.z = 0.14;
-        pylon.castShadow = true;
-        pylon.receiveShadow = true;
-        grp.add(pylon);
+        const obeliskHolder = new THREE.Group();
+        obeliskHolder.position.set(Math.cos(a) * 2.08, 0.16, Math.sin(a) * 2.08);
+        obeliskHolder.rotation.y = -a + Math.PI * 0.5;
+        mountGltfIntoGroup('env_pillar', obeliskHolder, {
+          targetHeight: 2.35,
+          albedoScale: 0.78,
+          tintColor: 0x7b7880,
+          tintStrength: 0.26,
+          envMapIntensity: 1.12,
+          cloneMaterials: false,
+        });
+        grp.add(obeliskHolder);
       }
 
-      // Floating crystalline diamond core
+      // Deep Translucent Sapphire Arcane Core + Twin Etched Bronze Astrolabe Rings (zero white blowout!)
       const crystalMat = new THREE.MeshStandardMaterial({
-        color: '#5a6378',
-        roughness: 0.22,
-        metalness: 0.35,
-        emissive: new THREE.Color('#253042'),
-        emissiveIntensity: 0.35,
+        color: '#2c4a6e',
+        roughness: 0.16,
+        metalness: 0.42,
+        envMapIntensity: 1.65,
+        emissive: new THREE.Color('#18385c'),
+        emissiveIntensity: 0.32,
+        transparent: true,
+        opacity: 0.88,
       });
       const crystal = new THREE.Mesh(crystalGeo, crystalMat);
       crystal.position.y = 2.45;
-      crystal.scale.set(0.85, 1.48, 0.85);
+      crystal.scale.set(0.85, 1.52, 0.85);
       crystal.castShadow = true;
       grp.add(crystal);
 
-      // Tilted orbiting gilded/arcane halo ring
+      // Tilted orbiting gilded/arcane astrolabe ring
       const haloMat = new THREE.MeshBasicMaterial({
-        color: '#5a6a80',
+        color: '#6e7e94',
         transparent: true,
         opacity: 0.35,
         blending: THREE.AdditiveBlending,
@@ -3319,7 +3495,13 @@ export class Environment3D {
       });
       const haloRing = new THREE.Mesh(haloGeo, haloMat);
       haloRing.position.y = 2.45;
-      haloRing.rotation.x = Math.PI * 0.36;
+      haloRing.rotation.x = Math.PI * 0.38;
+      const innerGimbal = new THREE.Mesh(
+        new THREE.TorusGeometry(0.64, 0.028, 8, 24),
+        this.sharedMats.brassTrim,
+      );
+      innerGimbal.rotation.y = Math.PI * 0.42;
+      haloRing.add(innerGimbal);
       grp.add(haloRing);
 
       // Concentric glowing ground rune ring
@@ -3718,20 +3900,20 @@ export class Environment3D {
       if (isUnlocked !== wp.unlocked) {
         wp.unlocked = isUnlocked;
         if (isUnlocked) {
-          wp.crystalMat.color.set('#b8f6ff');
-          wp.crystalMat.emissive.set('#4de2ff');
-          wp.crystalMat.emissiveIntensity = 1.9;
-          wp.haloMat.color.set('#ffd97a');
-          wp.haloMat.opacity = 0.82;
-          wp.sigilMat.color.set('#7ef0ff');
-          wp.sigilMat.opacity = 0.72;
-          wp.beamMat.opacity = 0.16;
+          wp.crystalMat.color.set('#38a8e8');
+          wp.crystalMat.emissive.set('#1c88e0');
+          wp.crystalMat.emissiveIntensity = 0.78;
+          wp.haloMat.color.set('#e8be66');
+          wp.haloMat.opacity = 0.62;
+          wp.sigilMat.color.set('#64dcff');
+          wp.sigilMat.opacity = 0.62;
+          wp.beamMat.opacity = 0.09;
         } else {
-          wp.crystalMat.color.set('#5a6378');
-          wp.crystalMat.emissive.set('#253042');
-          wp.crystalMat.emissiveIntensity = 0.35;
+          wp.crystalMat.color.set('#2c4a6e');
+          wp.crystalMat.emissive.set('#18385c');
+          wp.crystalMat.emissiveIntensity = 0.28;
           wp.haloMat.color.set('#5a6a80');
-          wp.haloMat.opacity = 0.26;
+          wp.haloMat.opacity = 0.24;
           wp.sigilMat.color.set('#4e5d75');
           wp.sigilMat.opacity = 0.22;
           wp.beamMat.opacity = 0.0;

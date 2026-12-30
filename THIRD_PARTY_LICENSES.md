@@ -10,7 +10,8 @@ This project uses open-source / game-licensed 3D models, photogrammetry PBR text
 - **Characters Used**:
   - Heroes: `dragan-petrovic` (Warrior), `lualhati-dizon` (Mage), `veyra-dolmen` (Summoner)
   - Sanctuary NPCs: `gareth-pendleton` (Blacksmith), `astrid-nygaard` (Apothecary Merchant), `alistair-armitage` (Elder Cain)
-  - Monsters & Bosses: `graven-belfry` (Abyss Lord), `armored-lich-vespera` (Bone Lord), `alderbark-ancient` (Treant Boss), `hakan-cetin` (Death Knight), `farhad-shirazi` (Necromancer), `bone-golem-ossian` (Skeleton), `vexx-oilgrease` (Goblin), `salamander-knight-ignis` (Flame Fiend), `crystal-titan-topaz` (Lava Golem), `borak-stonehoof` (Minotaur Demon)
+  - Sanctuary Statues: `cedric-beaumont` (Carved Granite Cathedral Paladin Monument)
+  - Monsters & Bosses: `graven-belfry` (Abyss Lord), `armored-lich-vespera` (Bone Lord), `alderbark-ancient` (Treant Boss), `hakan-cetin` (Death Knight), `farhad-shirazi` (Necromancer), `bone-golem-ossian` (Skeleton), `vexx-oilgrease` (Goblin), `salamander-knight-ignis` (Flame Fiend), `crystal-titan-topaz` (Lava Golem), `borak-stonehoof` (Darkwood Feral Minotaur Beast & Spirit Beast)
   - Shared Mixamo Animations: `breathing_idle`, `great_sword_idle`, `magic_idle`, `standard_walk`, `standard_run`, `great_sword_slash`, `great_sword_spin_attack`, `fireball`, `summon_spell`, `hit_reaction`, `standing_death`
 
 ---
@@ -29,12 +30,11 @@ This project uses open-source / game-licensed 3D models, photogrammetry PBR text
 
 ---
 
-## 3. Rogue Gauntlet 3D Equipment, Prop & Wolf Models
+## 3. Rogue Gauntlet 3D Equipment & Architectural Prop Models
 - **Source**: https://github.com/arabold/rogue-gauntlet
 - **Bundled Assets**:
-  - `public/assets/models/monsters/wolf.glb`
   - `public/assets/models/items/{weapon_sword,weapon_staff,helmet,armor,shield,ring,amulet,potion,chest,shrine,rift_altar}.glb`
-  - `public/assets/models/env/{brazier,pillar,statue_knight,statue_mage,mine_shoring,sunken_altar}.glb`
+  - `public/assets/models/env/{brazier,pillar,mine_shoring,sunken_altar}.glb`
 - **License**: **Apache License 2.0 with Commons Clause License Condition v1.0** (non-commercial open-source use permitted; commercial sale of the assets or software is prohibited without permission from the licensor).
 
 ---
