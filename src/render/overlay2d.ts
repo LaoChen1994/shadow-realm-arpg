@@ -4,6 +4,7 @@ import {
   GEM_DEFINITIONS,
   INITIAL_CAMPS,
   ITEM_SETS,
+  LIFE_MATERIALS,
   QUEST_DEFINITIONS,
   RARITY_META,
   SHRINE_META,
@@ -350,14 +351,22 @@ export class Overlay2D {
     height: number,
   ): void {
     const isShrine = inter.kind === 'shrine';
-    const anchorH = isShrine ? 3.1 : 1.7;
+    const isHerb = inter.kind === 'herb';
+    const isFishing = inter.kind === 'fishing_spot';
+    const anchorH = isShrine ? 3.1 : isHerb ? 1.35 : isFishing ? 1.25 : 1.7;
     if (!this.project(inter.x, inter.y, anchorH, camera, width, height)) return;
 
     const sx = Math.round(this.projOut.sx);
     const sy = Math.round(this.projOut.sy - 8);
-    const accent =
-      isShrine && inter.shrineKind ? SHRINE_META[inter.shrineKind].color : '#ffd24d';
-    const label = `✦ ${inter.name || (isShrine ? '远古神坛' : '秘境宝箱')}`;
+    const accent = isHerb
+      ? LIFE_MATERIALS[inter.herbMaterial ?? 'moonleaf'].color
+      : isFishing
+        ? '#5ee6ff'
+        : isShrine && inter.shrineKind
+          ? SHRINE_META[inter.shrineKind].color
+          : '#ffd24d';
+    const prefix = isHerb ? '✿ 采集 · ' : isFishing ? '⚓ 垂钓 · ' : '✦ ';
+    const label = `${prefix}${inter.name || (isShrine ? '远古神坛' : '秘境宝箱')}`;
 
     ctx.save();
     ctx.font = `bold 11.5px ${FONT_FAMILY}`;

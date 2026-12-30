@@ -159,6 +159,14 @@ function bootstrap(): void {
       sound.unlock();
       return engine.claimQuest(questId);
     },
+    brewAlchemyRecipe: (recipeId) => {
+      sound.unlock();
+      return engine.brewAlchemyRecipe(recipeId);
+    },
+    claimAchievement: (achievementId) => {
+      sound.unlock();
+      return engine.claimAchievement(achievementId);
+    },
     interactNearestNpc: () => {
       sound.unlock();
       return engine.interactNearestNpc();
@@ -357,6 +365,16 @@ function bootstrap(): void {
     }
     if (key === 'r') {
       engine.openModal(state.activeModal === 'rift' ? 'none' : 'rift');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'l') {
+      engine.openModal(state.activeModal === 'alchemy' ? 'none' : 'alchemy');
+      e.preventDefault();
+      return;
+    }
+    if (key === 'u') {
+      engine.openModal(state.activeModal === 'achievements' ? 'none' : 'achievements');
       e.preventDefault();
       return;
     }

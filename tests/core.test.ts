@@ -52,6 +52,7 @@ import {
   CLOUD_CRITICAL_DEBOUNCE_MS,
   CLOUD_SYNC_INTERVAL_MS,
   GameEngine,
+  countClaimableAchievements,
   reconcileLocalAndCloudSave,
 } from '../src/core/engine.ts';
 
@@ -1492,21 +1493,26 @@ describe('V2 Loop 1: Summoner Legion, Class Skill Tree, 6-Chapter Story & Legacy
     // Cannot advance Chapter 2 before killing 6 darkwood monsters
     expect(engine.advanceStory()).toBe(false);
 
-    // Complete Chapters 2..6 via kills & advanceStory
+    // Complete Chapters 2..8 via kills, rift clear, and final talk & advanceStory
     for (let ch = 1; ch < STORY_CHAPTERS.length; ch += 1) {
       const def = STORY_CHAPTERS[ch];
-      st.enemies = [];
-      for (let k = 0; k < def.requiredCount; k += 1) {
-        const tpl =
-          def.kind === 'kill_boss'
-            ? def.targetTemplateId!
-            : def.targetZone === 'bonegrave'
-              ? 'skeleton'
-              : 'goblin';
-        const foe = spawnEnemyFromTemplate(tpl, 2200 + k * 10, 760);
-        foe.hp = 1;
-        st.enemies.push(foe);
-        damageEnemy(st, foe, 10, { rng: makeSeededRng(800 + ch * 20 + k) });
+      if (def.kind === 'clear_rift') {
+        st.player.highestRiftTier = 1;
+        st.story.progress = def.requiredCount;
+      } else if (def.kind !== 'talk_npc') {
+        st.enemies = [];
+        for (let k = 0; k < def.requiredCount; k += 1) {
+          const tpl =
+            def.kind === 'kill_boss'
+              ? def.targetTemplateId!
+              : def.targetZone === 'bonegrave'
+                ? 'skeleton'
+                : 'goblin';
+          const foe = spawnEnemyFromTemplate(tpl, 2200 + k * 10, 760);
+          foe.hp = 1;
+          st.enemies.push(foe);
+          damageEnemy(st, foe, 10, { rng: makeSeededRng(800 + ch * 20 + k) });
+        }
       }
       expect(st.story.progress).toBe(def.requiredCount);
       expect(engine.advanceStory()).toBe(true);
@@ -1922,5 +1928,53 @@ describe('Cloud Save Throttling & Close-Retention Guard', () => {
     expect(r4.source).toBe('cloud');
     expect(r4.shouldPushToCloud).toBe(false);
     expect(r4.payload?.player.level).toBe(12);
+  });
+
+  it('supports V11 herbalism, fishing, alchemy brewing, side quests, and achievements', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('mage', '炼金旅者');
+    const st = engine.getState();
+
+    // 1. Gather a wild herb in Darkwood via interactNearestNpc
+    const herb = st.interactables.find((i) => i.kind === 'herb' && i.herbMaterial === 'moonleaf');
+    expect(herb).toBeDefined();
+    st.player.x = herb!.x;
+    st.player.y = herb!.y;
+    expect(engine.interactNearestNpc()).toBe(true);
+    expect(herb!.opened).toBe(true);
+    expect(st.player.lifeMaterials?.moonleaf ?? 0).toBeGreaterThanOrEqual(1);
+    expect(st.player.lifeStats?.herbsGathered).toBe(1);
+    expect(st.quests.find((q) => q.id === 'sq_herbal_gather')?.progress).toBe(1);
+
+    // 2. Fish at Sanctuary Jade Pond Pier
+    const fishSpot = st.interactables.find((i) => i.kind === 'fishing_spot');
+    expect(fishSpot).toBeDefined();
+    st.player.x = fishSpot!.x;
+    st.player.y = fishSpot!.y;
+    expect(engine.interactNearestNpc()).toBe(true);
+    expect(st.player.lifeStats?.fishCaught).toBe(1);
+    expect(st.quests.find((q) => q.id === 'sq_lake_fishing')?.progress).toBe(1);
+
+    // 3. Brew Vitality Elixir in Alchemy Workshop -> gains HP potions + completes sq_first_alchemy
+    st.player.gold = 500;
+    st.player.lifeMaterials!.moonleaf = 4;
+    const prevHpPots = st.player.hpPotions;
+    const brewRes = engine.brewAlchemyRecipe('elixir_vitality');
+    expect(brewRes.ok).toBe(true);
+    expect(st.player.hpPotions).toBe(prevHpPots + 3);
+    expect(st.player.lifeStats?.potionsBrewed).toBe(1);
+    const alcQuest = st.quests.find((q) => q.id === 'sq_first_alchemy');
+    expect(alcQuest?.completed).toBe(true);
+    expect(engine.claimQuest('sq_first_alchemy')).toBe(true);
+
+    // 4. Achievement progression & single-claim guard
+    st.player.kills = 12;
+    expect(countClaimableAchievements(st)).toBeGreaterThanOrEqual(1);
+    const goldBefore = st.player.gold;
+    const achRes = engine.claimAchievement('ach_slay_10');
+    expect(achRes.ok).toBe(true);
+    expect(st.player.gold).toBeGreaterThan(goldBefore);
+    expect(engine.claimAchievement('ach_slay_10').ok).toBe(false);
+    expect(STORY_CHAPTERS.length).toBe(8);
   });
 });
