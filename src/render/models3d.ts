@@ -2206,85 +2206,105 @@ interface EnemyExtras {
 
 function buildGoblin(enemy: EnemyEntity): { rig: AnimatedRig; extras: EnemyExtras } {
   const rb = new RigBuilder();
-  const skin = rb.mat(enemy.bodyColor || 0x4f9840, { roughness: 0.68, metalness: 0.06 });
-  const vest = rb.mat(0x4d3320, { roughness: 0.86, metalness: 0.08 });
-  const clubWood = rb.mat(0x5c3c22, { roughness: 0.88, metalness: 0.05 });
-  const iron = rb.mat(0x7c8696, { metalness: 0.84, roughness: 0.30 });
-  const tuskMat = rb.mat(0xe6dec8, { roughness: 0.45, metalness: 0.05 });
-  const eyeGlow = rb.mat(0xff6b22, { emissive: 0xff3b0c, emissiveIntensity: 2.8, roughness: 0.16 });
+  const skin = rb.mat(enemy.bodyColor || 0x4f9a3e, { roughness: 0.68, metalness: 0.05, surface: 'organic' });
+  const darkSkin = rb.mat(0x366d2b, { roughness: 0.74, metalness: 0.04, surface: 'organic' });
+  const vest = rb.mat(0x5a3a22, { roughness: 0.84, metalness: 0.08, surface: 'cloth' });
+  const clubWood = rb.mat(0x634024, { roughness: 0.86, metalness: 0.05, surface: 'wood' });
+  const iron = rb.mat(0x8a96a8, { metalness: 0.86, roughness: 0.28, surface: 'metal' });
+  const tuskMat = rb.mat(0xebe4ce, { roughness: 0.42, metalness: 0.05, surface: 'organic' });
+  const eyeGlow = rb.mat(0xff641e, { emissive: 0xff3b0c, emissiveIntensity: 1.85, roughness: 0.16, surface: 'none' });
 
-  // Spindly crouched legs
-  const legGeo = cachedGeo('gob_leg', () => new THREE.CylinderGeometry(0.075, 0.06, 0.50, 7));
-  const footGeo = cachedGeo('gob_foot', () => new THREE.BoxGeometry(0.13, 0.09, 0.25));
-  const leftLeg = new THREE.Group();
-  leftLeg.position.set(0.15, 0.50, 0);
-  leftLeg.add(rb.mesh(legGeo, skin, [0, -0.23, 0]));
-  leftLeg.add(rb.mesh(footGeo, vest, [0, -0.46, 0.06]));
-  rb.body.add(leftLeg);
+  // Crouched Bent Articulated Goblin Legs with Leather Shin Wraps
+  const makeGobLeg = (side: 1 | -1): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.16, 0.52, 0);
+    leg.add(rb.mesh(cachedGeo('gob_thigh_v6', () => new THREE.CylinderGeometry(0.088, 0.068, 0.28, 10)), skin, [0, -0.12, 0.04], [-0.35, 0, 0]));
+    leg.add(rb.mesh(cachedGeo('gob_shin_v6', () => new THREE.CylinderGeometry(0.066, 0.054, 0.28, 10)), vest, [0, -0.34, 0.02], [0.24, 0, 0]));
+    leg.add(rb.mesh(cachedGeo('gob_foot_v6', () => new THREE.SphereGeometry(0.095, 10, 8)), vest, [0, -0.47, 0.07], undefined, [0.82, 0.52, 1.45]));
+    rb.body.add(leg);
+    return leg;
+  };
+  const leftLeg = makeGobLeg(1);
+  const rightLeg = makeGobLeg(-1);
 
-  const rightLeg = new THREE.Group();
-  rightLeg.position.set(-0.15, 0.50, 0);
-  rightLeg.add(rb.mesh(legGeo, skin, [0, -0.23, 0]));
-  rightLeg.add(rb.mesh(footGeo, vest, [0, -0.46, 0.06]));
-  rb.body.add(rightLeg);
-
-  // Deeper Hunched Raider Torso + Patched Leather Vest + Hunched Back Ridge
+  // Hunched Sculpted LatheGeometry Pot-Bellied Raider Torso + Patched Leather Armor & Loincloth
   const torso = new THREE.Group();
   torso.position.set(0, 0.52, 0);
-  torso.rotation.x = 0.42;
-  torso.add(rb.mesh(cachedGeo('gob_torso', () => new THREE.CylinderGeometry(0.25, 0.20, 0.54, 8)), vest, [0, 0.26, 0], undefined, [1.08, 1, 0.88]));
-  torso.add(rb.mesh(cachedGeo('gob_hump', () => new THREE.DodecahedronGeometry(0.18, 0)), vest, [0, 0.44, -0.14], undefined, [1.2, 0.9, 0.9]));
-  torso.add(rb.mesh(cachedGeo('gob_belt', () => new THREE.TorusGeometry(0.22, 0.04, 6, 12)), iron, [0, 0.09, 0], [Math.PI * 0.5, 0, 0]));
-  // Strapped hip dagger
-  torso.add(rb.mesh(createSwordBladeGeo(0.36, 0.09, 0.02), iron, [0.22, 0.06, 0.04], [0.2, 0, -0.45]));
+  torso.rotation.x = 0.44;
+  torso.add(rb.mesh(createSculptedTorsoGeo('gob_torso_v6', 0.21, 0.26, 0.27, 0.24, 0.56), vest, [0, 0.28, 0], undefined, [1.08, 1, 0.96]));
+  torso.add(rb.mesh(cachedGeo('gob_hump_v6', () => new THREE.SphereGeometry(0.19, 10, 8)), darkSkin, [0, 0.44, -0.14], undefined, [1.18, 0.86, 0.92]));
+  torso.add(rb.mesh(cachedGeo('gob_belt_v6', () => new THREE.TorusGeometry(0.24, 0.042, 8, 16)), iron, [0, 0.10, 0], [Math.PI * 0.5, 0, 0]));
+  torso.add(rb.mesh(cachedGeo('gob_loin_v6', () => createCapeGeo(0.24, 0.30, 0.34)), vest, [0, 0.08, 0.18], [-0.25, 0, 0]));
+  // Strapped hip iron cleaver
+  torso.add(rb.mesh(createSwordBladeGeo(0.38, 0.10, 0.022), iron, [0.24, 0.08, 0.04], [0.2, 0, -0.48]));
   rb.body.add(torso);
 
-  // Oversized Goblin Head + Sweeping Pointed Ears + Hooked Nose + Tusks + Bright Crimson-Amber Eyes
+  // Expressive Sculpted Goblin Head (Heavy Brow, Swept Pointed Ears, Hooked Nose, Snarling Jaw & Tusks)
   const head = new THREE.Group();
-  head.position.set(0, 0.98, 0.22);
-  head.add(rb.mesh(cachedGeo('gob_head', () => new THREE.DodecahedronGeometry(0.23, 1)), skin, [0, 0.14, 0], undefined, [1.10, 0.92, 1.08]));
-  // Oversized swept-out pointed ears
-  const earGeo = cachedGeo('gob_ear', () => new THREE.ConeGeometry(0.075, 0.42, 5));
-  head.add(rb.mesh(earGeo, skin, [0.27, 0.19, -0.04], [-0.24, 0, -1.26]));
-  head.add(rb.mesh(earGeo, skin, [-0.27, 0.19, -0.04], [-0.24, 0, 1.26]));
-  // Hooked nose & fierce lower tusks
-  head.add(rb.mesh(cachedGeo('gob_nose', () => new THREE.ConeGeometry(0.055, 0.19, 5)), skin, [0, 0.10, 0.24], [1.78, 0, 0]));
-  const tuskGeo = cachedGeo('gob_tusk', () => new THREE.ConeGeometry(0.022, 0.09, 4));
-  head.add(rb.mesh(tuskGeo, tuskMat, [0.07, 0.04, 0.20], [0.2, 0, -0.25]));
-  head.add(rb.mesh(tuskGeo, tuskMat, [-0.07, 0.04, 0.20], [0.2, 0, 0.25]));
-  // Bright crimson-amber glowing eyes
-  const eyeGeo = cachedGeo('gob_eye', () => new THREE.SphereGeometry(0.044, 6, 6));
-  head.add(rb.mesh(eyeGeo, eyeGlow, [0.09, 0.17, 0.20], undefined, [1.15, 0.8, 0.8], false));
-  head.add(rb.mesh(eyeGeo, eyeGlow, [-0.09, 0.17, 0.20], undefined, [1.15, 0.8, 0.8], false));
+  head.position.set(0, 1.00, 0.24);
+  head.add(rb.mesh(cachedGeo('gob_head_v6', () => new THREE.SphereGeometry(0.23, 14, 12)), skin, [0, 0.15, 0], undefined, [1.12, 0.90, 1.08]));
+  head.add(rb.mesh(cachedGeo('gob_brow_v6', () => new THREE.BoxGeometry(0.28, 0.055, 0.12)), darkSkin, [0, 0.22, 0.18], [0.15, 0, 0]));
+  head.add(rb.mesh(cachedGeo('gob_jaw_v6', () => new THREE.BoxGeometry(0.20, 0.09, 0.16)), darkSkin, [0, 0.03, 0.15]));
+  // Swept curved goblin ears (tapered spline!)
+  const earL = cachedGeo('gob_ear_L_v6', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(0.18, 0.17, 0.0), new THREE.Vector3(0.36, 0.22, -0.08), new THREE.Vector3(0.48, 0.18, -0.18)],
+      0.068,
+      0.012,
+      8,
+      6,
+    ),
+  );
+  const earR = cachedGeo('gob_ear_R_v6', () =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(-0.18, 0.17, 0.0), new THREE.Vector3(-0.36, 0.22, -0.08), new THREE.Vector3(-0.48, 0.18, -0.18)],
+      0.068,
+      0.012,
+      8,
+      6,
+    ),
+  );
+  head.add(rb.mesh(earL, skin));
+  head.add(rb.mesh(earR, skin));
+  // Hooked nose & curved lower tusks
+  head.add(rb.mesh(cachedGeo('gob_nose_v6', () => new THREE.ConeGeometry(0.052, 0.20, 8)), darkSkin, [0, 0.11, 0.24], [1.82, 0, 0]));
+  const tuskGeo = cachedGeo('gob_tusk_v6', () => new THREE.ConeGeometry(0.024, 0.10, 6));
+  head.add(rb.mesh(tuskGeo, tuskMat, [0.075, 0.05, 0.21], [0.22, 0, -0.25]));
+  head.add(rb.mesh(tuskGeo, tuskMat, [-0.075, 0.05, 0.21], [0.22, 0, 0.25]));
+  // Fierce glowing amber eyes
+  const eyeGeo = cachedGeo('gob_eye_v6', () => new THREE.SphereGeometry(0.042, 8, 8));
+  head.add(rb.mesh(eyeGeo, eyeGlow, [0.092, 0.17, 0.20], undefined, [1.2, 0.72, 0.7], false));
+  head.add(rb.mesh(eyeGeo, eyeGlow, [-0.092, 0.17, 0.20], undefined, [1.2, 0.72, 0.7], false));
   rb.body.add(head);
 
-  // Arms + Iron-Studded Wooden Raider Club + Battered Buckler
-  const armGeo = cachedGeo('gob_arm', () => new THREE.CylinderGeometry(0.068, 0.054, 0.48, 7));
+  // Articulated Arms + Iron-Rimmed Wooden Buckler + Spiked Raider Club
+  const armGeo = cachedGeo('gob_arm_v6', () => new THREE.CylinderGeometry(0.072, 0.056, 0.48, 10));
   const leftArm = new THREE.Group();
-  leftArm.position.set(0.28, 0.92, 0.10);
+  leftArm.position.set(0.30, 0.94, 0.11);
+  leftArm.add(buildSpikedPauldron(rb, vest, iron, iron, 1, 0.56, false));
   leftArm.add(rb.mesh(armGeo, skin, [0.04, -0.22, 0.05], [-0.32, 0, 0.16]));
-  leftArm.add(rb.mesh(cachedGeo('gob_buckler', () => new THREE.CylinderGeometry(0.24, 0.24, 0.055, 10)), clubWood, [0.13, -0.36, 0.15], [0, 0, Math.PI * 0.45]));
-  leftArm.add(rb.mesh(cachedGeo('gob_boss', () => new THREE.SphereGeometry(0.072, 7, 5)), iron, [0.16, -0.36, 0.15]));
+  leftArm.add(rb.mesh(cachedGeo('gob_buckler_v6', () => new THREE.CylinderGeometry(0.25, 0.25, 0.055, 14)), clubWood, [0.14, -0.36, 0.16], [0, 0, Math.PI * 0.45]));
+  leftArm.add(rb.mesh(cachedGeo('gob_brim_v6', () => new THREE.TorusGeometry(0.25, 0.022, 6, 16)), iron, [0.14, -0.36, 0.16], [0, Math.PI * 0.5, 0]));
+  leftArm.add(rb.mesh(cachedGeo('gob_boss_v6', () => new THREE.SphereGeometry(0.078, 8, 6)), iron, [0.17, -0.36, 0.16]));
   rb.body.add(leftArm);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(-0.28, 0.92, 0.10);
+  rightArm.position.set(-0.30, 0.94, 0.11);
   rightArm.add(rb.mesh(armGeo, skin, [-0.04, -0.22, 0.05], [-0.32, 0, -0.16]));
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(-0.06, -0.44, 0.14);
+  weaponPivot.position.set(-0.06, -0.44, 0.15);
   weaponPivot.rotation.set(Math.PI * 0.45, 0, 0);
-  // Spiked gnarled wooden raider club with iron band!
-  weaponPivot.add(rb.mesh(cachedGeo('gob_club', () => new THREE.CylinderGeometry(0.115, 0.042, 0.64, 7)), clubWood, [0, 0.26, 0]));
-  weaponPivot.add(rb.mesh(cachedGeo('gob_cband', () => new THREE.TorusGeometry(0.098, 0.022, 5, 10)), iron, [0, 0.44, 0], [Math.PI * 0.5, 0, 0]));
-  const nailGeo = cachedGeo('gob_nail', () => new THREE.ConeGeometry(0.026, 0.12, 4));
-  weaponPivot.add(rb.mesh(nailGeo, iron, [0.11, 0.46, 0], [0, 0, -Math.PI * 0.5]));
-  weaponPivot.add(rb.mesh(nailGeo, iron, [-0.11, 0.46, 0], [0, 0, Math.PI * 0.5]));
-  weaponPivot.add(rb.mesh(nailGeo, iron, [0, 0.46, 0.11], [Math.PI * 0.5, 0, 0]));
+  weaponPivot.add(rb.mesh(cachedGeo('gob_club_v6', () => new THREE.CylinderGeometry(0.125, 0.044, 0.66, 10)), clubWood, [0, 0.26, 0]));
+  weaponPivot.add(rb.mesh(cachedGeo('gob_cband_v6', () => new THREE.TorusGeometry(0.106, 0.024, 6, 12)), iron, [0, 0.45, 0], [Math.PI * 0.5, 0, 0]));
+  const nailGeo = cachedGeo('gob_nail_v6', () => new THREE.ConeGeometry(0.028, 0.14, 5));
+  weaponPivot.add(rb.mesh(nailGeo, iron, [0.12, 0.47, 0], [0, 0, -Math.PI * 0.5]));
+  weaponPivot.add(rb.mesh(nailGeo, iron, [-0.12, 0.47, 0], [0, 0, Math.PI * 0.5]));
+  weaponPivot.add(rb.mesh(nailGeo, iron, [0, 0.47, 0.12], [Math.PI * 0.5, 0, 0]));
   rightArm.add(weaponPivot);
   rb.body.add(rightArm);
 
   return {
-    rig: rb.finalize(1.42, { head, leftArm, rightArm, leftLeg, rightLeg, weaponPivot }),
+    rig: rb.finalize(1.44, { head, leftArm, rightArm, leftLeg, rightLeg, weaponPivot }),
     extras: { mode: 'biped' },
   };
 }
@@ -2296,99 +2316,121 @@ function buildWolfRig(
 ): { rig: AnimatedRig; extras: EnemyExtras } {
   const rb = new RigBuilder();
   const fur = rb.mat(bodyColor, {
-    roughness: spectral ? 0.25 : 0.86,
+    roughness: spectral ? 0.25 : 0.84,
     metalness: spectral ? 0.12 : 0.05,
     emissive: spectral ? 0x1ee8a6 : 0x000000,
-    emissiveIntensity: spectral ? 1.15 : 0,
+    emissiveIntensity: spectral ? 1.05 : 0,
     transparent: spectral,
-    opacity: spectral ? 0.74 : 1,
+    opacity: spectral ? 0.76 : 1,
+    surface: spectral ? 'none' : 'cloth',
   });
-  const darkFur = rb.mat(spectral ? 0x62ffd0 : 0x262d3a, {
-    roughness: spectral ? 0.22 : 0.90,
+  const darkFur = rb.mat(spectral ? 0x62ffd0 : 0x262e3d, {
+    roughness: spectral ? 0.22 : 0.88,
     metalness: 0.06,
     emissive: spectral ? 0x28ffbd : 0x000000,
-    emissiveIntensity: spectral ? 1.35 : 0,
+    emissiveIntensity: spectral ? 1.25 : 0,
     transparent: spectral,
     opacity: spectral ? 0.68 : 1,
+    surface: spectral ? 'none' : 'cloth',
   });
   const eyeMat = rb.mat(eyeColor, {
     emissive: eyeColor,
-    emissiveIntensity: 2.8,
+    emissiveIntensity: 2.1,
     roughness: 0.12,
+    surface: 'none',
   });
-  const fangMat = rb.mat(0xf2efe4, { roughness: 0.3, emissive: spectral ? 0x99ffe6 : 0x000000, emissiveIntensity: spectral ? 1.2 : 0 });
+  const fangMat = rb.mat(0xf2efe4, { roughness: 0.3, emissive: spectral ? 0x99ffe6 : 0x000000, emissiveIntensity: spectral ? 1.0 : 0, surface: 'organic' });
 
-  // Elongated Muscular Quadruped Body
-  const chestGeo = cachedGeo('wolf_chest', () => new THREE.CylinderGeometry(0.28, 0.24, 0.66, 9));
-  rb.body.add(rb.mesh(chestGeo, fur, [0, 0.74, 0.20], [Math.PI * 0.5, 0, 0], [1.05, 1, 0.95], !spectral));
-  const loinGeo = cachedGeo('wolf_loin', () => new THREE.CylinderGeometry(0.23, 0.20, 0.58, 9));
-  rb.body.add(rb.mesh(loinGeo, fur, [0, 0.72, -0.28], [Math.PI * 0.5, 0, 0], [0.95, 1, 0.88], !spectral));
+  // Continuous Organic Sculpted LatheGeometry Wolf Torso (Deep Ribcage -> Tucked Belly -> Muscular Haunches!)
+  const wolfBodyGeo = cachedGeo('wolf_body_lathe_v6', () => {
+    const pts = [
+      new THREE.Vector2(0.01, -0.64),
+      new THREE.Vector2(0.18, -0.56),
+      new THREE.Vector2(0.24, -0.34), // muscular haunches
+      new THREE.Vector2(0.18, -0.06), // tucked athletic waist
+      new THREE.Vector2(0.30, 0.28), // deep predator ribcage
+      new THREE.Vector2(0.26, 0.50),
+      new THREE.Vector2(0.01, 0.60),
+    ];
+    const g = new THREE.LatheGeometry(pts, 16);
+    g.rotateX(Math.PI * 0.5);
+    return g;
+  });
+  rb.body.add(rb.mesh(wolfBodyGeo, fur, [0, 0.74, -0.02], undefined, [0.96, 1.06, 1.04], !spectral));
 
-  // Thick Mane & Dorsal Corrupted Spine Ridge
-  const ruffGeo = cachedGeo('wolf_ruff', () => new THREE.ConeGeometry(0.32, 0.44, 8));
-  rb.body.add(rb.mesh(ruffGeo, darkFur, [0, 0.82, 0.42], [-0.85, 0, 0], undefined, !spectral));
-  const spikeGeo = cachedGeo('wolf_spine', () => new THREE.ConeGeometry(0.048, 0.20, 5));
+  // Sculpted Shaggy Neck Mane Tufts & Dorsal Spine Ridge
+  const ruffGeo = cachedGeo('wolf_ruff_v6', () => new THREE.ConeGeometry(0.28, 0.42, 10));
+  rb.body.add(rb.mesh(ruffGeo, darkFur, [0, 0.84, 0.40], [-0.95, 0, 0], [1.18, 1, 0.92], !spectral));
+  const maneTuftGeo = cachedGeo('wolf_tuft_v6', () => new THREE.ConeGeometry(0.11, 0.30, 6));
+  for (let i = -1; i <= 1; i++) {
+    rb.body.add(rb.mesh(maneTuftGeo, darkFur, [i * 0.16, 0.94, 0.34], [-0.72, 0, -i * 0.35], undefined, !spectral));
+  }
+  const spikeGeo = cachedGeo('wolf_spine_v6', () => new THREE.ConeGeometry(0.052, 0.22, 6));
   for (let i = 0; i < 4; i++) {
-    rb.body.add(rb.mesh(spikeGeo, spectral ? eyeMat : darkFur, [0, 0.98 - i * 0.03, 0.28 - i * 0.22], [-0.45, 0, 0], undefined, !spectral));
+    rb.body.add(rb.mesh(spikeGeo, spectral ? eyeMat : darkFur, [0, 1.02 - i * 0.04, 0.22 - i * 0.20], [-0.55, 0, 0], undefined, !spectral));
   }
 
-  // Wolf Head with Snout, Fangs, Ears & Glowing Eyes
+  // Sculpted Predator Wolf Head (Cranium, Cheek Ruff, Tapered Muzzle, Fangs, Pointed Ears & Glowing Eyes)
   const head = new THREE.Group();
-  head.position.set(0, 0.88, 0.56);
-  head.add(rb.mesh(cachedGeo('wolf_cranium', () => new THREE.BoxGeometry(0.32, 0.28, 0.34)), fur, [0, 0.06, 0.12], undefined, undefined, !spectral));
-  head.add(rb.mesh(cachedGeo('wolf_snout', () => new THREE.CylinderGeometry(0.08, 0.135, 0.34, 7)), fur, [0, 0.01, 0.38], [Math.PI * 0.5, 0, 0], [1.05, 1, 0.82], !spectral));
-  // Lower jaw & fangs
-  head.add(rb.mesh(cachedGeo('wolf_jaw', () => new THREE.BoxGeometry(0.15, 0.07, 0.26)), darkFur, [0, -0.07, 0.33], [0.15, 0, 0], undefined, !spectral));
-  const fangGeo = cachedGeo('wolf_fang', () => new THREE.ConeGeometry(0.022, 0.085, 4));
-  head.add(rb.mesh(fangGeo, fangMat, [0.055, -0.04, 0.44], [Math.PI, 0, 0], undefined, false));
-  head.add(rb.mesh(fangGeo, fangMat, [-0.055, -0.04, 0.44], [Math.PI, 0, 0], undefined, false));
-  // Pointed ears
-  const earGeo = cachedGeo('wolf_ear', () => new THREE.ConeGeometry(0.065, 0.22, 5));
-  head.add(rb.mesh(earGeo, darkFur, [0.12, 0.26, 0.06], [-0.15, 0, -0.18], undefined, !spectral));
-  head.add(rb.mesh(earGeo, darkFur, [-0.12, 0.26, 0.06], [-0.15, 0, 0.18], undefined, !spectral));
-  // Glowing emerald eyes
-  const eyeGeo = cachedGeo('wolf_eye', () => new THREE.SphereGeometry(0.036, 6, 6));
-  head.add(rb.mesh(eyeGeo, eyeMat, [0.105, 0.11, 0.26], undefined, undefined, false));
-  head.add(rb.mesh(eyeGeo, eyeMat, [-0.105, 0.11, 0.26], undefined, undefined, false));
+  head.position.set(0, 0.90, 0.54);
+  head.add(rb.mesh(cachedGeo('wolf_cranium_v6', () => new THREE.SphereGeometry(0.21, 14, 12)), fur, [0, 0.08, 0.10], undefined, [0.96, 0.88, 1.15], !spectral));
+  head.add(rb.mesh(cachedGeo('wolf_snout_v6', () => new THREE.CylinderGeometry(0.075, 0.145, 0.36, 10)), fur, [0, 0.03, 0.38], [Math.PI * 0.5, 0, 0], [1.02, 1, 0.80], !spectral));
+  head.add(rb.mesh(cachedGeo('wolf_nose_v6', () => new THREE.SphereGeometry(0.058, 8, 6)), darkFur, [0, 0.05, 0.56], undefined, [1.1, 0.78, 0.85], !spectral));
+  // Lower snarling jaw & sharp fangs
+  head.add(rb.mesh(cachedGeo('wolf_jaw_v6', () => new THREE.CylinderGeometry(0.055, 0.10, 0.28, 8)), darkFur, [0, -0.06, 0.34], [Math.PI * 0.5 + 0.16, 0, 0], [1.0, 1, 0.7], !spectral));
+  const fangGeo = cachedGeo('wolf_fang_v6', () => new THREE.ConeGeometry(0.024, 0.095, 5));
+  head.add(rb.mesh(fangGeo, fangMat, [0.055, -0.03, 0.46], [Math.PI, 0, 0], undefined, false));
+  head.add(rb.mesh(fangGeo, fangMat, [-0.055, -0.03, 0.46], [Math.PI, 0, 0], undefined, false));
+  // Alert swept-back pointed ears
+  const earGeo = cachedGeo('wolf_ear_v6', () => new THREE.ConeGeometry(0.072, 0.25, 6));
+  head.add(rb.mesh(earGeo, darkFur, [0.13, 0.27, 0.04], [-0.22, 0, -0.22], undefined, !spectral));
+  head.add(rb.mesh(earGeo, darkFur, [-0.13, 0.27, 0.04], [-0.22, 0, 0.22], undefined, !spectral));
+  // Glowing predator eyes
+  const eyeGeo = cachedGeo('wolf_eye_v6', () => new THREE.SphereGeometry(0.038, 8, 8));
+  head.add(rb.mesh(eyeGeo, eyeMat, [0.11, 0.12, 0.24], undefined, [1.2, 0.72, 0.7], false));
+  head.add(rb.mesh(eyeGeo, eyeMat, [-0.11, 0.12, 0.24], undefined, [1.2, 0.72, 0.7], false));
   rb.body.add(head);
 
-  // Bushy Articulated Tail
+  // Plush Curved Sweeping Wolf Tail
   const tail = new THREE.Group();
-  tail.position.set(0, 0.78, -0.56);
-  const tailGeo = cachedGeo('wolf_tail', () =>
+  tail.position.set(0, 0.78, -0.58);
+  const tailGeo = cachedGeo('wolf_tail_v6', () =>
     createTaperedCurveGeometry(
       [
         new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0, 0.06, -0.26),
-        new THREE.Vector3(0, -0.04, -0.52),
+        new THREE.Vector3(0, 0.10, -0.28),
+        new THREE.Vector3(0, 0.02, -0.56),
+        new THREE.Vector3(0, -0.08, -0.74),
       ],
-      0.085,
-      0.025,
-      9,
-      6,
+      0.105,
+      0.026,
+      12,
+      8,
     ),
   );
   tail.add(rb.mesh(tailGeo, darkFur, undefined, undefined, undefined, !spectral));
   rb.body.add(tail);
 
-  // 4 Articulated Quadruped Legs
-  const makeWolfLeg = (x: number, z: number): THREE.Group => {
+  // 4 Articulated Digitigrade Quadruped Legs (Angled Thighs, Hocks & Claws!)
+  const makeWolfLeg = (x: number, z: number, isBack: boolean): THREE.Group => {
     const leg = new THREE.Group();
-    leg.position.set(x, 0.62, z);
-    leg.add(rb.mesh(cachedGeo('wolf_uleg', () => new THREE.CylinderGeometry(0.085, 0.062, 0.34, 7)), fur, [0, -0.17, 0], undefined, undefined, !spectral));
-    leg.add(rb.mesh(cachedGeo('wolf_lleg', () => new THREE.CylinderGeometry(0.062, 0.052, 0.30, 7)), darkFur, [0, -0.45, 0.02], undefined, undefined, !spectral));
-    leg.add(rb.mesh(cachedGeo('wolf_paw', () => new THREE.BoxGeometry(0.11, 0.08, 0.18)), darkFur, [0, -0.58, 0.06], undefined, undefined, !spectral));
+    leg.position.set(x, 0.64, z);
+    const upperRot = isBack ? 0.28 : -0.14;
+    const lowerRot = isBack ? -0.34 : 0.16;
+    leg.add(rb.mesh(cachedGeo('wolf_uleg_v6', () => new THREE.CylinderGeometry(isBack ? 0.115 : 0.095, 0.068, 0.36, 10)), fur, [0, -0.16, isBack ? -0.04 : 0.02], [upperRot, 0, 0], undefined, !spectral));
+    leg.add(rb.mesh(cachedGeo('wolf_lleg_v6', () => new THREE.CylinderGeometry(0.064, 0.052, 0.34, 10)), darkFur, [0, -0.44, isBack ? -0.04 : 0.04], [lowerRot, 0, 0], undefined, !spectral));
+    leg.add(rb.mesh(cachedGeo('wolf_paw_v6', () => new THREE.SphereGeometry(0.082, 8, 6)), darkFur, [0, -0.59, 0.05], undefined, [0.88, 0.55, 1.35], !spectral));
     rb.body.add(leg);
     return leg;
   };
 
-  const frontLeft = makeWolfLeg(0.20, 0.36);
-  const frontRight = makeWolfLeg(-0.20, 0.36);
-  const backLeft = makeWolfLeg(0.19, -0.38);
-  const backRight = makeWolfLeg(-0.19, -0.38);
+  const frontLeft = makeWolfLeg(0.21, 0.34, false);
+  const frontRight = makeWolfLeg(-0.21, 0.34, false);
+  const backLeft = makeWolfLeg(0.20, -0.38, true);
+  const backRight = makeWolfLeg(-0.20, -0.38, true);
 
   return {
-    rig: rb.finalize(1.22, {
+    rig: rb.finalize(1.26, {
       head,
       leftArm: frontLeft,
       rightArm: frontRight,
@@ -3013,13 +3055,14 @@ function buildFlameImp(enemy: EnemyEntity): { rig: AnimatedRig; extras: EnemyExt
 
 function buildLavaGolem(enemy: EnemyEntity): { rig: AnimatedRig; extras: EnemyExtras } {
   const rb = new RigBuilder();
-  const obsidian = rb.mat(enemy.bodyColor || 0x2a2124, { roughness: 0.86, metalness: 0.22, flatShading: true });
-  const darkRock = rb.mat(0x1a1417, { roughness: 0.90, metalness: 0.26, flatShading: true });
-  const magmaCore = rb.mat(0xff621a, {
-    emissive: 0xff4c0d,
-    emissiveIntensity: 2.7,
-    roughness: 0.16,
-    metalness: 0.05,
+  const obsidian = rb.mat(enemy.bodyColor || 0x342a2e, { roughness: 0.78, metalness: 0.34, flatShading: true, surface: 'stone' });
+  const darkRock = rb.mat(0x221b1f, { roughness: 0.84, metalness: 0.36, flatShading: true, surface: 'stone' });
+  const magmaCore = rb.mat(0xff4a0d, {
+    emissive: 0xff3b08,
+    emissiveIntensity: 1.48,
+    roughness: 0.22,
+    metalness: 0.08,
+    surface: 'none',
   });
 
   // Heavy Stubby Basalt Pillar Legs
@@ -3078,233 +3121,243 @@ function buildLavaGolem(enemy: EnemyEntity): { rig: AnimatedRig; extras: EnemyEx
 
   return {
     rig: rb.finalize(2.88, { head, leftArm, rightArm, leftLeg, rightLeg }),
-    extras: { mode: 'golem', orbitGroup, coreMat: magmaCore, coreBaseIntensity: 2.7 },
+    extras: { mode: 'golem', orbitGroup, coreMat: magmaCore, coreBaseIntensity: 1.48 },
   };
 }
 
 function buildAbyssLordBoss(_enemy: EnemyEntity): { rig: AnimatedRig; extras: EnemyExtras } {
   const rb = new RigBuilder();
-  // Deep blood-crimson armored chitin hide with crisp specular rim contrast
-  const demonHide = rb.mat(0x7a161a, { metalness: 0.38, roughness: 0.42 });
-  // Charred-black obsidian ridged armor plates & shoulder spikes
-  const hellPlate = rb.mat(0x161117, { metalness: 0.84, roughness: 0.25 });
-  // Gleaming dark-obsidian sweeping horns & articulated wing finger-bones
-  const obsidianHorn = rb.mat(0x120e14, { metalness: 0.72, roughness: 0.22 });
-  // Crimson-veined leathery bat wing membrane
-  const wingMembrane = rb.mat(0x5c1118, { roughness: 0.62, metalness: 0.14, side: THREE.DoubleSide });
-  // Vivid glowing molten-orange cracked magma heart core
-  const moltenCore = rb.mat(0xff6a14, {
-    emissive: 0xff520c,
-    emissiveIntensity: 2.2,
-    roughness: 0.16,
+  // Rich sculpted crimson-bronze demon hide with organic scale bump (NO red plastic cylinder!)
+  const demonHide = rb.mat(0x882022, { metalness: 0.18, roughness: 0.56, surface: 'organic' });
+  // Forged dark-gunmetal hell-steel armor plates (catches IBL rim highlights cleanly!)
+  const hellPlate = rb.mat(0x362e3d, { metalness: 0.86, roughness: 0.28, surface: 'metal' });
+  const hellGold = rb.mat(0xd4963c, { metalness: 0.90, roughness: 0.24, surface: 'metal' });
+  // Gleaming carved obsidian horns & articulated wing finger-bones
+  const obsidianHorn = rb.mat(0x28202e, { metalness: 0.72, roughness: 0.24, surface: 'stone' });
+  // Deep crimson-veined leathery bat wing membrane
+  const wingMembrane = rb.mat(0x6e141c, { roughness: 0.62, metalness: 0.12, side: THREE.DoubleSide, surface: 'organic' });
+  // Controlled molten-orange lava heart (1.35 intensity avoids ACES clipping to flat white!)
+  const moltenCore = rb.mat(0xff4a0a, {
+    emissive: 0xff3b08,
+    emissiveIntensity: 1.38,
+    roughness: 0.22,
     metalness: 0.08,
+    surface: 'none',
   });
-  // Glowing golden-fire slit eyes
-  const goldenEye = rb.mat(0xffd244, {
-    emissive: 0xff9a14,
-    emissiveIntensity: 2.5,
-    roughness: 0.12,
+  const goldenEye = rb.mat(0xffc933, {
+    emissive: 0xff9210,
+    emissiveIntensity: 1.9,
+    roughness: 0.14,
     metalness: 0.1,
+    surface: 'none',
   });
-  // Twin blazing magma claws
-  const blazingClaw = rb.mat(0xffaa33, {
-    emissive: 0xff5e10,
-    emissiveIntensity: 2.3,
-    roughness: 0.18,
-    metalness: 0.25,
+  const blazingClaw = rb.mat(0xff8424, {
+    emissive: 0xff4c0c,
+    emissiveIntensity: 1.55,
+    roughness: 0.20,
+    metalness: 0.35,
+    surface: 'metal',
   });
 
-  // Towering Muscular Demonic Legs (hips at y=1.82)
-  const leftLeg = buildArmoredLeg(rb, demonHide, hellPlate, obsidianHorn, hellPlate, 1.82);
-  leftLeg.position.set(0.48, 1.82, 0);
-  leftLeg.scale.set(1.24, 1, 1.24);
-  rb.body.add(leftLeg);
+  // Towering Digitigrade Demonic Legs with Armored Knee Spikes & Cloven Obsidian Hooves
+  const makeDemonLeg = (side: 1 | -1): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.52, 1.84, 0);
+    // Muscular upper thigh angled forward
+    leg.add(rb.mesh(createSculptedTorsoGeo('ab_thigh_v6', 0.24, 0.30, 0.34, 0.28, 0.92), demonHide, [0, -0.42, 0.10], [-0.28, 0, 0]));
+    // Armored thigh plate & knee horn spike
+    leg.add(rb.mesh(cachedGeo('ab_kguard_v6', () => new THREE.DodecahedronGeometry(0.28, 0)), hellPlate, [0, -0.86, 0.24], [0.2, 0, 0]));
+    leg.add(rb.mesh(cachedGeo('ab_kspike_v6', () => new THREE.ConeGeometry(0.09, 0.42, 6)), obsidianHorn, [0, -0.84, 0.46], [1.2, 0, 0]));
+    // Lower armored shin angled back to digitigrade hock
+    leg.add(rb.mesh(cachedGeo('ab_shin_v6', () => new THREE.CylinderGeometry(0.22, 0.16, 0.86, 10)), hellPlate, [0, -1.32, 0.04], [0.26, 0, 0]));
+    // Cloven obsidian hoof & fiery heel spur
+    leg.add(rb.mesh(cachedGeo('ab_hoof_v6', () => new THREE.CylinderGeometry(0.18, 0.28, 0.26, 8)), obsidianHorn, [side * 0.04, -1.72, 0.14]));
+    leg.add(rb.mesh(cachedGeo('ab_spur_v6', () => new THREE.ConeGeometry(0.065, 0.28, 5)), hellGold, [0, -1.62, -0.14], [-1.1, 0, 0]));
+    rb.body.add(leg);
+    return leg;
+  };
+  const leftLeg = makeDemonLeg(1);
+  const rightLeg = makeDemonLeg(-1);
 
-  const rightLeg = buildArmoredLeg(rb, demonHide, hellPlate, obsidianHorn, hellPlate, 1.82);
-  rightLeg.position.set(-0.48, 1.82, 0);
-  rightLeg.scale.set(1.24, 1, 1.24);
-  rb.body.add(rightLeg);
+  // Sculpted Broad-Shouldered Muscular Demon Torso (LatheGeometry V-Taper + Segmented Hell-Steel Skirt!)
+  rb.body.add(rb.mesh(createSculptedTorsoGeo('ab_torso_v6', 0.56, 0.48, 1.06, 1.24, 2.02), demonHide, [0, 2.74, 0], [0.10, 0, 0], [1.14, 1, 0.86]));
+  // Armored demon war-belt & tasset plates hanging over thighs
+  rb.body.add(rb.mesh(cachedGeo('ab_belt_v6', () => new THREE.TorusGeometry(0.58, 0.12, 8, 18)), hellPlate, [0, 1.88, 0.02], [Math.PI * 0.5, 0, 0], [1.14, 0.92, 1]));
+  rb.body.add(rb.mesh(cachedGeo('ab_buckle_v6', () => new THREE.OctahedronGeometry(0.22, 0)), hellGold, [0, 1.88, 0.56], undefined, [1.1, 1.35, 0.55]));
+  const tassetGeo = cachedGeo('ab_tasset_v6', () => createCapeGeo(0.46, 0.58, 0.86));
+  rb.body.add(rb.mesh(tassetGeo, hellPlate, [0, 1.80, 0.48], [0.14, 0, 0]));
+  rb.body.add(rb.mesh(tassetGeo, hellPlate, [0.58, 1.82, 0.04], [0, Math.PI * 0.5, 0.22], [0.85, 0.9, 1]));
+  rb.body.add(rb.mesh(tassetGeo, hellPlate, [-0.58, 1.82, 0.04], [0, -Math.PI * 0.5, -0.22], [0.85, 0.9, 1]));
 
-  // Muscular Crimson Armored Chitin Torso + Cracked Magma Heart Core
-  rb.body.add(rb.mesh(cachedGeo('ab_waist', () => new THREE.CylinderGeometry(0.68, 0.52, 0.65, 8)), hellPlate, [0, 2.02, 0], undefined, [1.12, 1, 0.86]));
-  rb.body.add(rb.mesh(cachedGeo('ab_chest', () => new THREE.CylinderGeometry(1.08, 0.68, 1.42, 8)), demonHide, [0, 2.95, 0], [0, Math.PI / 8, 0], [1.16, 1, 0.86]));
+  // Recessed Volcanic Furnace Ribcage (Glowing Lava Fissure Core Caged Inside 6 Curved Obsidian Ribs — clearly protruding over chest!)
+  rb.body.add(rb.mesh(cachedGeo('ab_core_v6', () => new THREE.SphereGeometry(0.46, 12, 10)), moltenCore, [0, 2.96, 0.72], undefined, [1.02, 1.20, 0.42], false));
+  const ribCurveL = (y: number, scale: number) =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(0.06, y, 0.96), new THREE.Vector3(0.62 * scale, y + 0.08, 0.84), new THREE.Vector3(1.02 * scale, y - 0.04, 0.28)],
+      0.095,
+      0.048,
+      10,
+      7,
+    );
+  const ribCurveR = (y: number, scale: number) =>
+    createTaperedCurveGeometry(
+      [new THREE.Vector3(-0.06, y, 0.96), new THREE.Vector3(-0.62 * scale, y + 0.08, 0.84), new THREE.Vector3(-1.02 * scale, y - 0.04, 0.28)],
+      0.095,
+      0.048,
+      10,
+      7,
+    );
+  for (let i = 0; i < 3; i++) {
+    const ry = 2.66 + i * 0.30;
+    const sc = 0.88 + i * 0.14;
+    rb.body.add(rb.mesh(cachedGeo(`ab_ribL_v6_${i}`, () => ribCurveL(ry, sc)), hellPlate));
+    rb.body.add(rb.mesh(cachedGeo(`ab_ribR_v6_${i}`, () => ribCurveR(ry, sc)), hellPlate));
+  }
+  // Ornate Hell-Gold Sternum Spine Crest
+  rb.body.add(rb.mesh(cachedGeo('ab_sternum_v6', () => new THREE.ConeGeometry(0.20, 0.76, 6)), hellGold, [0, 3.04, 0.98], [Math.PI + 0.14, 0, 0]));
 
-  // Broad Sculpted Molten Fissure Crest Recessed Inside Angled Obsidian Rib-Fang Plates!
-  rb.body.add(rb.mesh(cachedGeo('ab_core_broad', () => new THREE.DodecahedronGeometry(0.62, 1)), moltenCore, [0, 2.98, 0.56], undefined, [1.35, 1.02, 0.44], false));
-  // 4 Angled charred-obsidian rib-fang armor crests framing the broad lava chest furnace (no thin vertical bolt!)
-  const ribFangGeo = cachedGeo('ab_ribfang', () => new THREE.BoxGeometry(0.64, 0.16, 0.26));
-  rb.body.add(rb.mesh(ribFangGeo, hellPlate, [0.46, 3.24, 0.68], [0.06, 0.34, -0.34]));
-  rb.body.add(rb.mesh(ribFangGeo, hellPlate, [-0.46, 3.24, 0.68], [0.06, -0.34, 0.34]));
-  rb.body.add(rb.mesh(ribFangGeo, hellPlate, [0.42, 2.74, 0.66], [-0.08, 0.30, 0.28]));
-  rb.body.add(rb.mesh(ribFangGeo, hellPlate, [-0.42, 2.74, 0.66], [-0.08, -0.30, -0.28]));
-  // Central obsidian sternum claw crest
-  rb.body.add(rb.mesh(cachedGeo('ab_sternum', () => new THREE.ConeGeometry(0.20, 0.48, 4)), obsidianHorn, [0, 3.36, 0.78], [Math.PI + 0.18, Math.PI * 0.25, 0]));
-
-  // Heavy Charred-Black Obsidian Chest Rib-Plates
-  const chestPlateGeo = cachedGeo('ab_cplate', () => new THREE.BoxGeometry(0.58, 0.68, 0.32));
-  rb.body.add(rb.mesh(chestPlateGeo, hellPlate, [0.64, 3.06, 0.48], [-0.15, 0.42, -0.14]));
-  rb.body.add(rb.mesh(chestPlateGeo, hellPlate, [-0.64, 3.06, 0.48], [-0.15, -0.42, 0.14]));
-  // Charred-black collar spikes framing throat
-  const collarSpikeGeo = cachedGeo('ab_cspike', () => new THREE.ConeGeometry(0.11, 0.44, 5));
-  rb.body.add(rb.mesh(collarSpikeGeo, obsidianHorn, [0.56, 3.68, 0.12], [0.18, 0, -0.45]));
-  rb.body.add(rb.mesh(collarSpikeGeo, obsidianHorn, [-0.56, 3.68, 0.12], [0.18, 0, 0.45]));
-
-  // Dorsal Spinal Spikes Running Down Back!
-  const spineSpikeGeo = cachedGeo('ab_spine', () => new THREE.ConeGeometry(0.15, 0.68, 5));
-  for (let i = 0; i < 5; i++) {
-    rb.body.add(rb.mesh(spineSpikeGeo, obsidianHorn, [0, 3.70 - i * 0.36, -0.68 - i * 0.04], [-1.05 - i * 0.08, 0, 0]));
+  // Heavy Sculpted Shoulder Collar Spikes & 6 Dorsal Spine Blades
+  const collarSpikeGeo = cachedGeo('ab_cspike_v6', () => new THREE.ConeGeometry(0.13, 0.56, 6));
+  rb.body.add(rb.mesh(collarSpikeGeo, obsidianHorn, [0.62, 3.74, 0.14], [0.18, 0, -0.45]));
+  rb.body.add(rb.mesh(collarSpikeGeo, obsidianHorn, [-0.62, 3.74, 0.14], [0.18, 0, 0.45]));
+  const spineSpikeGeo = cachedGeo('ab_spine_v6', () => new THREE.ConeGeometry(0.15, 0.78, 6));
+  for (let i = 0; i < 6; i++) {
+    rb.body.add(rb.mesh(spineSpikeGeo, i % 2 === 0 ? obsidianHorn : hellGold, [0, 3.78 - i * 0.34, -0.68 - i * 0.04], [-1.05 - i * 0.08, 0, 0]));
   }
 
-  // Sweeping Segmented Barbed Demon Tail
+  // Sweeping Segmented Barbed Demon Tail with Glowing Tip
   const tail = new THREE.Group();
   tail.position.set(0, 1.92, -0.58);
   tail.add(
     rb.mesh(
-      cachedGeo('ab_tail', () =>
+      cachedGeo('ab_tail_v6', () =>
         createTaperedCurveGeometry(
           [
             new THREE.Vector3(0, 0, 0),
-            new THREE.Vector3(0, -0.35, -0.82),
-            new THREE.Vector3(0, -0.18, -1.65),
-            new THREE.Vector3(0, 0.25, -2.25),
+            new THREE.Vector3(0, -0.35, -0.86),
+            new THREE.Vector3(0, -0.16, -1.72),
+            new THREE.Vector3(0, 0.32, -2.38),
           ],
-          0.18,
-          0.04,
-          14,
-          7,
+          0.20,
+          0.045,
+          16,
+          8,
         ),
       ),
       demonHide,
     ),
   );
-  tail.add(rb.mesh(cachedGeo('ab_tbarb', () => new THREE.ConeGeometry(0.16, 0.46, 4)), obsidianHorn, [0, 0.32, -2.35], [-1.2, 0, 0]));
+  tail.add(rb.mesh(cachedGeo('ab_tbarb_v6', () => new THREE.ConeGeometry(0.18, 0.54, 4)), obsidianHorn, [0, 0.38, -2.48], [-1.2, 0, 0]));
   rb.body.add(tail);
 
-  // Monstrous Lord of Terror Head + Obsidian Brow + Sweeping Twin Horns + Golden-Fire Eyes!
+  // Sculpted Roaring Lord of Terror Skull-Helm + Curved Obsidian Horns + Blazing Eyes + Fanged Jaw!
   const head = new THREE.Group();
-  head.position.set(0, 3.66, 0.24);
-  head.add(rb.mesh(cachedGeo('ab_head', () => new THREE.DodecahedronGeometry(0.44, 1)), demonHide, [0, 0.36, 0], undefined, [1.02, 1.12, 1.18]));
-  // Heavy charred-black obsidian brow crest & fanged jaw
-  head.add(rb.mesh(cachedGeo('ab_brow', () => new THREE.BoxGeometry(0.66, 0.14, 0.34)), hellPlate, [0, 0.50, 0.26], [0.22, 0, 0]));
-  head.add(rb.mesh(cachedGeo('ab_jaw', () => new THREE.BoxGeometry(0.44, 0.24, 0.44)), hellPlate, [0, 0.06, 0.22], [0.18, 0, 0]));
-  // Glowing Golden-Fire Slit Eyes!
-  const eyeGeo = cachedGeo('ab_eye', () => new THREE.BoxGeometry(0.18, 0.068, 0.09));
-  head.add(rb.mesh(eyeGeo, goldenEye, [0.16, 0.39, 0.44], [0, 0.22, -0.24], undefined, false));
-  head.add(rb.mesh(eyeGeo, goldenEye, [-0.16, 0.39, 0.44], [0, -0.22, 0.24], undefined, false));
+  head.position.set(0, 3.74, 0.28);
+  head.add(rb.mesh(cachedGeo('ab_head_v6', () => new THREE.SphereGeometry(0.45, 14, 12)), demonHide, [0, 0.36, 0], undefined, [1.02, 1.12, 1.18]));
+  // Armored obsidian skull mask & heavy brow plates
+  head.add(rb.mesh(cachedGeo('ab_brow_v6', () => new THREE.BoxGeometry(0.74, 0.16, 0.36)), hellPlate, [0, 0.52, 0.26], [0.22, 0, 0]));
+  head.add(rb.mesh(cachedGeo('ab_snout_v6', () => new THREE.ConeGeometry(0.32, 0.46, 6)), hellPlate, [0, 0.26, 0.36], [Math.PI * 0.46, 0, 0]));
+  head.add(rb.mesh(cachedGeo('ab_jaw_v6', () => new THREE.BoxGeometry(0.46, 0.22, 0.44)), hellPlate, [0, 0.04, 0.24], [0.24, 0, 0]));
+  // Glowing molten mouth cavity & sharp fangs
+  head.add(rb.mesh(cachedGeo('ab_mouth_v6', () => new THREE.BoxGeometry(0.30, 0.10, 0.22)), moltenCore, [0, 0.14, 0.32], undefined, undefined, false));
+  const eyeGeo = cachedGeo('ab_eye_v6', () => new THREE.BoxGeometry(0.19, 0.072, 0.09));
+  head.add(rb.mesh(eyeGeo, goldenEye, [0.17, 0.41, 0.45], [0, 0.22, -0.24], undefined, false));
+  head.add(rb.mesh(eyeGeo, goldenEye, [-0.17, 0.41, 0.45], [0, -0.22, 0.24], undefined, false));
 
-  // Giant Gleaming Dark-Obsidian Sweeping Twin Horns + Secondary Cheek Horns!
-  const giantHornL = cachedGeo('ab_horn_L_v2', () =>
+  // Sweeping Ridged Twin Obsidian Crown Horns + Forehead Soulstone Gem!
+  const giantHornL = cachedGeo('ab_horn_L_v6', () =>
     createTaperedCurveGeometry(
       [
         new THREE.Vector3(0.26, 0.56, 0.06),
-        new THREE.Vector3(0.92, 0.96, -0.14),
-        new THREE.Vector3(1.48, 1.32, -0.58),
-        new THREE.Vector3(1.24, 1.72, -0.92),
+        new THREE.Vector3(0.96, 0.98, -0.14),
+        new THREE.Vector3(1.56, 1.38, -0.58),
+        new THREE.Vector3(1.28, 1.84, -0.94),
       ],
-      0.18,
-      0.024,
-      16,
-      8,
+      0.20,
+      0.025,
+      18,
+      9,
     ),
   );
-  const giantHornR = cachedGeo('ab_horn_R_v2', () =>
+  const giantHornR = cachedGeo('ab_horn_R_v6', () =>
     createTaperedCurveGeometry(
       [
         new THREE.Vector3(-0.26, 0.56, 0.06),
-        new THREE.Vector3(-0.92, 0.96, -0.14),
-        new THREE.Vector3(-1.48, 1.32, -0.58),
-        new THREE.Vector3(-1.24, 1.72, -0.92),
+        new THREE.Vector3(-0.96, 0.98, -0.14),
+        new THREE.Vector3(-1.56, 1.38, -0.58),
+        new THREE.Vector3(-1.28, 1.84, -0.94),
       ],
-      0.18,
-      0.024,
-      16,
-      8,
+      0.20,
+      0.025,
+      18,
+      9,
     ),
   );
   head.add(rb.mesh(giantHornL, obsidianHorn));
   head.add(rb.mesh(giantHornR, obsidianHorn));
-  // Brow & cheek obsidian horns
-  const browSpikeGeo = cachedGeo('ab_brow_sp', () => new THREE.ConeGeometry(0.085, 0.48, 5));
-  head.add(rb.mesh(browSpikeGeo, obsidianHorn, [0, 0.74, 0.26], [0.45, 0, 0]));
-  head.add(rb.mesh(browSpikeGeo, obsidianHorn, [0.36, 0.22, 0.14], [0.25, 0, -1.05], [0.75, 0.72, 0.75]));
-  head.add(rb.mesh(browSpikeGeo, obsidianHorn, [-0.36, 0.22, 0.14], [0.25, 0, 1.05], [0.75, 0.72, 0.75]));
+  // Glowing Crimson Soulstone embedded in Diablo's forehead!
+  head.add(rb.mesh(cachedGeo('ab_soulstone', () => new THREE.OctahedronGeometry(0.14, 0)), moltenCore, [0, 0.64, 0.36], [0.2, 0, 0], [0.75, 1.45, 0.75], false));
+  const browSpikeGeo = cachedGeo('ab_brow_sp_v6', () => new THREE.ConeGeometry(0.09, 0.52, 6));
+  head.add(rb.mesh(browSpikeGeo, obsidianHorn, [0.38, 0.22, 0.14], [0.25, 0, -1.05], [0.75, 0.72, 0.75]));
+  head.add(rb.mesh(browSpikeGeo, obsidianHorn, [-0.38, 0.22, 0.14], [0.25, 0, 1.05], [0.75, 0.72, 0.75]));
   rb.body.add(head);
 
-  // Huge Articulated Bat-Like Demon Wings (~5.8m total span) with Dark Obsidian Wing Finger-Bones & Crimson-Veined Membranes!
+  // Huge Articulated Bat-Like Demon Wings (~6.0m span) with Obsidian Finger-Bones & Glowing Veins!
   const makeDemonWing = (side: 1 | -1): THREE.Group => {
     const wg = new THREE.Group();
-    wg.position.set(side * 0.54, 3.28, -0.56);
+    wg.position.set(side * 0.56, 3.34, -0.56);
 
-    // Primary upper wing arm bone (humerus -> wrist claw apex -> outer leading wingtip)
-    const leadingBone = cachedGeo(`ab_wbone_lead_${side}`, () =>
+    const leadingBone = cachedGeo(`ab_wbone_lead_v6_${side}`, () =>
       createTaperedCurveGeometry(
         [
           new THREE.Vector3(0, 0.12, 0),
-          new THREE.Vector3(side * 1.18, 1.28, -0.16),
-          new THREE.Vector3(side * 2.66, 0.88, -0.34),
+          new THREE.Vector3(side * 1.24, 1.34, -0.16),
+          new THREE.Vector3(side * 2.76, 0.92, -0.34),
         ],
-        0.14,
-        0.036,
-        12,
-        7,
+        0.15,
+        0.038,
+        14,
+        8,
       ),
     );
     wg.add(rb.mesh(leadingBone, obsidianHorn));
 
-    // 3 Distinct Articulated Obsidian Wing Finger-Bones radiating from the wrist joint across the membrane!
-    const finger1 = cachedGeo(`ab_wfing1_${side}`, () =>
+    const finger1 = cachedGeo(`ab_wfing1_v6_${side}`, () =>
       createTaperedCurveGeometry(
-        [
-          new THREE.Vector3(side * 1.16, 1.24, -0.15),
-          new THREE.Vector3(side * 1.78, 0.28, -0.22),
-          new THREE.Vector3(side * 1.94, -0.68, -0.24),
-        ],
-        0.075,
+        [new THREE.Vector3(side * 1.22, 1.30, -0.15), new THREE.Vector3(side * 1.84, 0.30, -0.22), new THREE.Vector3(side * 2.02, -0.72, -0.24)],
+        0.08,
         0.022,
         10,
-        6,
+        7,
       ),
     );
-    const finger2 = cachedGeo(`ab_wfing2_${side}`, () =>
+    const finger2 = cachedGeo(`ab_wfing2_v6_${side}`, () =>
       createTaperedCurveGeometry(
-        [
-          new THREE.Vector3(side * 1.16, 1.24, -0.15),
-          new THREE.Vector3(side * 1.22, 0.08, -0.18),
-          new THREE.Vector3(side * 1.10, -1.08, -0.18),
-        ],
-        0.070,
+        [new THREE.Vector3(side * 1.22, 1.30, -0.15), new THREE.Vector3(side * 1.26, 0.08, -0.18), new THREE.Vector3(side * 1.14, -1.12, -0.18)],
+        0.074,
         0.020,
         10,
-        6,
+        7,
       ),
     );
-    const finger3 = cachedGeo(`ab_wfing3_${side}`, () =>
+    const finger3 = cachedGeo(`ab_wfing3_v6_${side}`, () =>
       createTaperedCurveGeometry(
-        [
-          new THREE.Vector3(side * 1.16, 1.24, -0.15),
-          new THREE.Vector3(side * 0.62, 0.06, -0.14),
-          new THREE.Vector3(side * 0.24, -0.92, -0.12),
-        ],
-        0.064,
+        [new THREE.Vector3(side * 1.22, 1.30, -0.15), new THREE.Vector3(side * 0.64, 0.06, -0.14), new THREE.Vector3(side * 0.24, -0.96, -0.12)],
+        0.068,
         0.018,
         9,
-        6,
+        7,
       ),
     );
     wg.add(rb.mesh(finger1, obsidianHorn));
     wg.add(rb.mesh(finger2, obsidianHorn));
     wg.add(rb.mesh(finger3, obsidianHorn));
+    wg.add(rb.mesh(cachedGeo('ab_whook_v6', () => new THREE.ConeGeometry(0.11, 0.56, 6)), hellGold, [side * 1.24, 1.54, -0.14], [0.25, 0, -side * 0.35]));
 
-    // Apex wing wrist claw hook
-    wg.add(rb.mesh(cachedGeo('ab_whook', () => new THREE.ConeGeometry(0.10, 0.52, 5)), obsidianHorn, [side * 1.18, 1.48, -0.14], [0.25, 0, -side * 0.35]));
-
-    // Sculpted Crimson-Veined Leathery Wing Membrane stretched taut between obsidian finger-bones
-    const mem = rb.mesh(createWingMembraneGeo(2.68, 2.48), wingMembrane, [0, 0, -0.14], [0, -side * 0.14, 0], [side, 1, 1]);
+    const mem = rb.mesh(createWingMembraneGeo(2.78, 2.58), wingMembrane, [0, 0, -0.14], [0, -side * 0.14, 0], [side, 1, 1]);
     wg.add(mem);
-
-    // Glowing molten-ember wing vein ridges branching from the wrist
-    wg.add(rb.mesh(cachedGeo('ab_wvein1', () => new THREE.CylinderGeometry(0.028, 0.014, 1.95, 5)), moltenCore, [side * 1.48, 0.42, -0.17], [0, 0, side * 0.42], undefined, false));
-    wg.add(rb.mesh(cachedGeo('ab_wvein2', () => new THREE.CylinderGeometry(0.024, 0.012, 1.75, 5)), moltenCore, [side * 1.05, 0.18, -0.16], [0, 0, -side * 0.06], undefined, false));
+    wg.add(rb.mesh(cachedGeo('ab_wvein1_v6', () => new THREE.CylinderGeometry(0.032, 0.014, 2.02, 6)), moltenCore, [side * 1.54, 0.44, -0.17], [0, 0, side * 0.42], undefined, false));
+    wg.add(rb.mesh(cachedGeo('ab_wvein2_v6', () => new THREE.CylinderGeometry(0.028, 0.012, 1.82, 6)), moltenCore, [side * 1.08, 0.18, -0.16], [0, 0, -side * 0.06], undefined, false));
 
     rb.body.add(wg);
     return wg;
@@ -3312,19 +3365,21 @@ function buildAbyssLordBoss(_enemy: EnemyEntity): { rig: AnimatedRig; extras: En
   const wingsLeft = makeDemonWing(1);
   const wingsRight = makeDemonWing(-1);
 
-  // Massive Charred-Black Obsidian Ridged Shoulders & Arms Ending in Blazing Magma Claws!
+  // Massive Sculpted Muscular Demon Arms + Hell-Steel Spiked Gauntlets + Blazing Claws!
   const makeAbyssArm = (side: 1 | -1): THREE.Group => {
     const arm = new THREE.Group();
-    arm.position.set(side * 1.24, 3.38, 0.04);
-    arm.add(buildSpikedPauldron(rb, hellPlate, obsidianHorn, obsidianHorn, side, 2.25, true));
-    // Extra dramatic charred-obsidian shoulder ridge horn
-    arm.add(rb.mesh(cachedGeo('ab_sh_horn', () => new THREE.ConeGeometry(0.14, 0.72, 5)), obsidianHorn, [side * 0.34, 0.52, -0.04], [-0.15, 0, -side * 0.52]));
-    arm.add(rb.mesh(cachedGeo('ab_uarm', () => new THREE.CylinderGeometry(0.28, 0.24, 1.05, 8)), demonHide, [side * 0.16, -0.52, 0], [0, 0, side * 0.14]));
-    arm.add(rb.mesh(cachedGeo('ab_farm', () => new THREE.CylinderGeometry(0.27, 0.23, 1.08, 8)), hellPlate, [side * 0.26, -1.32, 0.22], [-0.42, 0, side * 0.08]));
-    // 3 Blazing Magma Claws per hand!
-    const clawGeo = cachedGeo('ab_claw', () => new THREE.ConeGeometry(0.082, 0.76, 5));
+    arm.position.set(side * 1.30, 3.44, 0.04);
+    arm.add(buildSpikedPauldron(rb, hellPlate, hellGold, obsidianHorn, side, 2.35, true));
+    arm.add(rb.mesh(cachedGeo('ab_sh_horn_v6', () => new THREE.ConeGeometry(0.15, 0.78, 6)), obsidianHorn, [side * 0.38, 0.56, -0.04], [-0.15, 0, -side * 0.52]));
+    // Sculpted bicep + armored forearm vambrace with elbow spike
+    arm.add(rb.mesh(createSculptedTorsoGeo('ab_bicep_v6', 0.24, 0.32, 0.30, 0.24, 1.06), demonHide, [side * 0.18, -0.52, 0], [0, 0, side * 0.16]));
+    arm.add(rb.mesh(cachedGeo('ab_elbow_v6', () => new THREE.ConeGeometry(0.11, 0.44, 6)), obsidianHorn, [side * 0.30, -0.96, -0.16], [-1.3, 0, side * 0.2]));
+    arm.add(rb.mesh(createSculptedTorsoGeo('ab_vambrace_v6', 0.26, 0.30, 0.28, 0.22, 1.12), hellPlate, [side * 0.28, -1.36, 0.24], [-0.46, 0, side * 0.08]));
+    arm.add(rb.mesh(cachedGeo('ab_wrist_gold', () => new THREE.TorusGeometry(0.26, 0.045, 8, 16)), hellGold, [side * 0.30, -1.78, 0.42], [Math.PI * 0.5 - 0.46, 0, 0]));
+    // 3 Curved Blazing Magma Claws per hand!
+    const clawGeo = cachedGeo('ab_claw_v6', () => new THREE.ConeGeometry(0.086, 0.80, 6));
     for (let i = -1; i <= 1; i++) {
-      arm.add(rb.mesh(clawGeo, blazingClaw, [side * 0.30 + i * 0.15, -2.04, 0.46], [Math.PI - 0.56, 0, i * 0.18], undefined, false));
+      arm.add(rb.mesh(clawGeo, blazingClaw, [side * 0.32 + i * 0.16, -2.10, 0.52], [Math.PI - 0.56, 0, i * 0.18], undefined, false));
     }
     rb.body.add(arm);
     return arm;
@@ -3333,8 +3388,8 @@ function buildAbyssLordBoss(_enemy: EnemyEntity): { rig: AnimatedRig; extras: En
   const rightArm = makeAbyssArm(-1);
 
   return {
-    rig: rb.finalize(4.85, { head, leftArm, rightArm, leftLeg, rightLeg, wingsLeft, wingsRight }),
-    extras: { mode: 'boss_winged', tail, coreMat: moltenCore, coreBaseIntensity: 2.2 },
+    rig: rb.finalize(4.95, { head, leftArm, rightArm, leftLeg, rightLeg, wingsLeft, wingsRight }),
+    extras: { mode: 'boss_winged', tail, coreMat: moltenCore, coreBaseIntensity: 1.38 },
   };
 }
 
