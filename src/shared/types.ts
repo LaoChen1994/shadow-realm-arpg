@@ -136,6 +136,7 @@ export interface PlayerSettings {
   autoSalvageRarity: 'none' | 'common' | 'magic';
   compactDamageText: boolean;
   enableBloom?: boolean;
+  enableTouchControls?: boolean;
 }
 
 export interface CombatDecal {

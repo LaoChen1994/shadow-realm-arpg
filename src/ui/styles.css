@@ -6597,3 +6597,319 @@ button:disabled {
   color: var(--text-secondary);
   font-weight: 400;
 }
+
+/* ============================================================================
+ * V5-M3: Mobile / Touch Virtual Joystick & ARPG Curved Skill Wheel
+ * ============================================================================ */
+
+.touch-controls-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 28;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.touch-controls-root.is-hidden {
+  display: none;
+}
+
+.touch-joystick-zone {
+  position: fixed;
+  left: 24px;
+  bottom: 22px;
+  width: 132px;
+  height: 132px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.touch-joystick-ring {
+  position: relative;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(20, 18, 28, 0.45) 0%, rgba(12, 10, 18, 0.78) 100%);
+  border: 2px solid rgba(216, 178, 106, 0.52);
+  box-shadow: 0 0 22px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(216, 178, 106, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.touch-joystick-zone.is-dragging .touch-joystick-ring {
+  border-color: rgba(255, 218, 118, 0.92);
+  box-shadow: 0 0 26px rgba(255, 186, 68, 0.35), inset 0 0 20px rgba(255, 200, 92, 0.2);
+}
+
+.touch-joystick-cross {
+  position: absolute;
+  inset: 20px;
+  border-radius: 50%;
+  border: 1px dashed rgba(216, 178, 106, 0.25);
+  pointer-events: none;
+}
+
+.touch-joystick-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, #ffe39e 0%, #b78032 58%, #4e3112 100%);
+  border: 2px solid #fff2cc;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.75), 0 0 12px rgba(255, 204, 96, 0.45);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.touch-joystick-label {
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: rgba(242, 224, 184, 0.78);
+  text-shadow: 0 1px 3px #000;
+}
+
+.touch-wheel-zone {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  width: 236px;
+  height: 220px;
+  pointer-events: none;
+}
+
+.touch-utility-arc {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.touch-mini-orb {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(216, 178, 106, 0.65);
+  background: rgba(14, 13, 20, 0.86);
+  color: #f6e7c8;
+  font-size: 11px;
+  font-weight: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.7);
+}
+
+.touch-mini-orb em {
+  font-style: normal;
+  font-size: 9px;
+  color: #ffd866;
+  line-height: 1;
+}
+
+.touch-mini-orb.is-hp {
+  border-color: rgba(240, 82, 82, 0.85);
+  background: radial-gradient(circle, rgba(145, 22, 28, 0.85), rgba(32, 10, 14, 0.92));
+}
+
+.touch-mini-orb.is-mp {
+  border-color: rgba(96, 168, 255, 0.85);
+  background: radial-gradient(circle, rgba(22, 68, 148, 0.85), rgba(10, 18, 36, 0.92));
+}
+
+.touch-mini-orb.is-auto.is-active {
+  border-color: #66ffae;
+  color: #66ffae;
+  box-shadow: 0 0 14px rgba(102, 255, 174, 0.55);
+}
+
+.touch-skill-cluster {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 196px;
+  height: 168px;
+  pointer-events: none;
+}
+
+.touch-attack-orb {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  pointer-events: auto;
+  border: 2.5px solid #ffd482;
+  background: radial-gradient(circle at 36% 32%, #d8432e 0%, #7c1418 65%, #2b070a 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.82), 0 0 18px rgba(255, 92, 54, 0.45);
+  color: #fff5df;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.touch-attack-orb:active {
+  transform: scale(0.93);
+}
+
+.touch-attack-title {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  line-height: 1.1;
+}
+
+.touch-attack-sub {
+  font-size: 9px;
+  color: #ffd79e;
+  margin-top: 2px;
+}
+
+.touch-skill-orb {
+  position: absolute;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  pointer-events: auto;
+  border: 2px solid rgba(216, 178, 106, 0.78);
+  background: radial-gradient(circle at 35% 30%, rgba(44, 34, 56, 0.92), rgba(14, 12, 22, 0.96));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.touch-skill-orb:active {
+  transform: scale(0.92);
+}
+
+.touch-skill-orb.pos-1 { right: 102px; bottom: 8px; }
+.touch-skill-orb.pos-2 { right: 90px; bottom: 72px; }
+.touch-skill-orb.pos-3 { right: 54px; bottom: 116px; }
+.touch-skill-orb.pos-4 { right: -2px; bottom: 104px; }
+
+.touch-vital-bar {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  width: 248px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(12, 11, 18, 0.86);
+  border: 1px solid rgba(216, 178, 106, 0.52);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.72);
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.touch-vital-track {
+  position: relative;
+  height: 15px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgba(8, 7, 12, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.touch-vital-track.is-hp .touch-vital-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #8e151d 0%, #e63946 100%);
+}
+
+.touch-vital-track.is-mp .touch-vital-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #1b4ea8 0%, #4aa3ff 100%);
+}
+
+.touch-vital-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff6e6;
+  text-shadow: 0 1px 2px #000;
+}
+
+.touch-skill-glyph {
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.touch-skill-cd {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffffff;
+  background: rgba(6, 5, 10, 0.72);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.touch-skill-orb.is-cooling .touch-skill-cd,
+.touch-skill-orb.is-locked .touch-skill-cd {
+  opacity: 1;
+}
+
+.touch-skill-orb.is-no-mana {
+  border-color: rgba(84, 146, 255, 0.65);
+  filter: saturate(0.45);
+}
+
+/* Responsive cleanup when Touch Mode is active on compact/mobile viewports */
+body.touch-mode-active .world-chat-dock {
+  display: none;
+}
+
+@media (max-width: 1120px), (max-height: 560px) {
+  body.touch-mode-active .hud-bottom-center {
+    display: none;
+  }
+
+  body.touch-mode-active .touch-vital-bar {
+    display: flex;
+  }
+
+  body.touch-mode-active .quest-tracker,
+  body.touch-mode-active .story-tracker {
+    display: none;
+  }
+
+  body.touch-mode-active .hud-top-left {
+    transform: scale(0.84);
+    transform-origin: top left;
+  }
+
+  body.touch-mode-active .hud-top-right {
+    transform: scale(0.76);
+    transform-origin: top right;
+  }
+}

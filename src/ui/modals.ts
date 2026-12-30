@@ -352,7 +352,7 @@ export class ModalView {
       }
       case 'settings': {
         const st = player.settings;
-        return `settings|${st.autoHpPotionThreshold}|${st.autoMpPotionThreshold}|${st.autoSalvageRarity}|${st.compactDamageText ? 1 : 0}|${st.enableBloom ? 1 : 0}`;
+        return `settings|${st.autoHpPotionThreshold}|${st.autoMpPotionThreshold}|${st.autoSalvageRarity}|${st.compactDamageText ? 1 : 0}|${st.enableBloom ? 1 : 0}|${st.enableTouchControls ? 1 : 0}`;
       }
       case 'skilltree': {
         const classNodes = SKILL_TREE_NODES.filter((n) => n.classId === player.classId);
@@ -2475,6 +2475,20 @@ export class ModalView {
               ${st.enableBloom ? '已开启' : '已关闭'}
             </button>
           </div>
+
+          <div class="setting-row setting-row-inline">
+            <div>
+              <div class="setting-title">移动端虚拟摇杆与技能轮盘</div>
+              <div class="setting-desc">触屏手机/平板自动启用；桌面端也可手动开启体验 360° 虚拟摇杆 + 暗黑弧形技能轮盘操控</div>
+            </div>
+            <button
+              type="button"
+              class="setting-toggle-btn ${st.enableTouchControls ? 'is-on' : ''}"
+              data-action="toggle-touch"
+            >
+              ${st.enableTouchControls ? '已开启' : '已关闭'}
+            </button>
+          </div>
         </div>
       `,
       'modal-window-md',
@@ -4153,6 +4167,16 @@ export class ModalView {
         if (this.lastState) {
           this.actions.updateSettings({
             enableBloom: !this.lastState.player.settings.enableBloom,
+          });
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'toggle-touch': {
+        if (this.lastState) {
+          this.actions.updateSettings({
+            enableTouchControls: !this.lastState.player.settings.enableTouchControls,
           });
           this.forceRefresh();
         }

@@ -1124,6 +1124,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   autoSalvageRarity: 'none',
   compactDamageText: false,
   enableBloom: false,
+  enableTouchControls: false,
 };
 
 export interface TitleDefinition {
