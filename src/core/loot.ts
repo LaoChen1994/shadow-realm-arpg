@@ -239,6 +239,7 @@ export function computePlayerStats(
     activeTitle?: TitleId | null;
     wingTier?: WingTier;
     equippedPowers?: string[];
+    guildLevel?: number;
   },
 ): ComputedStats {
   const cls = HERO_CLASSES[player.classId];
@@ -612,6 +613,15 @@ export function computePlayerStats(
     legendaryBonus += activeCubeCount * 115;
   }
 
+  // Apply Guild Warband Banner permanent combat buff (+2% ATK & +2% MaxHP per Guild Level, Lv.1~10)
+  const guildLv = Math.max(0, Math.min(10, Math.round(player.guildLevel ?? 0)));
+  let guildPowerBonus = 0;
+  if (guildLv > 0) {
+    atk *= 1 + 0.02 * guildLv;
+    maxHp *= 1 + 0.02 * guildLv;
+    guildPowerBonus = guildLv * 90;
+  }
+
   if (hasHaste) {
     moveSpeed *= 1.32;
     cdr = Math.min(60, cdr + 30);
@@ -662,7 +672,8 @@ export function computePlayerStats(
       finalStats.skillDmgBonus * 4 +
       legendaryBonus +
       setPowerBonus +
-      wingPowerBonus,
+      wingPowerBonus +
+      guildPowerBonus,
   );
 
   return finalStats;

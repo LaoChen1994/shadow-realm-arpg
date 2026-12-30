@@ -44,6 +44,7 @@ import type {
   GameActions,
   GemKind,
   GroundLoot,
+  GuildInfo,
   HeroClassId,
   InputState,
   ItemRarity,
@@ -78,13 +79,18 @@ import {
   apiCancelMarketListing,
   apiClaimMarketGold,
   apiClaimWorldBossReward,
+  apiCreateGuild,
   apiCreateMarketListing,
   apiDeleteCloudSave,
+  apiDonateGuild,
+  apiFetchGuilds,
   apiFetchLeaderboard,
   apiFetchMarket,
   apiFetchMe,
   apiFetchWorldBoss,
   apiInspectLeaderboardHero,
+  apiJoinGuild,
+  apiLeaveGuild,
   apiLogin,
   apiLogout,
   apiPushSave,
@@ -352,6 +358,8 @@ export class GameEngine implements GameActions {
   private onlineCountCache = 1;
   private worldChatCache: WorldChatMessage[] = [];
   private worldBossCache: WorldBossState | null = null;
+  private myGuildCache: GuildInfo | null = null;
+  private guildsCache: GuildInfo[] = [];
   private roster: Record<string, StoredCharacterSlot> = {};
   private sharedStash: EquipmentItem[] = [];
   private activeSlotId: string | null = null;
@@ -406,6 +414,8 @@ export class GameEngine implements GameActions {
       onlineCount: this.onlineCountCache,
       worldChat: [...this.worldChatCache],
       worldBoss: this.worldBossCache,
+      myGuild: this.myGuildCache,
+      guilds: [...this.guildsCache],
       activeSlotId: this.activeSlotId,
       characterSlots: this.computeCharacterSlotSummaries(),
       sharedStash: [...this.sharedStash],
@@ -566,6 +576,8 @@ export class GameEngine implements GameActions {
     this.state.onlineCount = this.onlineCountCache;
     this.state.worldChat = [...this.worldChatCache];
     this.state.worldBoss = this.worldBossCache;
+    this.state.myGuild = this.myGuildCache;
+    this.state.guilds = [...this.guildsCache];
     this.state.activeSlotId = this.activeSlotId;
     this.state.characterSlots = this.computeCharacterSlotSummaries();
     this.state.sharedStash = [...this.sharedStash];
@@ -680,6 +692,7 @@ export class GameEngine implements GameActions {
       this.syncAccountIntoState();
     }
     void this.refreshLeaderboard();
+    void this.refreshGuilds();
   }
 
   public async registerAccount(
@@ -707,6 +720,7 @@ export class GameEngine implements GameActions {
       await this.syncCloudSaveNow(false);
     }
     void this.refreshLeaderboard();
+    void this.refreshGuilds();
     return { ok: true };
   }
 
@@ -732,6 +746,7 @@ export class GameEngine implements GameActions {
     };
     this.applyCloudSaveEnvelope(res.save ?? null);
     void this.refreshLeaderboard();
+    void this.refreshGuilds();
     return { ok: true };
   }
 
@@ -754,6 +769,8 @@ export class GameEngine implements GameActions {
       // ignore
     }
     this.accountState = createDefaultAccountState();
+    this.myGuildCache = null;
+    this.applyGuildBuffToPlayer();
     this.syncAccountIntoState();
   }
 
@@ -1062,6 +1079,142 @@ export class GameEngine implements GameActions {
     return { ok: true, message: msg };
   }
 
+  private applyGuildBuffToPlayer(): void {
+    const g = this.myGuildCache;
+    const nextLv = g ? g.level : 0;
+    const nextTag = g ? g.tag : null;
+    if (this.state.player.guildLevel !== nextLv || this.state.player.guildTag !== nextTag) {
+      this.state.player.guildLevel = nextLv;
+      this.state.player.guildTag = nextTag;
+      this.recomputePlayerStats(true);
+    }
+  }
+
+  public async refreshGuilds(): Promise<void> {
+    const res = await apiFetchGuilds();
+    if (!res.ok) return;
+    this.myGuildCache = res.myGuild;
+    this.guildsCache = res.guilds;
+    this.applyGuildBuffToPlayer();
+    this.syncAccountIntoState();
+  }
+
+  public async createGuild(
+    name: string,
+    tag: string,
+    notice: string,
+  ): Promise<{ ok: boolean; message: string }> {
+    const CREATE_COST = 1000;
+    if (this.accountState.status !== 'authenticated') {
+      return { ok: false, message: '请先登录云端账号（圣域通行证）后再创立行会。' };
+    }
+    if (this.state.player.gold < CREATE_COST) {
+      return { ok: false, message: `创立圣域行会需要 ${CREATE_COST.toLocaleString()} 金币，当前金币不足。` };
+    }
+    const p = this.state.player;
+    const res = await apiCreateGuild({
+      name,
+      tag,
+      notice,
+      heroName: p.name,
+      classId: p.classId,
+      level: p.level,
+    });
+    if (!res.ok || !res.guild) {
+      return { ok: false, message: res.error ?? '创立行会失败。' };
+    }
+    p.gold -= CREATE_COST;
+    this.myGuildCache = res.myGuild ?? res.guild;
+    if (res.guilds) this.guildsCache = res.guilds;
+    this.applyGuildBuffToPlayer();
+    this.syncAccountIntoState();
+    pushSound(this.state, 'level_up');
+    const msg = `成功创立圣域行会「[${res.guild.tag}] ${res.guild.name}」，已激活全员战旗属性加成！`;
+    pushNotice(this.state, msg, 'legendary');
+    this.saveGame();
+    void this.syncCloudSaveNow(false);
+    return { ok: true, message: msg };
+  }
+
+  public async joinGuild(guildId: string): Promise<{ ok: boolean; message: string }> {
+    if (this.accountState.status !== 'authenticated') {
+      return { ok: false, message: '请先登录云端账号后再加入行会。' };
+    }
+    const p = this.state.player;
+    const res = await apiJoinGuild({
+      guildId,
+      heroName: p.name,
+      classId: p.classId,
+      level: p.level,
+    });
+    if (!res.ok || !res.guild) {
+      return { ok: false, message: res.error ?? '加入行会失败。' };
+    }
+    this.myGuildCache = res.myGuild ?? res.guild;
+    if (res.guilds) this.guildsCache = res.guilds;
+    this.applyGuildBuffToPlayer();
+    this.syncAccountIntoState();
+    pushSound(this.state, 'level_up');
+    const msg = `成功加入圣域行会「[${res.guild.tag}] ${res.guild.name}」(Lv.${res.guild.level})，攻击与生命 +${res.guild.level * 2}%！`;
+    pushNotice(this.state, msg, 'gold');
+    this.saveGame();
+    void this.syncCloudSaveNow(false);
+    return { ok: true, message: msg };
+  }
+
+  public async leaveGuild(): Promise<{ ok: boolean; message: string }> {
+    if (this.accountState.status !== 'authenticated') {
+      return { ok: false, message: '请先登录云端账号。' };
+    }
+    const res = await apiLeaveGuild();
+    if (!res.ok) {
+      return { ok: false, message: res.error ?? '退出行会失败。' };
+    }
+    this.myGuildCache = res.myGuild ?? null;
+    if (res.guilds) this.guildsCache = res.guilds;
+    this.applyGuildBuffToPlayer();
+    this.syncAccountIntoState();
+    const msg = res.disbanded
+      ? `已退出并解散圣域行会「${res.guildName ?? ''}」。`
+      : `已退出圣域行会「${res.guildName ?? ''}」。`;
+    pushNotice(this.state, msg, 'info');
+    this.saveGame();
+    void this.syncCloudSaveNow(false);
+    return { ok: true, message: msg };
+  }
+
+  public async donateGuild(): Promise<{ ok: boolean; leveledUp?: boolean; message: string }> {
+    const DONATE_COST = 500;
+    if (this.accountState.status !== 'authenticated') {
+      return { ok: false, message: '请先登录云端账号后再捐献。' };
+    }
+    if (this.state.player.gold < DONATE_COST) {
+      return { ok: false, message: `行会捐献需要 ${DONATE_COST} 金币，当前金币不足。` };
+    }
+    const p = this.state.player;
+    const res = await apiDonateGuild({
+      heroName: p.name,
+      classId: p.classId,
+      level: p.level,
+    });
+    if (!res.ok || !res.guild) {
+      return { ok: false, message: res.error ?? '行会捐献失败。' };
+    }
+    p.gold -= DONATE_COST;
+    this.myGuildCache = res.myGuild ?? res.guild;
+    if (res.guilds) this.guildsCache = res.guilds;
+    this.applyGuildBuffToPlayer();
+    this.syncAccountIntoState();
+    pushSound(this.state, res.leveledUp ? 'level_up' : 'loot_coin');
+    const msg = res.leveledUp
+      ? `捐献成功！行会「${res.guild.name}」晋升至 Lv.${res.guild.level}，全员攻击与生命提升至 +${res.guild.level * 2}%！`
+      : `捐献 500 金币成功！行会经验 +100，你的战盟贡献 +100！`;
+    pushNotice(this.state, msg, res.leveledUp ? 'legendary' : 'gold');
+    this.saveGame();
+    void this.syncCloudSaveNow(false);
+    return { ok: true, leveledUp: res.leveledUp, message: msg };
+  }
+
   private broadcastWorldEvent(text: string): void {
     if (this.qaMode || this.accountState.status === 'offline') return;
     void apiSendWorldChat({
@@ -1308,6 +1461,7 @@ export class GameEngine implements GameActions {
         activeTitle: savedActiveTitle,
         wingTier: (savedPlayer.wingTier ?? 0) as WingTier,
         equippedPowers: Array.isArray(savedPlayer.equippedPowers) ? savedPlayer.equippedPowers : [],
+        guildLevel: savedPlayer.guildLevel ?? 0,
       });
 
       const unlocked = Array.isArray(savedPlayer.unlockedWaypoints)

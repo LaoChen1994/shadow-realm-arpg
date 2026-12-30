@@ -696,6 +696,134 @@ export function createGameServer(options: {
         return;
       }
 
+      if (pathname === '/api/guilds' && method === 'GET') {
+        const session = db.resolveSession(getBearerToken(req));
+        const { myGuild, guilds } = db.getGuilds(session?.userId ?? null);
+        sendJson(res, 200, { ok: true, myGuild, guilds });
+        return;
+      }
+
+      if (pathname === '/api/guilds/create' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录云端账号后再创立圣域行会' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const classId: HeroClassId =
+          body.classId === 'warrior' || body.classId === 'mage' || body.classId === 'summoner'
+            ? body.classId
+            : 'summoner';
+        const result = db.createGuild(
+          session.userId,
+          session.username,
+          String(body.heroName || session.username),
+          classId,
+          Number(body.level || 1),
+          String(body.name || ''),
+          String(body.tag || ''),
+          String(body.notice || ''),
+        );
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        pushServerBroadcast(
+          `勇者「${String(body.heroName || session.username).slice(0, 16)}」创立了圣域行会「[${result.guild.tag}] ${result.guild.name}」，广纳天下英雄！`,
+        );
+        const { myGuild, guilds } = db.getGuilds(session.userId);
+        sendJson(res, 201, { ok: true, guild: result.guild, myGuild, guilds });
+        return;
+      }
+
+      if (pathname === '/api/guilds/join' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录云端账号后再加入行会' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const classId: HeroClassId =
+          body.classId === 'warrior' || body.classId === 'mage' || body.classId === 'summoner'
+            ? body.classId
+            : 'summoner';
+        const result = db.joinGuild(
+          session.userId,
+          session.username,
+          String(body.heroName || session.username),
+          classId,
+          Number(body.level || 1),
+          String(body.guildId || ''),
+        );
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        const { myGuild, guilds } = db.getGuilds(session.userId);
+        sendJson(res, 200, { ok: true, guild: result.guild, myGuild, guilds });
+        return;
+      }
+
+      if (pathname === '/api/guilds/leave' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录云端账号' });
+          return;
+        }
+        const result = db.leaveGuild(session.userId);
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        const { myGuild, guilds } = db.getGuilds(session.userId);
+        sendJson(res, 200, {
+          ok: true,
+          guildName: result.guildName,
+          disbanded: result.disbanded,
+          myGuild,
+          guilds,
+        });
+        return;
+      }
+
+      if (pathname === '/api/guilds/donate' && method === 'POST') {
+        const session = db.resolveSession(getBearerToken(req));
+        if (!session) {
+          sendJson(res, 401, { ok: false, error: '请先登录云端账号后再行会捐献' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const classId: HeroClassId =
+          body.classId === 'warrior' || body.classId === 'mage' || body.classId === 'summoner'
+            ? body.classId
+            : 'summoner';
+        const result = db.donateGuild(
+          session.userId,
+          String(body.heroName || session.username),
+          classId,
+          Number(body.level || 1),
+          100,
+        );
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return;
+        }
+        if (result.leveledUp) {
+          pushServerBroadcast(
+            `圣域行会「[${result.guild.tag}] ${result.guild.name}」在全员捐献下晋升至 Lv.${result.guild.level}，战旗属性进一步飙升！`,
+          );
+        }
+        const { myGuild, guilds } = db.getGuilds(session.userId);
+        sendJson(res, 200, {
+          ok: true,
+          guild: result.guild,
+          leveledUp: result.leveledUp,
+          myGuild,
+          guilds,
+        });
+        return;
+      }
+
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { ok: false, error: '接口不存在' });
         return;

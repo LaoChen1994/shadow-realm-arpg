@@ -1781,3 +1781,21 @@ describe('V4-M2: Kanai Cube Legendary Power Extraction', () => {
     expect(hasLegendaryEffect(st.player, '精英与首领')).toBe(true);
   });
 });
+
+describe('V5-M2: Guild Banner Combat Buff', () => {
+  it('scales hero ATK, MaxHP (+2% per Guild Level), and powerScore accurately', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '战盟先锋');
+    const st = engine.getState();
+
+    const base = computePlayerStats({ ...st.player, guildLevel: 0 });
+    const lv5 = computePlayerStats({ ...st.player, guildLevel: 5 });
+    const lv10 = computePlayerStats({ ...st.player, guildLevel: 10 });
+
+    expect(lv5.atk).toBeGreaterThan(base.atk);
+    expect(lv5.maxHp).toBeGreaterThan(base.maxHp);
+    expect(lv10.atk).toBeGreaterThan(lv5.atk);
+    expect(lv10.maxHp).toBeGreaterThan(lv5.maxHp);
+    expect(lv10.powerScore).toBeGreaterThan(base.powerScore + 850);
+  });
+});
