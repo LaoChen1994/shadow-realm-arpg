@@ -166,13 +166,8 @@ export function generateWorldObstacles(): WorldObstacle[] {
   const courtyardPillars: Array<[number, number]> = [
     [420, 420],
     [1100, 420],
-    [420, 960],
-    [1100, 960],
     [320, 680],
     [1200, 520],
-    [1200, 960],
-    [520, 1140],
-    [1020, 1140],
     // East Gate framing Darkwood road
     [1440, 560],
     [1440, 940],

@@ -26,12 +26,7 @@ import type {
   WorldState,
 } from '../shared/types.ts';
 import { getWorldMapArtCanvas } from './mapArt.ts';
-
-const CLASS_GLYPHS: Record<HeroClassId, string> = {
-  warrior: '战',
-  mage: '法',
-  summoner: '召',
-};
+import { getClassPortraitSvg, getSkillIconSvg } from './icons.ts';
 
 const SHRINE_GLYPHS: Record<ShrineKind, string> = {
   frenzy: '狂',
@@ -802,7 +797,7 @@ export class HudView {
       this.lastClassId = player.classId;
       const glyphSpan = this.heroEmblemEl.querySelector('[data-el="hero-glyph"]');
       if (glyphSpan) {
-        glyphSpan.textContent = CLASS_GLYPHS[player.classId];
+        glyphSpan.innerHTML = getClassPortraitSvg(player.classId);
       }
       this.heroEmblemEl.style.borderColor = classCfg.accentColor;
       this.heroClassEl.textContent = classCfg.name;
@@ -1154,9 +1149,9 @@ export class HudView {
 
       ref.keyEl.textContent = skill.key;
       ref.manaEl.textContent = String(skill.manaCost);
-      ref.glyphEl.textContent = skill.iconGlyph;
+      ref.glyphEl.innerHTML = getSkillIconSvg(skill.id);
       ref.glyphEl.style.color = skill.accentColor;
-      ref.glyphEl.style.textShadow = `0 0 10px ${skill.color}`;
+      ref.glyphEl.style.filter = `drop-shadow(0 0 6px ${skill.color})`;
       ref.nameEl.textContent = skill.name;
       ref.lockTextEl.textContent = `Lv.${skill.unlockLevel}`;
 

@@ -420,14 +420,20 @@ function getMonsterGlbSpec(enemy: EnemyEntity): MonsterGlbSpec {
         shadowRadius: 2.45,
       };
     case 'bonelord':
-      // Photoreal Armored Skeletal Lich Queen (`armored-lich-vespera`)
+      // Photoreal Armored Skeletal Lich Queen (`armored-lich-vespera`) wielding scaled Necrotic Staff!
       return {
         key: 'monster_bonelord',
         height: 4.55 * tierScale,
         preferredIdleClip: 'magic_idle',
         preferredCastClip: 'summon_spell',
         emissiveColor: 0x1e3a8a,
-        emissiveIntensity: 0.20,
+        emissiveIntensity: 0.22,
+        rightHandWeapon: {
+          key: 'item_weapon_staff',
+          scale: 0.24,
+          pos: [0.01, 0.04, 0.01],
+          rot: [0.18, 0, Math.PI * 0.08],
+        },
         shadowRadius: 1.95,
       };
     case 'treant':
@@ -439,56 +445,102 @@ function getMonsterGlbSpec(enemy: EnemyEntity): MonsterGlbSpec {
         shadowRadius: 1.95,
       };
     case 'knight':
-      // Photoreal Grimdark Bone-Armored Juggernaut (`hakan-cetin`)
+      // Photoreal Grimdark Dread Knight (`hakan-cetin`) armed with Blackened Greatsword!
       return {
         key: 'monster_knight',
-        height: 2.82 * tierScale,
+        height: 2.86 * tierScale,
         preferredIdleClip: 'great_sword_idle',
-        shadowRadius: 1.18,
+        albedoScale: 0.64,
+        tintColor: 0x3b1f24,
+        tintStrength: 0.36,
+        emissiveColor: 0x4a1414,
+        emissiveIntensity: 0.14,
+        rightHandWeapon: {
+          key: 'item_weapon_sword',
+          scale: 0.36,
+          pos: [0.01, 0.05, 0.01],
+          rot: [Math.PI * 0.5, 0, Math.PI * 0.1],
+        },
+        shadowRadius: 1.20,
       };
     case 'necromancer':
-      // Photoreal Blood Alchemy Occultist (`farhad-shirazi`)
+      // Photoreal Blood Alchemy Occultist (`farhad-shirazi`) wielding Eldritch Staff!
       return {
         key: 'monster_necromancer',
-        height: 2.48 * tierScale,
+        height: 2.52 * tierScale,
         preferredIdleClip: 'magic_idle',
         preferredCastClip: 'summon_spell',
+        albedoScale: 0.72,
+        tintColor: 0x392152,
+        tintStrength: 0.32,
+        emissiveColor: 0x3c1670,
+        emissiveIntensity: 0.16,
+        rightHandWeapon: {
+          key: 'item_weapon_staff',
+          scale: 0.28,
+          pos: [0.01, 0.05, 0.01],
+          rot: [0.16, 0, Math.PI * 0.08],
+        },
         shadowRadius: 1.0,
       };
     case 'skeleton':
-      // Photoreal Aged-Bone Ossuary Juggernaut (`bone-golem-ossian`)
+      // Photoreal Aged-Bone Ossuary Warrior (`bone-golem-ossian`) armed with Forged Broadsword!
       return {
         key: 'monster_skeleton',
-        height: 2.42 * tierScale,
-        preferredIdleClip: 'breathing_idle',
-        shadowRadius: 0.95,
+        height: 2.46 * tierScale,
+        preferredIdleClip: 'great_sword_idle',
+        rightHandWeapon: {
+          key: 'item_weapon_sword',
+          scale: 0.34,
+          pos: [0.01, 0.05, 0.01],
+          rot: [Math.PI * 0.5, 0, Math.PI * 0.12],
+        },
+        shadowRadius: 0.96,
       };
     case 'wolf':
-      // Photoreal Horned Minotaur Beast (`borak-stonehoof`) replacing cartoon plastic wolf!
+      // Photoreal Horned Minotaur Beast (`borak-stonehoof`) armed with Heavy Battle Cleaver!
       return {
         key: 'monster_wolf',
-        height: 2.38 * tierScale,
+        height: 2.42 * tierScale,
         preferredIdleClip: 'great_sword_idle',
-        albedoScale: 0.88,
+        albedoScale: 0.84,
+        rightHandWeapon: {
+          key: 'item_weapon_sword',
+          scale: 0.34,
+          pos: [0.01, 0.05, 0.01],
+          rot: [Math.PI * 0.5, 0, Math.PI * 0.14],
+        },
         shadowRadius: 1.15,
       };
     case 'goblin':
-      // Photoreal Gritty Goblin (`vexx-oilgrease`)
+      // Photoreal Gritty Goblin Raider (`vexx-oilgrease`) wielding Goblin Cleaver!
       return {
         key: 'monster_goblin',
-        height: 1.88 * tierScale,
-        preferredIdleClip: 'breathing_idle',
+        height: 1.92 * tierScale,
+        preferredIdleClip: 'great_sword_idle',
+        rightHandWeapon: {
+          key: 'item_weapon_sword',
+          scale: 0.26,
+          pos: [0.01, 0.04, 0.01],
+          rot: [Math.PI * 0.5, 0, Math.PI * 0.12],
+        },
         shadowRadius: 0.85,
       };
     case 'imp':
-      // Photoreal Volcanic Lava-Hide Fiend (`salamander-knight-ignis`)
+      // Photoreal Volcanic Lava-Hide Fiend (`salamander-knight-ignis`) wielding Flame Staff!
       return {
         key: 'monster_imp',
-        height: 2.25 * tierScale,
+        height: 2.28 * tierScale,
         preferredIdleClip: 'magic_idle',
         preferredCastClip: 'fireball',
         emissiveColor: 0x5c1804,
         emissiveIntensity: 0.22,
+        rightHandWeapon: {
+          key: 'item_weapon_staff',
+          scale: 0.26,
+          pos: [0.01, 0.05, 0.01],
+          rot: [0.16, 0, Math.PI * 0.1],
+        },
         shadowRadius: 0.95,
       };
     case 'golem':

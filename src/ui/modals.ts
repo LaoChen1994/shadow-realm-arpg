@@ -53,14 +53,14 @@ import type {
   ZoneId,
 } from '../shared/types.ts';
 import { getWorldMapArtCanvas } from './mapArt.ts';
+import {
+  getClassPortraitSvg,
+  getEquipSlotIconSvg,
+  getSkillIconSvg,
+  getTalentIconSvg,
+} from './icons.ts';
 
 const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'summoner'];
-
-const CLASS_GLYPHS: Record<HeroClassId, string> = {
-  warrior: '战',
-  mage: '法',
-  summoner: '召',
-};
 
 const ATTR_META: Array<{ key: PrimaryAttrKey; label: string; code: string; desc: string }> = [
   { key: 'str', label: '力量', code: 'STR', desc: '提升物理攻击力与少量生命上限（狂战士主属性）' },
@@ -576,7 +576,7 @@ export class ModalView {
                   return `
                     <div class="char-slot-card is-occupied">
                       <div class="char-slot-top">
-                        <span class="char-slot-glyph" style="color:${cls.accentColor}; border-color:${cls.accentColor}">${CLASS_GLYPHS[char.classId]}</span>
+                        <span class="char-slot-glyph" style="color:${cls.accentColor}; border-color:${cls.accentColor}">${getClassPortraitSvg(char.classId)}</span>
                         <div class="char-slot-meta">
                           <div class="char-slot-name">${escapeHtml(char.heroName)}</div>
                           <div class="char-slot-sub">Lv.${char.level} ${escapeHtml(cls.name)} · ${escapeHtml(ZONES[char.zone]?.name ?? '勇者庇护城')}</div>
@@ -621,7 +621,7 @@ export class ModalView {
         .map(
           (sk) => `
             <div class="class-skill-chip" title="${escapeHtml(sk.description)}">
-              <div class="class-skill-glyph" style="color:${sk.accentColor}; border-color:${sk.color}">${escapeHtml(sk.iconGlyph)}</div>
+              <div class="class-skill-glyph" style="color:${sk.accentColor}; border-color:${sk.color}">${getSkillIconSvg(sk.id)}</div>
               <div class="class-skill-info">
                 <div class="class-skill-name">${escapeHtml(sk.name)}</div>
                 <div class="class-skill-meta">Lv.${sk.unlockLevel} · 耗蓝 ${sk.manaCost}</div>
@@ -634,7 +634,7 @@ export class ModalView {
       return `
         <button type="button" class="class-card ${selected ? 'is-selected' : ''}" data-action="select-class" data-class="${classId}">
           <div class="class-card-top">
-            <div class="class-seal" style="color:${cfg.accentColor}">${CLASS_GLYPHS[classId]}</div>
+            <div class="class-seal" style="color:${cfg.accentColor}">${getClassPortraitSvg(classId)}</div>
             <div>
               <div class="class-name">${escapeHtml(cfg.name)}</div>
               <div class="class-title">${escapeHtml(cfg.title)}</div>
@@ -754,7 +754,7 @@ export class ModalView {
       if (!item) {
         return `
           <div class="equip-slot-row" data-action="select-equipped" data-slot="${slot}">
-            <div class="item-glyph-box">${meta.iconGlyph}</div>
+            <div class="item-glyph-box">${getEquipSlotIconSvg(slot)}</div>
             <div class="equip-slot-meta">
               <div class="equip-slot-label">${meta.label}</div>
               <div class="equip-slot-name" style="color:var(--text-muted)">未穿戴</div>
@@ -765,7 +765,7 @@ export class ModalView {
       return `
         <div class="equip-slot-row rarity-${item.rarity} ${isSelected ? 'is-selected' : ''}" data-action="select-equipped" data-slot="${slot}">
           <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
-            ${meta.iconGlyph}
+            ${getEquipSlotIconSvg(slot)}
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
             ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
           </div>
@@ -814,7 +814,6 @@ export class ModalView {
           bagCells.push(`<div class="bag-cell is-stash-slot"></div>`);
           continue;
         }
-        const meta = SLOT_META[item.slot];
         const equippedSame = player.equipment[item.slot];
         const isUpgrade = item.powerScore > (equippedSame?.powerScore ?? 0);
         const isSelected = selectedIsStash && this.selectedInvId === item.id;
@@ -829,7 +828,7 @@ export class ModalView {
             ${isUpgrade ? '<span class="bag-upgrade-arrow">▲</span>' : ''}
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
             ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
-            <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
+            <span class="bag-cell-glyph rarity-text-${item.rarity}">${getEquipSlotIconSvg(item.slot)}</span>
             <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
           </button>
         `);
@@ -841,7 +840,6 @@ export class ModalView {
           bagCells.push(`<div class="bag-cell"></div>`);
           continue;
         }
-        const meta = SLOT_META[item.slot];
         const equippedSame = player.equipment[item.slot];
         const isUpgrade = item.powerScore > (equippedSame?.powerScore ?? 0);
         const isSelected = !selectedIsEquipped && !selectedIsStash && this.selectedInvId === item.id;
@@ -857,7 +855,7 @@ export class ModalView {
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
             ${item.locked ? `<span class="bag-lock-badge ${item.enhanceLevel > 0 ? 'has-enhance' : ''}" title="已锁定">${SVG_LOCK_MINI}</span>` : ''}
             ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
-            <span class="bag-cell-glyph rarity-text-${item.rarity}">${meta.iconGlyph}</span>
+            <span class="bag-cell-glyph rarity-text-${item.rarity}">${getEquipSlotIconSvg(item.slot)}</span>
             <span class="bag-cell-lv tabular-nums">Lv.${item.level}</span>
           </button>
         `);
@@ -1056,7 +1054,7 @@ export class ModalView {
       <div class="inspector-card">
         <div class="inspector-head">
           <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
-            ${slotMeta.iconGlyph}
+            ${getEquipSlotIconSvg(item.slot)}
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
             ${item.setId ? '<span class="set-ribbon">套</span>' : ''}
           </div>
@@ -1261,7 +1259,7 @@ export class ModalView {
                 : `
               <div class="char-banner">
                 <div class="char-banner-id">
-                  <div class="class-seal" style="color:${classCfg.accentColor}">${CLASS_GLYPHS[player.classId]}</div>
+                  <div class="class-seal" style="color:${classCfg.accentColor}">${getClassPortraitSvg(player.classId)}</div>
                   <div>
                     <div style="font-size:16px; font-weight:700; color:var(--text-primary)">
                       ${escapeHtml(player.name)}
@@ -1524,7 +1522,7 @@ export class ModalView {
       if (!item) {
         return `
           <div class="equip-slot-row" style="opacity:0.45; cursor:default">
-            <div class="item-glyph-box">${meta.iconGlyph}</div>
+            <div class="item-glyph-box">${getEquipSlotIconSvg(slot)}</div>
             <div class="equip-slot-meta">
               <div class="equip-slot-label">${meta.label}</div>
               <div class="equip-slot-name" style="color:var(--text-muted)">未穿戴装备</div>
@@ -1535,7 +1533,7 @@ export class ModalView {
       return `
         <div class="equip-slot-row rarity-${item.rarity} ${selected ? 'is-selected' : ''}" data-action="bs-select" data-slot="${slot}">
           <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">
-            ${meta.iconGlyph}
+            ${getEquipSlotIconSvg(slot)}
             ${item.enhanceLevel > 0 ? `<span class="enhance-pill">+${item.enhanceLevel}</span>` : ''}
           </div>
           <div class="equip-slot-meta">
@@ -1578,7 +1576,7 @@ export class ModalView {
         <div class="forge-box">
           <div class="inspector-head">
             <div class="item-glyph-box rarity-${targetItem.rarity} rarity-text-${targetItem.rarity}">
-              ${slotMeta.iconGlyph}
+              ${getEquipSlotIconSvg(targetItem.slot)}
               ${targetItem.enhanceLevel > 0 ? `<span class="enhance-pill">+${targetItem.enhanceLevel}</span>` : ''}
             </div>
             <div>
@@ -1867,10 +1865,9 @@ export class ModalView {
         ? `<div class="inspector-empty">背包内暂无可出售装备</div>`
         : `<div class="sell-list">${player.inventory
             .map((item) => {
-              const slotMeta = SLOT_META[item.slot];
               return `
                 <div class="sell-item-row rarity-${item.rarity}">
-                  <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">${slotMeta.iconGlyph}</div>
+                  <div class="item-glyph-box rarity-${item.rarity} rarity-text-${item.rarity}">${getEquipSlotIconSvg(item.slot)}</div>
                   <div class="equip-slot-meta">
                     <div class="equip-slot-name rarity-text-${item.rarity}">${escapeHtml(item.name)}</div>
                     <div class="equip-slot-label tabular-nums">Lv.${item.level} · 战力 ${item.powerScore}</div>
@@ -2566,7 +2563,7 @@ export class ModalView {
                 style="--node-color:${node.color}; --talent-color:${node.color}"
               >
                 <div class="skilltree-node-top">
-                  <div class="skilltree-glyph">${escapeHtml(node.glyph)}</div>
+                  <div class="skilltree-glyph">${getTalentIconSvg(node.id)}</div>
                   <div class="skilltree-node-meta">
                     <div class="skilltree-node-name">
                       <span class="skilltree-tier-tag">T${node.tier}</span>
@@ -2793,7 +2790,7 @@ export class ModalView {
         if (!it) {
           return `
             <div class="inspect-equip-card is-empty">
-              <div class="item-glyph-box">${meta.iconGlyph}</div>
+              <div class="item-glyph-box">${getEquipSlotIconSvg(slot)}</div>
               <div class="inspect-equip-info">
                 <div class="inspect-equip-slot">${meta.label}</div>
                 <div class="inspect-equip-empty">未穿戴</div>
@@ -2805,7 +2802,7 @@ export class ModalView {
         return `
           <div class="inspect-equip-card rarity-${it.rarity}">
             <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">
-              ${meta.iconGlyph}
+              ${getEquipSlotIconSvg(it.slot)}
               ${it.enhanceLevel > 0 ? `<span class="enhance-pill">+${it.enhanceLevel}</span>` : ''}
             </div>
             <div class="inspect-equip-info">
@@ -2829,7 +2826,7 @@ export class ModalView {
               .map(
                 (n) => `
                   <div class="inspect-skill-chip">
-                    <span class="inspect-skill-glyph">${escapeHtml(n.glyph)}</span>
+                    <span class="inspect-skill-glyph">${getTalentIconSvg(n.id)}</span>
                     <div>
                       <div class="inspect-skill-name">${escapeHtml(n.name)} <strong class="tabular-nums">(${hero.skillTree[n.id]}/${n.maxRank})</strong></div>
                       <div class="inspect-skill-branch">${escapeHtml(n.branchName)} · T${n.tier}</div>
@@ -2846,7 +2843,7 @@ export class ModalView {
         `
           <div class="inspect-header-banner">
             <div class="inspect-hero-left">
-              <div class="char-slot-glyph is-lg" style="color:${cls.accentColor}; border-color:${cls.accentColor}">${CLASS_GLYPHS[hero.classId]}</div>
+              <div class="char-slot-glyph is-lg" style="color:${cls.accentColor}; border-color:${cls.accentColor}">${getClassPortraitSvg(hero.classId)}</div>
               <div>
                 <div class="inspect-hero-title">
                   <span>${escapeHtml(hero.heroName)}</span>
@@ -3016,7 +3013,7 @@ export class ModalView {
                   <div class="market-card rarity-${it.rarity}">
                     <div class="market-card-left">
                       <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">
-                        ${slotMeta.iconGlyph}
+                        ${getEquipSlotIconSvg(it.slot)}
                         ${it.enhanceLevel > 0 ? `<span class="enhance-pill">+${it.enhanceLevel}</span>` : ''}
                       </div>
                       <div class="market-card-info">
@@ -3056,7 +3053,7 @@ export class ModalView {
                 const isSel = this.marketSellItemId === it.id;
                 return `
                   <button type="button" class="equip-slot-row rarity-${it.rarity} ${isSel ? 'is-selected' : ''}" data-action="market-pick-sell" data-item-id="${escapeHtml(it.id)}">
-                    <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">${slotMeta.iconGlyph}</div>
+                    <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">${getEquipSlotIconSvg(it.slot)}</div>
                     <div class="equip-slot-meta">
                       <div class="equip-slot-name rarity-text-${it.rarity}">${escapeHtml(it.name)}${it.enhanceLevel > 0 ? ` +${it.enhanceLevel}` : ''}</div>
                       <div class="equip-slot-label">${slotMeta.label} · Lv.${it.level} · 战力 ${it.powerScore}</div>
@@ -3108,7 +3105,7 @@ export class ModalView {
                 return `
                   <div class="market-card rarity-${it.rarity}">
                     <div class="market-card-left">
-                      <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">${SLOT_META[it.slot].iconGlyph}</div>
+                      <div class="item-glyph-box rarity-${it.rarity} rarity-text-${it.rarity}">${getEquipSlotIconSvg(it.slot)}</div>
                       <div class="market-card-info">
                         <div class="market-item-name rarity-text-${it.rarity}">${escapeHtml(it.name)}</div>
                         <div class="market-item-meta">一口价 ${l.price.toLocaleString()} 金 · 战力 ${it.powerScore}</div>
