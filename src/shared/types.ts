@@ -779,6 +779,8 @@ export interface WorldState {
 export interface SavePayload {
   version: 1;
   savedAt: number;
+  /** Owning cloud account userId (prevents cross-account local cache leakage on shared browsers) */
+  accountUserId?: string | null;
   slotId?: string;
   player: Omit<PlayerState, 'stats' | 'hitFlash' | 'attackAnim' | 'whirlwindTimer' | 'invulnTimer' | 'vx' | 'vy'>;
   quests: QuestProgress[];

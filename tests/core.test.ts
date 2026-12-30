@@ -48,7 +48,12 @@ import {
   spawnEnemyProjectile,
   spawnFloatingText,
 } from '../src/core/combat.ts';
-import { CLOUD_CRITICAL_DEBOUNCE_MS, CLOUD_SYNC_INTERVAL_MS, GameEngine } from '../src/core/engine.ts';
+import {
+  CLOUD_CRITICAL_DEBOUNCE_MS,
+  CLOUD_SYNC_INTERVAL_MS,
+  GameEngine,
+  reconcileLocalAndCloudSave,
+} from '../src/core/engine.ts';
 
 function makeSeededRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -1833,5 +1838,89 @@ describe('Cloud Save Throttling & Close-Retention Guard', () => {
     // QA mode must never block page unload
     engine.applyQaScene('town');
     expect(engine.shouldPromptBeforeUnload()).toBe(false);
+  });
+
+  it('reconciles local offline cache against cloud save on login/reconnect with account isolation and multi-slot merge', () => {
+    const baseEngine = new GameEngine();
+    baseEngine.startNewGame('warrior', '本地战士');
+    const st = baseEngine.getState();
+    st.player.level = 12;
+    st.player.kills = 85;
+    st.player.gold = 4200;
+
+    const makePayload = (
+      savedAt: number,
+      userId: string | null,
+      level: number,
+      kills: number,
+      slotId = 'slot_1',
+      heroName = '本地战士',
+    ) => {
+      const p = { ...st.player, name: heroName, level, kills };
+      const single = {
+        version: 1 as const,
+        savedAt,
+        accountUserId: userId,
+        slotId,
+        player: p,
+        quests: st.quests,
+        story: st.story,
+      };
+      return {
+        ...single,
+        sharedStash: [],
+        roster: {
+          [slotId]: { slotId, payload: single, powerScore: level * 100, updatedAt: savedAt },
+        },
+      };
+    };
+
+    const tOld = 1_700_000_000_000;
+    const tNew = tOld + 45_000;
+
+    // 1. Local cache is newer than cloud -> prefers local and marks shouldPushToCloud = true
+    const localNewer = makePayload(tNew, 'user_A', 14, 120);
+    const cloudOlder = makePayload(tOld, 'user_A', 12, 85);
+    const r1 = reconcileLocalAndCloudSave(
+      localNewer,
+      { payload: cloudOlder, summary: { heroName: '本地战士', classId: 'warrior', level: 12, powerScore: 1200, highestRiftTier: 0, kills: 85, updatedAt: tOld }, updatedAt: tOld },
+      'user_A',
+    );
+    expect(r1.source).toBe('local');
+    expect(r1.shouldPushToCloud).toBe(true);
+    expect(r1.payload?.player.level).toBe(14);
+    expect(r1.payload?.player.kills).toBe(120);
+
+    // 2. Cloud is newer than local -> downloads cloud without pushing
+    const r2 = reconcileLocalAndCloudSave(
+      cloudOlder,
+      { payload: localNewer, summary: { heroName: '本地战士', classId: 'warrior', level: 14, powerScore: 1400, highestRiftTier: 0, kills: 120, updatedAt: tNew }, updatedAt: tNew },
+      'user_A',
+    );
+    expect(r2.source).toBe('cloud');
+    expect(r2.shouldPushToCloud).toBe(false);
+    expect(r2.payload?.player.level).toBe(14);
+
+    // 3. Multi-slot merge: local has newer slot_1 while cloud has another device's slot_2 -> preserves BOTH!
+    const cloudWithSlot2 = makePayload(tOld, 'user_A', 10, 50, 'slot_2', '云端法师');
+    const r3 = reconcileLocalAndCloudSave(
+      localNewer,
+      { payload: cloudWithSlot2, summary: { heroName: '云端法师', classId: 'warrior', level: 10, powerScore: 1000, highestRiftTier: 0, kills: 50, updatedAt: tOld }, updatedAt: tOld },
+      'user_A',
+    );
+    expect(r3.source).toBe('merged');
+    expect(r3.shouldPushToCloud).toBe(true);
+    expect(Object.keys(r3.payload?.roster ?? {}).sort()).toEqual(['slot_1', 'slot_2']);
+
+    // 4. Account isolation: local cache belonging to user_B must NEVER merge into user_A
+    const otherUserLocal = makePayload(tNew + 99_000, 'user_B', 99, 9999);
+    const r4 = reconcileLocalAndCloudSave(
+      otherUserLocal,
+      { payload: cloudOlder, summary: { heroName: '本地战士', classId: 'warrior', level: 12, powerScore: 1200, highestRiftTier: 0, kills: 85, updatedAt: tOld }, updatedAt: tOld },
+      'user_A',
+    );
+    expect(r4.source).toBe('cloud');
+    expect(r4.shouldPushToCloud).toBe(false);
+    expect(r4.payload?.player.level).toBe(12);
   });
 });
