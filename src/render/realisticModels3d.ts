@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ELITE_MODIFIER_META, SHRINE_META } from '../shared/config.ts';
+import { ELITE_MODIFIER_META, LIFE_MATERIALS, SHRINE_META } from '../shared/config.ts';
 import type {
   EnemyEntity,
   HeroClassId,
@@ -1008,6 +1008,129 @@ export function createRealisticInteractableRig(
           auraRing.rotation.y = time * 1.1;
           beaconMat.opacity = 0.14 + 0.07 * Math.sin(time * 3.8);
           body.scale.setScalar(1);
+        }
+      },
+    };
+  }
+
+  if (item.kind === 'herb') {
+    const matDef = LIFE_MATERIALS[item.herbMaterial ?? 'moonleaf'];
+    const herbColor = new THREE.Color(matDef.color);
+    addContactShadow(root, 0.85);
+
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: '#1b5e36',
+      roughness: 0.72,
+      metalness: 0.08,
+      emissive: herbColor.clone().multiplyScalar(0.22),
+      emissiveIntensity: 0.45,
+    });
+    const petalMat = new THREE.MeshStandardMaterial({
+      color: herbColor,
+      roughness: 0.25,
+      metalness: 0.18,
+      emissive: herbColor,
+      emissiveIntensity: 0.65,
+    });
+
+    const leafGeo = new THREE.ConeGeometry(0.22, 0.75, 5);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const frond = new THREE.Mesh(leafGeo, leafMat);
+      frond.position.set(Math.cos(a) * 0.28, 0.34, Math.sin(a) * 0.28);
+      frond.rotation.z = -Math.cos(a) * 0.58;
+      frond.rotation.x = Math.sin(a) * 0.58;
+      body.add(frond);
+    }
+    const budGeo = new THREE.OctahedronGeometry(0.16, 0);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.4;
+      const bud = new THREE.Mesh(budGeo, petalMat);
+      bud.position.set(Math.cos(a) * 0.22, 0.72 + (i % 2) * 0.12, Math.sin(a) * 0.22);
+      bud.scale.set(0.85, 1.35, 0.85);
+      body.add(bud);
+    }
+
+    const { group: auraRing } = helpers.createRuneAuraRing(0.95, herbColor.getHex(), false);
+    root.add(auraRing);
+
+    return {
+      root,
+      kind: 'herb',
+      auraRing,
+      update(wItem: WorldInteractable, time: number): void {
+        root.position.set(wItem.x * WORLD_SCALE, 0, wItem.y * WORLD_SCALE);
+        if (wItem.opened) {
+          body.visible = false;
+          auraRing.visible = false;
+        } else {
+          body.visible = true;
+          auraRing.visible = true;
+          body.rotation.y = Math.sin(time * 1.4 + wItem.x) * 0.15;
+          auraRing.rotation.y = time * 0.8;
+        }
+      },
+    };
+  }
+
+  if (item.kind === 'fishing_spot') {
+    const waterColor = 0x45d8ff;
+    const { group: auraRing } = helpers.createRuneAuraRing(1.55, waterColor, false);
+    root.add(auraRing);
+
+    const bobberPivot = new THREE.Group();
+    const bobTop = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 10, 8),
+      new THREE.MeshStandardMaterial({
+        color: '#ff4242',
+        emissive: new THREE.Color('#c82020'),
+        emissiveIntensity: 0.45,
+        roughness: 0.25,
+      }),
+    );
+    bobTop.position.y = 0.28;
+    const bobBot = new THREE.Mesh(
+      new THREE.ConeGeometry(0.12, 0.24, 8),
+      new THREE.MeshStandardMaterial({ color: '#f2ead8', roughness: 0.4 }),
+    );
+    bobBot.rotation.x = Math.PI;
+    bobBot.position.y = 0.12;
+    bobberPivot.add(bobTop, bobBot);
+    body.add(bobberPivot);
+
+    const rippleMat = new THREE.MeshBasicMaterial({
+      color: 0x76ebff,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ripple = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.62, 24), rippleMat);
+    ripple.rotation.x = -Math.PI * 0.5;
+    ripple.position.y = 0.12;
+    root.add(ripple);
+
+    return {
+      root,
+      kind: 'fishing_spot',
+      auraRing,
+      beacon: ripple,
+      update(wItem: WorldInteractable, time: number): void {
+        root.position.set(wItem.x * WORLD_SCALE, 0, wItem.y * WORLD_SCALE);
+        if (wItem.opened) {
+          bobberPivot.visible = false;
+          auraRing.visible = false;
+          ripple.visible = false;
+        } else {
+          bobberPivot.visible = true;
+          auraRing.visible = true;
+          ripple.visible = true;
+          bobberPivot.position.y = 0.12 + Math.sin(time * 3.6) * 0.08;
+          auraRing.rotation.y = -time * 0.65;
+          const pulse = (time * 0.85) % 1;
+          const rs = 0.65 + pulse * 1.6;
+          ripple.scale.set(rs, rs, 1);
+          rippleMat.opacity = (1 - pulse) * 0.52;
         }
       },
     };

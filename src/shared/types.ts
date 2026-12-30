@@ -96,10 +96,104 @@ export interface ActiveBuff {
   maxTimer: number;
 }
 
+export type LifeMaterialId =
+  | 'moonleaf'
+  | 'emerald_moss'
+  | 'ghost_orchid'
+  | 'dragon_bloom'
+  | 'silver_trout'
+  | 'jade_koi'
+  | 'abyss_eel'
+  | 'crimson_arowana';
+
+export interface LifeMaterialDefinition {
+  id: LifeMaterialId;
+  name: string;
+  kind: 'herb' | 'fish';
+  rarity: ItemRarity;
+  zone: ZoneId;
+  color: string;
+  desc: string;
+}
+
+export interface LifeSkillsState {
+  herbalismLv: number;
+  herbalismXp: number;
+  fishingLv: number;
+  fishingXp: number;
+  alchemyLv: number;
+  alchemyXp: number;
+}
+
+export interface LifeStats {
+  herbsGathered: number;
+  fishCaught: number;
+  potionsBrewed: number;
+  maxEnhanceReached: number;
+  rareFishCaught: number;
+}
+
+export type AlchemyRecipeId =
+  | 'elixir_vitality'
+  | 'elixir_mana'
+  | 'elixir_fury'
+  | 'elixir_iron'
+  | 'dish_koi_soup'
+  | 'elixir_dragon';
+
+export interface AlchemyRecipeDefinition {
+  id: AlchemyRecipeId;
+  name: string;
+  kind: 'potion' | 'elixir' | 'dish';
+  color: string;
+  desc: string;
+  ingredients: Array<{ id: LifeMaterialId; qty: number }>;
+  goldCost: number;
+  alchemyXp: number;
+  hpPotionsGain?: number;
+  mpPotionsGain?: number;
+  buffKind?: ShrineKind;
+  buffName?: string;
+  buffDesc?: string;
+  buffDuration?: number;
+  fullRestore?: boolean;
+}
+
+export type AchievementCategory = 'combat' | 'exploration' | 'gear' | 'life';
+
+export interface AchievementDefinition {
+  id: string;
+  title: string;
+  description: string;
+  category: AchievementCategory;
+  points: number;
+  target: number;
+  metric:
+    | 'kills'
+    | 'boss_kills'
+    | 'best_streak'
+    | 'waypoints'
+    | 'story_chapter'
+    | 'rift_tier'
+    | 'gold'
+    | 'legendaries'
+    | 'max_enhance'
+    | 'herbs_gathered'
+    | 'fish_caught'
+    | 'potions_brewed'
+    | 'side_quests_claimed';
+  rewardGold: number;
+  rewardExp: number;
+  rewardRarity?: ItemRarity;
+  rewardTitle?: TitleId;
+  rewardMaterial?: { id: LifeMaterialId; qty: number };
+}
+
 export interface WorldInteractable {
   id: string;
-  kind: 'chest' | 'shrine';
+  kind: 'chest' | 'shrine' | 'herb' | 'fishing_spot';
   shrineKind?: ShrineKind;
+  herbMaterial?: LifeMaterialId;
   zone: ZoneId;
   name: string;
   x: number;
@@ -128,7 +222,10 @@ export type TitleId =
   | 'boss_slayer'
   | 'legend_collector'
   | 'rift_conqueror'
-  | 'rich_tycoon';
+  | 'rich_tycoon'
+  | 'master_alchemist'
+  | 'grand_angler'
+  | 'sanctuary_polymath';
 
 export interface PlayerSettings {
   autoHpPotionThreshold: number; // 0 = off, or 35 / 50 / 65 (%)
@@ -339,6 +436,10 @@ export interface PlayerState {
   activeTitle: TitleId | null;
   guildLevel?: number;
   guildTag?: string | null;
+  lifeMaterials?: Record<LifeMaterialId, number>;
+  lifeSkills?: LifeSkillsState;
+  lifeStats?: LifeStats;
+  claimedAchievements?: string[];
   settings: PlayerSettings;
 }
 
@@ -536,6 +637,8 @@ export interface QuestDefinition {
   id: string;
   title: string;
   description: string;
+  category?: 'bounty' | 'side';
+  actionKind?: 'gather_herb' | 'catch_fish' | 'brew_alchemy' | 'gather_ghost_orchid' | 'catch_rare_fish';
   targetZone?: ZoneId;
   targetTemplateId?: string;
   targetTier?: EnemyTier;
@@ -543,6 +646,7 @@ export interface QuestDefinition {
   rewardGold: number;
   rewardExp: number;
   rewardRarity?: ItemRarity;
+  rewardMaterial?: { id: LifeMaterialId; qty: number };
 }
 
 export interface QuestProgress {
@@ -572,7 +676,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss' | 'guild';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss' | 'guild' | 'alchemy' | 'achievements';
 
 export interface CloudSaveSummary {
   heroName: string;
@@ -837,6 +941,8 @@ export interface GameActions {
   equipTitle: (titleId: TitleId | null) => boolean;
   updateSettings: (patch: Partial<PlayerSettings>) => void;
   claimQuest: (questId: string) => boolean;
+  brewAlchemyRecipe: (recipeId: AlchemyRecipeId) => { ok: boolean; message: string };
+  claimAchievement: (achievementId: string) => { ok: boolean; message: string };
   interactNearestNpc: () => boolean;
   enterRift: (tier: number) => void;
   enterDemonSquare: () => void;

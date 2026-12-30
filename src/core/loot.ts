@@ -586,6 +586,19 @@ export function computePlayerStats(
       cdr += 5;
       hasTitleCdr = true;
       break;
+    case 'master_alchemist':
+      maxHp *= 1.05;
+      maxMp *= 1.12;
+      break;
+    case 'grand_angler':
+      moveSpeed *= 1.05;
+      hasTitleSpeed = true;
+      break;
+    case 'sanctuary_polymath':
+      atk *= 1.06;
+      cdr += 4;
+      hasTitleCdr = true;
+      break;
   }
 
   // Apply Forged MU Sacred Wing Tier permanent bonuses

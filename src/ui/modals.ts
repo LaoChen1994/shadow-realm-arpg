@@ -1,4 +1,6 @@
 import {
+  ACHIEVEMENT_DEFINITIONS,
+  ALCHEMY_RECIPES,
   ENEMY_TEMPLATES,
   EQUIP_SLOTS,
   GEM_DEFINITIONS,
@@ -12,6 +14,8 @@ import {
   ITEM_SET_ORDER,
   ITEM_SETS,
   KANAI_EXTRACT_COST,
+  LIFE_MATERIALS,
+  LIFE_MATERIAL_ORDER,
   MAX_CHARACTER_SLOTS,
   MAX_ENHANCE_LEVEL,
   MAX_KANAI_POWERS,
@@ -36,7 +40,9 @@ import {
   ZONES,
 } from '../shared/config.ts';
 import type {
+  AchievementCategory,
   ActiveModal,
+  AlchemyRecipeId,
   EquipmentItem,
   EquipSlot,
   GameActions,
@@ -56,9 +62,17 @@ import { getWorldMapArtCanvas } from './mapArt.ts';
 import {
   getClassPortraitSvg,
   getEquipSlotIconSvg,
+  getNpcPortraitSvg,
   getSkillIconSvg,
   getTalentIconSvg,
 } from './icons.ts';
+import {
+  createDefaultLifeMaterials,
+  createDefaultLifeSkills,
+  createDefaultLifeStats,
+  getAchievementCurrentValue,
+  lifeXpForNextLevel,
+} from '../core/engine.ts';
 
 const CLASS_ORDER: HeroClassId[] = ['warrior', 'mage', 'summoner'];
 
@@ -167,6 +181,9 @@ export class ModalView {
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
   private feedbackSeq = 0;
+
+  private achCategoryFilter: 'all' | AchievementCategory = 'all';
+  private bountyTab: 'all' | 'bounty' | 'side' = 'all';
 
   // Bound handlers for clean removal
   private readonly handleClickBound: (ev: MouseEvent) => void;
@@ -328,7 +345,7 @@ export class ModalView {
         const qSig = state.quests
           .map((q) => `${q.id}:${q.progress}:${q.completed ? 1 : 0}:${q.claimed ? 1 : 0}`)
           .join(',');
-        return `bounty|${player.gold}|${player.level}|${qSig}`;
+        return `bounty|${this.bountyTab}|${player.gold}|${player.level}|${qSig}|${this.feedbackSeq}`;
       }
       case 'worldmap': {
         const wpSig = [...player.unlockedWaypoints].sort().join(',');
@@ -389,6 +406,17 @@ export class ModalView {
         const mgSig = mg ? `${mg.id}:${mg.level}:${mg.exp}:${mg.memberCount}:${mg.members.map((m) => m.contribution).join(',')}` : 'none';
         return `gld|${state.account.status}|${state.account.username ?? ''}|${player.gold}|${player.stats.powerScore}|${mgSig}|${gSig}|${this.feedbackSeq}`;
       }
+      case 'alchemy': {
+        const mats = player.lifeMaterials ?? createDefaultLifeMaterials();
+        const skills = player.lifeSkills ?? createDefaultLifeSkills();
+        const mSig = LIFE_MATERIAL_ORDER.map((id) => mats[id] ?? 0).join(',');
+        return `alc|${player.gold}|${player.hpPotions}|${player.mpPotions}|${skills.herbalismLv}:${skills.herbalismXp}|${skills.fishingLv}:${skills.fishingXp}|${skills.alchemyLv}:${skills.alchemyXp}|${mSig}|${this.feedbackSeq}`;
+      }
+      case 'achievements': {
+        const claimed = (player.claimedAchievements ?? []).join(',');
+        const ls = player.lifeStats ?? createDefaultLifeStats();
+        return `ach|${this.achCategoryFilter}|${player.kills}|${player.bossKills}|${player.bestKillStreak}|${player.gold}|${player.legendaryDrops}|${player.highestRiftTier}|${player.unlockedWaypoints.length}|${state.story.chapterIndex}|${ls.herbsGathered}|${ls.fishCaught}|${ls.potionsBrewed}|${ls.maxEnhanceReached}|${claimed}|${this.feedbackSeq}`;
+      }
     }
   }
 
@@ -446,6 +474,12 @@ export class ModalView {
         break;
       case 'guild':
         this.root.innerHTML = this.renderGuildModal(state);
+        break;
+      case 'alchemy':
+        this.root.innerHTML = this.renderAlchemyModal(state);
+        break;
+      case 'achievements':
+        this.root.innerHTML = this.renderAchievementsModal(state);
         break;
     }
   }
@@ -1955,8 +1989,13 @@ export class ModalView {
    * ------------------------------------------------------------------------ */
   private renderBountyModal(state: WorldState): string {
     const npc = INITIAL_NPCS.find((n) => n.role === 'bounty');
+    const filteredDefs = QUEST_DEFINITIONS.filter((def) => {
+      if (this.bountyTab === 'all') return true;
+      const cat = def.category ?? 'bounty';
+      return cat === this.bountyTab;
+    });
 
-    const rowsHtml = QUEST_DEFINITIONS.map((def) => {
+    const rowsHtml = filteredDefs.map((def) => {
       const prog = state.quests.find((q) => q.id === def.id) ?? {
         id: def.id,
         progress: 0,
@@ -1965,16 +2004,20 @@ export class ModalView {
       };
       const pct = Math.min(100, Math.round((prog.progress / def.requiredCount) * 100));
       const claimable = prog.completed && !prog.claimed;
+      const isSide = def.category === 'side';
 
       const rewardGearHtml = def.rewardRarity
         ? `<span class="rarity-badge rarity-text-${def.rewardRarity}">必爆 ${RARITY_META[def.rewardRarity].label}装备</span>`
+        : '';
+      const rewardMatHtml = def.rewardMaterial
+        ? `<span class="reward-pill" style="color:${LIFE_MATERIALS[def.rewardMaterial.id].color}">+${LIFE_MATERIALS[def.rewardMaterial.id].name}×${def.rewardMaterial.qty}</span>`
         : '';
 
       let actionHtml = `<span style="font-size:12px; color:var(--text-muted); white-space:nowrap" class="tabular-nums">进行中 ${prog.progress}/${def.requiredCount}</span>`;
       if (prog.claimed) {
         actionHtml = `<span class="rarity-badge" style="color:var(--jade)">已完成</span>`;
       } else if (claimable) {
-        actionHtml = `<button type="button" class="gothic-btn gothic-btn-gold" data-action="claim-quest" data-quest-id="${def.id}">领取悬赏</button>`;
+        actionHtml = `<button type="button" class="gothic-btn gothic-btn-gold" data-action="claim-quest" data-quest-id="${def.id}">领取奖励</button>`;
       }
 
       return `
@@ -1982,6 +2025,7 @@ export class ModalView {
           <div class="bounty-main">
             <div class="bounty-title-row">
               <span class="bounty-title">${escapeHtml(def.title)}</span>
+              ${isSide ? '<span class="rarity-badge" style="color:#66f2b5">生活支线</span>' : ''}
               ${def.targetZone ? `<span class="hero-zone-danger">${ZONES[def.targetZone].name}</span>` : ''}
             </div>
             <div class="bounty-desc">${escapeHtml(def.description)}</div>
@@ -1995,6 +2039,7 @@ export class ModalView {
               <span class="reward-pill metric-gold tabular-nums">+${def.rewardGold.toLocaleString()} 金币</span>
               <span class="reward-pill tabular-nums" style="color:#c9a6ff">+${def.rewardExp.toLocaleString()} 经验</span>
               ${rewardGearHtml}
+              ${rewardMatHtml}
             </div>
           </div>
           <div>${actionHtml}</div>
@@ -2003,10 +2048,16 @@ export class ModalView {
     }).join('');
 
     return this.wrapModal(
-      '悬赏官·凯恩 — 遗忘圣域讨伐悬赏',
+      '悬赏官·凯恩 — 圣域讨伐悬赏与生活支线',
       `<span class="metric-gold tabular-nums">${state.player.gold.toLocaleString()} 金币</span>`,
       `
         ${npc ? `<div class="npc-greeting-bar">“${escapeHtml(npc.greeting)}”</div>` : ''}
+        <div class="v11-tab-row">
+          <button type="button" class="gothic-btn gothic-btn-sm ${this.bountyTab === 'all' ? 'gothic-btn-gold' : ''}" data-action="bounty-tab" data-tab="all">全部委托 (${QUEST_DEFINITIONS.length})</button>
+          <button type="button" class="gothic-btn gothic-btn-sm ${this.bountyTab === 'bounty' ? 'gothic-btn-gold' : ''}" data-action="bounty-tab" data-tab="bounty">讨伐悬赏</button>
+          <button type="button" class="gothic-btn gothic-btn-sm ${this.bountyTab === 'side' ? 'gothic-btn-gold' : ''}" data-action="bounty-tab" data-tab="side">采药 / 垂钓 / 炼金支线</button>
+          <button type="button" class="gothic-btn gothic-btn-sm" data-action="open-alchemy" style="margin-left:auto">前往炼金工坊 [L]</button>
+        </div>
         <div class="bounty-list">${rowsHtml}</div>
       `,
       'modal-window-md',
@@ -2660,19 +2711,19 @@ export class ModalView {
     if (story.completedAll) {
       return this.wrapModal(
         '主线战役 — 遗忘圣域编年史',
-        `<span class="rarity-badge" style="color:var(--jade)">全 6 章已通关</span>`,
+        `<span class="rarity-badge" style="color:var(--jade)">全 ${STORY_CHAPTERS.length} 章已通关</span>`,
         `
           <div class="story-stepper">${stepperHtml}</div>
           <div class="story-speaker-card">
-            <div class="story-portrait">师</div>
+            <div class="story-portrait">${getNpcPortraitSvg('bounty')}</div>
             <div>
               <div class="story-chapter-title">圣域重光 · 传奇永存</div>
               <div class="story-speaker-meta">圣域导师·凯恩 · 庇护城守望者</div>
             </div>
           </div>
           <div class="story-dialog-box">
-            <p>勇者，你已踏破翡翠古林、幽冥矿洞与赤月熔岩魔窟，亲手终结了深渊领主·迪亚波罗的暗影阴谋！</p>
-            <p>然而无尽虚空的裂隙仍未闭合——前往庇护城的「深渊秘境石碑」，收集赤月、冰火与幽影传奇套装，向更高层数发起永恒冲锋吧！</p>
+            <p>勇者，你已踏破翡翠古林、幽冥矿洞、赤月熔岩魔窟与无尽裂隙，亲手守卫了遗忘圣域的黎明！</p>
+            <p>今后无论是深渊秘境冲层、冰霜魔龙讨伐，还是湖畔垂钓、野外采药炼金与圣域成就殿堂，整片大陆皆任你驰骋！</p>
           </div>
           <div class="story-actions-row">
             <button type="button" class="gothic-btn" data-action="close-modal">关闭</button>
@@ -2686,11 +2737,11 @@ export class ModalView {
     }
 
     const chapter = STORY_CHAPTERS[Math.min(story.chapterIndex, STORY_CHAPTERS.length - 1)];
-    const speakerGlyph = chapter.speakerName.includes('赫拉德')
-      ? '匠'
+    const speakerRole: 'blacksmith' | 'merchant' | 'bounty' = chapter.speakerName.includes('赫拉德')
+      ? 'blacksmith'
       : chapter.speakerName.includes('阿卡拉')
-        ? '术'
-        : '师';
+        ? 'merchant'
+        : 'bounty';
     const clampedProg = Math.min(chapter.requiredCount, story.progress);
     const ready = story.progress >= chapter.requiredCount;
     const pct = Math.min(100, Math.round((clampedProg / Math.max(1, chapter.requiredCount)) * 100));
@@ -2702,6 +2753,9 @@ export class ModalView {
     const rewardGearHtml = chapter.rewardRarity
       ? `<span class="rarity-badge rarity-text-${chapter.rewardRarity}">必爆 ${RARITY_META[chapter.rewardRarity].label}装备</span>`
       : '';
+    const rewardPotionHtml = chapter.rewardPotions
+      ? `<span class="reward-pill" style="color:#66e0ff">+红蓝药水 各${chapter.rewardPotions}瓶</span>`
+      : '';
 
     return this.wrapModal(
       '主线战役 — 遗忘圣域编年史',
@@ -2711,7 +2765,7 @@ export class ModalView {
         <div class="story-stepper">${stepperHtml}</div>
 
         <div class="story-speaker-card">
-          <div class="story-portrait">${speakerGlyph}</div>
+          <div class="story-portrait">${getNpcPortraitSvg(speakerRole)}</div>
           <div>
             <div class="story-chapter-title">${escapeHtml(chapter.title)}</div>
             <div class="story-speaker-meta">${escapeHtml(chapter.speakerName)} · ${escapeHtml(chapter.speakerTitle)}</div>
@@ -2733,6 +2787,7 @@ export class ModalView {
           <div class="bounty-progress-track" style="max-width:100%">
             <div class="bounty-progress-fill ${ready ? 'is-done' : ''}" style="width:${pct}%"></div>
           </div>
+          ${rewardPotionHtml ? `<div class="bounty-rewards" style="margin-top:4px">${rewardPotionHtml}</div>` : ''}
           <div class="bounty-rewards">
             <span style="font-size:11px; color:var(--text-muted)">章节奖励：</span>
             <span class="reward-pill metric-gold tabular-nums">+${chapter.rewardGold.toLocaleString()} 金币</span>
@@ -3570,6 +3625,260 @@ export class ModalView {
     }
   }
 
+  /* --------------------------------------------------------------------------
+   * 15. V11 Life Skills & Alchemy Workshop Modal ([L])
+   * ------------------------------------------------------------------------ */
+  private renderAlchemyModal(state: WorldState): string {
+    const player = state.player;
+    const mats = player.lifeMaterials ?? createDefaultLifeMaterials();
+    const skills = player.lifeSkills ?? createDefaultLifeSkills();
+    const stats = player.lifeStats ?? createDefaultLifeStats();
+
+    const skillCards = [
+      {
+        label: '野外采药术',
+        lv: skills.herbalismLv,
+        xp: skills.herbalismXp,
+        next: lifeXpForNextLevel(skills.herbalismLv),
+        color: '#4ef29b',
+        tip: `已采 ${stats.herbsGathered} 株 · 等级越高双倍采集率越高（古林/矿洞/魔窟发光草丛按 F）`,
+      },
+      {
+        label: '湖畔垂钓术',
+        lv: skills.fishingLv,
+        xp: skills.fishingXp,
+        next: lifeXpForNextLevel(skills.fishingLv),
+        color: '#52d6ff',
+        tip: `已钓 ${stats.fishCaught} 条 · 等级越高越易钓起翡翠锦鲤与赤月龙鱼（庇护城东南翡翠池码头按 F）`,
+      },
+      {
+        label: '秘术炼金术',
+        lv: skills.alchemyLv,
+        xp: skills.alchemyXp,
+        next: lifeXpForNextLevel(skills.alchemyLv),
+        color: '#c678ff',
+        tip: `已炼 ${stats.potionsBrewed} 次 · 将草药与渔获炼制为强效战备合剂与寻宝鲜汤`,
+      },
+    ]
+      .map((s) => {
+        const pct = Math.min(100, Math.round((s.xp / Math.max(1, s.next)) * 100));
+        return `
+          <div class="life-skill-card" style="--life-color:${s.color}">
+            <div class="life-skill-head">
+              <span class="life-skill-name">${s.label}</span>
+              <span class="life-skill-lv tabular-nums">Lv.${s.lv}</span>
+            </div>
+            <div class="bounty-progress-track" style="max-width:100%">
+              <div class="bounty-progress-fill" style="width:${pct}%; background:${s.color}"></div>
+            </div>
+            <div class="life-skill-meta tabular-nums">${s.xp} / ${s.next} EXP</div>
+            <div class="life-skill-tip">${s.tip}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const matChips = LIFE_MATERIAL_ORDER.map((id) => {
+      const def = LIFE_MATERIALS[id];
+      const count = mats[id] ?? 0;
+      return `
+        <div class="life-mat-chip ${count > 0 ? 'has-qty' : ''}" style="--mat-color:${def.color}" title="${escapeHtml(def.desc)}（产地：${ZONES[def.zone].name}）">
+          <span class="life-mat-dot" style="background:${def.color}"></span>
+          <span class="life-mat-name">${escapeHtml(def.name)}</span>
+          <span class="life-mat-kind">${def.kind === 'herb' ? '草药' : '渔获'}</span>
+          <strong class="life-mat-qty tabular-nums">×${count}</strong>
+        </div>
+      `;
+    }).join('');
+
+    const recipeCards = ALCHEMY_RECIPES.map((rec) => {
+      let canCraft = player.gold >= rec.goldCost;
+      const ingHtml = rec.ingredients
+        .map((ing) => {
+          const def = LIFE_MATERIALS[ing.id];
+          const have = mats[ing.id] ?? 0;
+          const ok = have >= ing.qty;
+          if (!ok) canCraft = false;
+          return `<span class="alchemy-ing-pill ${ok ? 'is-ok' : 'is-lack'}" style="--ing-color:${def.color}">${escapeHtml(def.name)} ${have}/${ing.qty}</span>`;
+        })
+        .join('');
+
+      const kindLabel = rec.kind === 'dish' ? '鲜鱼料理' : rec.kind === 'elixir' ? '秘术合剂' : '补给秘药';
+
+      return `
+        <div class="alchemy-recipe-card ${canCraft ? 'is-craftable' : ''}" style="--rec-color:${rec.color}">
+          <div class="alchemy-recipe-main">
+            <div class="alchemy-recipe-head">
+              <span class="alchemy-recipe-title" style="color:${rec.color}">${escapeHtml(rec.name)}</span>
+              <span class="rarity-badge">${kindLabel}</span>
+              <span class="reward-pill metric-gold tabular-nums">${rec.goldCost} 金币</span>
+            </div>
+            <div class="alchemy-recipe-desc">${escapeHtml(rec.desc)}</div>
+            <div class="alchemy-ing-row">${ingHtml}</div>
+          </div>
+          <div>
+            <button
+              type="button"
+              class="gothic-btn ${canCraft ? 'gothic-btn-gold' : ''}"
+              data-action="brew-alchemy"
+              data-recipe-id="${rec.id}"
+              ${canCraft ? '' : 'disabled'}
+            >
+              ${canCraft ? '立即炼制' : '材料不足'}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return this.wrapModal(
+      '圣域炼金工坊与生活百业',
+      `<span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币 · 红药 ${player.hpPotions} / 蓝药 ${player.mpPotions}</span>`,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="life-skills-grid">${skillCards}</div>
+        <div class="section-heading" style="margin-top:12px">
+          <span>草药与渔获材料袋</span>
+          <span style="font-size:11px; color:var(--text-muted)">悬停查看产地 · 靠近野外发光草药/渔点按 [F] 采集</span>
+        </div>
+        <div class="life-mat-grid">${matChips}</div>
+        <div class="section-heading" style="margin-top:12px">
+          <span>炼金配方与旅店鲜汤</span>
+          <span style="font-size:11px; color:var(--text-muted)">炼制即生效或存入药水栏，同步推进支线与成就</span>
+        </div>
+        <div class="alchemy-recipe-list">${recipeCards}</div>
+      `,
+      'modal-window-lg',
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * 16. V11 Sanctuary Achievement Hall Modal ([U])
+   * ------------------------------------------------------------------------ */
+  private renderAchievementsModal(state: WorldState): string {
+    const player = state.player;
+    const claimedSet = new Set(player.claimedAchievements ?? []);
+    let earnedPoints = 0;
+    let totalPoints = 0;
+    let unlockedCount = 0;
+    let claimableCount = 0;
+
+    for (const def of ACHIEVEMENT_DEFINITIONS) {
+      totalPoints += def.points;
+      const cur = getAchievementCurrentValue(state, def);
+      const isDone = cur >= def.target;
+      if (isDone) unlockedCount += 1;
+      if (claimedSet.has(def.id)) {
+        earnedPoints += def.points;
+      } else if (isDone) {
+        claimableCount += 1;
+      }
+    }
+
+    const tabs: Array<{ id: 'all' | AchievementCategory; label: string }> = [
+      { id: 'all', label: `全部 (${ACHIEVEMENT_DEFINITIONS.length})` },
+      { id: 'combat', label: '战斗屠魔' },
+      { id: 'exploration', label: '秘境探索' },
+      { id: 'gear', label: '装备财富' },
+      { id: 'life', label: '生活百业' },
+    ];
+
+    const tabsHtml = tabs
+      .map(
+        (t) =>
+          `<button type="button" class="gothic-btn gothic-btn-sm ${this.achCategoryFilter === t.id ? 'gothic-btn-gold' : ''}" data-action="ach-tab" data-cat="${t.id}">${t.label}</button>`,
+      )
+      .join('');
+
+    const visibleDefs = ACHIEVEMENT_DEFINITIONS.filter(
+      (d) => this.achCategoryFilter === 'all' || d.category === this.achCategoryFilter,
+    );
+
+    // Sort claimable first, then in-progress, then claimed
+    const sorted = [...visibleDefs].sort((a, b) => {
+      const aClaimed = claimedSet.has(a.id);
+      const bClaimed = claimedSet.has(b.id);
+      const aReady = !aClaimed && getAchievementCurrentValue(state, a) >= a.target;
+      const bReady = !bClaimed && getAchievementCurrentValue(state, b) >= b.target;
+      if (aReady !== bReady) return aReady ? -1 : 1;
+      if (aClaimed !== bClaimed) return aClaimed ? 1 : -1;
+      return 0;
+    });
+
+    const cardsHtml = sorted
+      .map((def) => {
+        const cur = Math.min(def.target, getAchievementCurrentValue(state, def));
+        const isClaimed = claimedSet.has(def.id);
+        const isReady = !isClaimed && cur >= def.target;
+        const pct = Math.min(100, Math.round((cur / Math.max(1, def.target)) * 100));
+
+        const rewardGear = def.rewardRarity
+          ? `<span class="rarity-badge rarity-text-${def.rewardRarity}">必爆 ${RARITY_META[def.rewardRarity].label}装备</span>`
+          : '';
+        const rewardMat = def.rewardMaterial
+          ? `<span class="reward-pill" style="color:${LIFE_MATERIALS[def.rewardMaterial.id].color}">+${LIFE_MATERIALS[def.rewardMaterial.id].name}×${def.rewardMaterial.qty}</span>`
+          : '';
+        const rewardTitle = def.rewardTitle
+          ? `<span class="reward-pill" style="color:#ffe07d">称号【${TITLE_DEFINITIONS.find((t) => t.id === def.rewardTitle)?.name ?? def.rewardTitle}】</span>`
+          : '';
+
+        let btnHtml = `<span class="tabular-nums" style="font-size:12px; color:var(--text-muted)">${cur}/${def.target}</span>`;
+        if (isClaimed) {
+          btnHtml = `<span class="rarity-badge" style="color:var(--jade)">已领取</span>`;
+        } else if (isReady) {
+          btnHtml = `<button type="button" class="gothic-btn gothic-btn-gold" data-action="claim-achievement" data-ach-id="${def.id}">领取奖励</button>`;
+        }
+
+        return `
+          <div class="bounty-card ${isReady ? 'is-claimable' : ''} ${isClaimed ? 'is-claimed' : ''}">
+            <div class="bounty-main">
+              <div class="bounty-title-row">
+                <span class="bounty-title">${escapeHtml(def.title)}</span>
+                <span class="ach-points-pill tabular-nums">+${def.points} 成就点</span>
+              </div>
+              <div class="bounty-desc">${escapeHtml(def.description)}</div>
+              <div class="bounty-progress-wrap">
+                <div class="bounty-progress-track">
+                  <div class="bounty-progress-fill ${cur >= def.target ? 'is-done' : ''}" style="width:${pct}%"></div>
+                </div>
+                <span class="tabular-nums" style="font-size:11px; color:var(--text-secondary)">${cur} / ${def.target}</span>
+              </div>
+              <div class="bounty-rewards">
+                <span class="reward-pill metric-gold tabular-nums">+${def.rewardGold.toLocaleString()} 金币</span>
+                <span class="reward-pill tabular-nums" style="color:#c9a6ff">+${def.rewardExp.toLocaleString()} 经验</span>
+                ${rewardGear}
+                ${rewardMat}
+                ${rewardTitle}
+              </div>
+            </div>
+            <div>${btnHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return this.wrapModal(
+      '圣域成就殿堂',
+      `<span class="metric-gold tabular-nums">成就点 ${earnedPoints} / ${totalPoints} · 已达成 ${unlockedCount}/${ACHIEVEMENT_DEFINITIONS.length}</span>`,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="ach-summary-banner">
+          <div>
+            <div style="font-size:14px; font-weight:700; color:var(--gold-bright)">遗忘圣域荣耀历程</div>
+            <div style="font-size:12px; color:var(--text-secondary); margin-top:2px">完成战斗、探索、强化与采药垂钓炼金成就，领取传奇装备、称号与丰厚金币！</div>
+          </div>
+          <div class="ach-summary-stats tabular-nums">
+            <span>待领奖励：<strong style="color:${claimableCount > 0 ? '#66ffae' : 'var(--text-muted)'}">${claimableCount}</strong></span>
+            <span>成就点：<strong style="color:var(--gold-bright)">${earnedPoints}</strong></span>
+          </div>
+        </div>
+        <div class="v11-tab-row">${tabsHtml}</div>
+        <div class="bounty-list">${cardsHtml}</div>
+      `,
+      'modal-window-lg',
+    );
+  }
+
   private onClick(ev: MouseEvent): void {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
@@ -4075,6 +4384,47 @@ export class ModalView {
         if (qid) {
           this.actions.claimQuest(qid);
           this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'bounty-tab': {
+        const tab = actionEl.dataset.tab as 'all' | 'bounty' | 'side' | undefined;
+        if (tab) {
+          this.bountyTab = tab;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'open-alchemy': {
+        this.actions.openModal('alchemy');
+        break;
+      }
+
+      case 'brew-alchemy': {
+        const rid = actionEl.dataset.recipeId as AlchemyRecipeId | undefined;
+        if (rid) {
+          const res = this.actions.brewAlchemyRecipe(rid);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'ach-tab': {
+        const cat = actionEl.dataset.cat as 'all' | AchievementCategory | undefined;
+        if (cat) {
+          this.achCategoryFilter = cat;
+          this.forceRefresh();
+        }
+        break;
+      }
+
+      case 'claim-achievement': {
+        const aid = actionEl.dataset.achId;
+        if (aid) {
+          const res = this.actions.claimAchievement(aid);
+          this.setFeedback(res.ok, res.message);
         }
         break;
       }

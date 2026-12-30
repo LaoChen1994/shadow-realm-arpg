@@ -1,4 +1,6 @@
 import {
+  ACHIEVEMENT_DEFINITIONS,
+  ALCHEMY_RECIPES,
   DEFAULT_PLAYER_GEMS,
   DEFAULT_PLAYER_SETTINGS,
   DEFAULT_WING_MATERIALS,
@@ -9,6 +11,7 @@ import {
   INITIAL_NPCS,
   INVENTORY_CAPACITY,
   KANAI_EXTRACT_COST,
+  LIFE_MATERIALS,
   MAX_CHARACTER_SLOTS,
   MAX_ENHANCE_LEVEL,
   MAX_KANAI_POWERS,
@@ -36,6 +39,8 @@ import {
 } from '../shared/config.ts';
 import type {
   AccountState,
+  AchievementDefinition,
+  AlchemyRecipeId,
   CloudSaveSummary,
   ActiveModal,
   CharacterSlotSummary,
@@ -52,6 +57,9 @@ import type {
   ItemSetId,
   LeaderboardEntry,
   LeaderboardInspectProfile,
+  LifeMaterialId,
+  LifeSkillsState,
+  LifeStats,
   MarketListing,
   OnlineHeroPresence,
   PlayerSettings,
@@ -520,8 +528,107 @@ function createFreshPlayer(classId: HeroClassId, heroName?: string): PlayerState
     highestRiftTier: 0,
     unlockedTitles: [],
     activeTitle: null,
+    lifeMaterials: createDefaultLifeMaterials(),
+    lifeSkills: createDefaultLifeSkills(),
+    lifeStats: createDefaultLifeStats(),
+    claimedAchievements: [],
     settings: { ...DEFAULT_PLAYER_SETTINGS },
   };
+}
+
+export function createDefaultLifeMaterials(): Record<LifeMaterialId, number> {
+  return {
+    moonleaf: 0,
+    emerald_moss: 0,
+    ghost_orchid: 0,
+    dragon_bloom: 0,
+    silver_trout: 0,
+    jade_koi: 0,
+    abyss_eel: 0,
+    crimson_arowana: 0,
+  };
+}
+
+export function createDefaultLifeSkills(): LifeSkillsState {
+  return {
+    herbalismLv: 1,
+    herbalismXp: 0,
+    fishingLv: 1,
+    fishingXp: 0,
+    alchemyLv: 1,
+    alchemyXp: 0,
+  };
+}
+
+export function createDefaultLifeStats(): LifeStats {
+  return {
+    herbsGathered: 0,
+    fishCaught: 0,
+    potionsBrewed: 0,
+    maxEnhanceReached: 0,
+    rareFishCaught: 0,
+  };
+}
+
+export function lifeXpForNextLevel(level: number): number {
+  return 60 + Math.max(0, level - 1) * 45;
+}
+
+export function getAchievementCurrentValue(
+  state: WorldState,
+  def: AchievementDefinition,
+): number {
+  const p = state.player;
+  const ls = p.lifeStats ?? createDefaultLifeStats();
+  switch (def.metric) {
+    case 'kills':
+      return p.kills;
+    case 'boss_kills':
+      return p.bossKills;
+    case 'best_streak':
+      return p.bestKillStreak;
+    case 'waypoints':
+      return p.unlockedWaypoints.length;
+    case 'story_chapter':
+      return state.story.completedAll ? STORY_CHAPTERS.length : state.story.chapterIndex + 1;
+    case 'rift_tier':
+      return p.highestRiftTier;
+    case 'gold':
+      return p.gold;
+    case 'legendaries':
+      return p.legendaryDrops;
+    case 'max_enhance': {
+      let maxEnh = ls.maxEnhanceReached ?? 0;
+      for (const slot of EQUIP_SLOTS) {
+        const it = p.equipment[slot];
+        if (it && it.enhanceLevel > maxEnh) maxEnh = it.enhanceLevel;
+      }
+      return maxEnh;
+    }
+    case 'herbs_gathered':
+      return ls.herbsGathered;
+    case 'fish_caught':
+      return ls.fishCaught;
+    case 'potions_brewed':
+      return ls.potionsBrewed;
+    case 'side_quests_claimed': {
+      const sideIds = new Set(
+        QUEST_DEFINITIONS.filter((q) => q.category === 'side').map((q) => q.id),
+      );
+      return state.quests.filter((q) => q.claimed && sideIds.has(q.id)).length;
+    }
+  }
+}
+
+export function countClaimableAchievements(state: WorldState): number {
+  const claimed = new Set(state.player.claimedAchievements ?? []);
+  let n = 0;
+  for (const def of ACHIEVEMENT_DEFINITIONS) {
+    if (!claimed.has(def.id) && getAchievementCurrentValue(state, def) >= def.target) {
+      n += 1;
+    }
+  }
+  return n;
 }
 
 let engineUidCounter = 1;
@@ -1960,6 +2067,21 @@ export class GameEngine implements GameActions {
           typeof savedPlayer.bestKillStreak === 'number' ? savedPlayer.bestKillStreak : 0,
         highestRiftTier:
           typeof savedPlayer.highestRiftTier === 'number' ? savedPlayer.highestRiftTier : 0,
+        lifeMaterials: {
+          ...createDefaultLifeMaterials(),
+          ...(savedPlayer.lifeMaterials ?? {}),
+        },
+        lifeSkills: {
+          ...createDefaultLifeSkills(),
+          ...(savedPlayer.lifeSkills ?? {}),
+        },
+        lifeStats: {
+          ...createDefaultLifeStats(),
+          ...(savedPlayer.lifeStats ?? {}),
+        },
+        claimedAchievements: Array.isArray(savedPlayer.claimedAchievements)
+          ? [...savedPlayer.claimedAchievements]
+          : [],
         vx: 0,
         vy: 0,
         hitFlash: 0,
@@ -2477,6 +2599,10 @@ export class GameEngine implements GameActions {
     const res = enhanceItem(item);
     if (res.ok) {
       player.equipment[slot] = res.item;
+      const ls = this.ensureLifeState().lifeStats;
+      if (res.item.enhanceLevel > ls.maxEnhanceReached) {
+        ls.maxEnhanceReached = res.item.enhanceLevel;
+      }
       this.recomputePlayerStats(false);
       pushSound(this.state, 'enhance_ok');
       const msg = `强化成功！「${res.item.name}」提升至 +${res.item.enhanceLevel}（战力 ${res.item.powerScore}）`;
@@ -2719,7 +2845,298 @@ export class GameEngine implements GameActions {
       return true;
     }
 
+    if (inter.kind === 'herb') {
+      const matId: LifeMaterialId = inter.herbMaterial ?? 'moonleaf';
+      const matDef = LIFE_MATERIALS[matId];
+      const { lifeMaterials, lifeSkills, lifeStats } = this.ensureLifeState();
+      const doubleChance = Math.min(0.55, 0.1 + (lifeSkills.herbalismLv - 1) * 0.08);
+      const yieldQty = Math.random() < doubleChance ? 2 : 1;
+      lifeMaterials[matId] = (lifeMaterials[matId] ?? 0) + yieldQty;
+      lifeStats.herbsGathered += 1;
+
+      // Life skill XP & level-up
+      lifeSkills.herbalismXp += 22;
+      let leveled = false;
+      while (lifeSkills.herbalismXp >= lifeXpForNextLevel(lifeSkills.herbalismLv)) {
+        lifeSkills.herbalismXp -= lifeXpForNextLevel(lifeSkills.herbalismLv);
+        lifeSkills.herbalismLv += 1;
+        leveled = true;
+      }
+
+      // Advance side quests
+      this.recordSideQuestAction('gather_herb', 1);
+      if (matId === 'ghost_orchid') {
+        this.recordSideQuestAction('gather_ghost_orchid', 1);
+      }
+
+      pushSound(this.state, 'loot_rare');
+      spawnParticles(this.state, inter.x, inter.y, matDef.color, 18, 120, 4.5);
+      spawnFloatingText(
+        this.state,
+        inter.x,
+        inter.y - 26,
+        `+${yieldQty} ${matDef.name}`,
+        matDef.color,
+        1.15,
+      );
+      pushNotice(
+        this.state,
+        leveled
+          ? `采集到「${matDef.name}」×${yieldQty}！采药术提升至 Lv.${lifeSkills.herbalismLv}！`
+          : `采集到「${matDef.name}」×${yieldQty}（已存入炼金材料袋）`,
+        leveled ? 'gold' : 'info',
+      );
+      this.checkTitleUnlocks();
+      this.saveGame();
+      return true;
+    }
+
+    if (inter.kind === 'fishing_spot') {
+      const { lifeMaterials, lifeSkills, lifeStats } = this.ensureLifeState();
+      const rareBoost = Math.min(0.28, (lifeSkills.fishingLv - 1) * 0.04);
+      const roll = Math.random();
+      let fishId: LifeMaterialId = 'silver_trout';
+      let isRareFish = false;
+
+      if (roll < 0.08 + rareBoost * 0.45) {
+        fishId = 'crimson_arowana';
+        isRareFish = true;
+      } else if (inter.zone === 'bonegrave' && roll < 0.52 + rareBoost) {
+        fishId = 'abyss_eel';
+        isRareFish = true;
+      } else if (inter.zone === 'darkwood' && roll < 0.54 + rareBoost) {
+        fishId = 'jade_koi';
+        isRareFish = true;
+      } else if (roll < 0.34 + rareBoost) {
+        fishId = 'jade_koi';
+        isRareFish = true;
+      }
+
+      const fishDef = LIFE_MATERIALS[fishId];
+      lifeMaterials[fishId] = (lifeMaterials[fishId] ?? 0) + 1;
+      lifeStats.fishCaught += 1;
+      if (isRareFish) {
+        lifeStats.rareFishCaught += 1;
+      }
+
+      lifeSkills.fishingXp += isRareFish ? 34 : 20;
+      let leveled = false;
+      while (lifeSkills.fishingXp >= lifeXpForNextLevel(lifeSkills.fishingLv)) {
+        lifeSkills.fishingXp -= lifeXpForNextLevel(lifeSkills.fishingLv);
+        lifeSkills.fishingLv += 1;
+        leveled = true;
+      }
+
+      // Bonus sunken treasure chest chance (14%)!
+      let bonusText = '';
+      if (Math.random() < 0.14) {
+        const bonusGold = 120 + player.level * 18;
+        player.gold += bonusGold;
+        bonusText = `，顺带钓起沉没钱袋 +${bonusGold} 金币`;
+      }
+
+      this.recordSideQuestAction('catch_fish', 1);
+      if (isRareFish) {
+        this.recordSideQuestAction('catch_rare_fish', 1);
+      }
+
+      pushSound(this.state, isRareFish ? 'loot_legendary' : 'loot_coin');
+      spawnParticles(this.state, inter.x, inter.y, fishDef.color, 20, 130, 4.5);
+      spawnFloatingText(
+        this.state,
+        inter.x,
+        inter.y - 28,
+        `钓起 ${fishDef.name}!`,
+        fishDef.color,
+        isRareFish ? 1.25 : 1.1,
+      );
+      pushNotice(
+        this.state,
+        leveled
+          ? `在「${inter.name}」钓起「${fishDef.name}」${bonusText}！垂钓术提升至 Lv.${lifeSkills.fishingLv}！`
+          : `在「${inter.name}」钓起「${fishDef.name}」${bonusText}！`,
+        fishId === 'crimson_arowana' ? 'legendary' : isRareFish ? 'gold' : 'info',
+      );
+      this.checkTitleUnlocks();
+      this.saveGame();
+      return true;
+    }
+
     return false;
+  }
+
+  private ensureLifeState(): {
+    lifeMaterials: Record<LifeMaterialId, number>;
+    lifeSkills: LifeSkillsState;
+    lifeStats: LifeStats;
+    claimedAchievements: string[];
+  } {
+    const p = this.state.player;
+    if (!p.lifeMaterials) p.lifeMaterials = createDefaultLifeMaterials();
+    if (!p.lifeSkills) p.lifeSkills = createDefaultLifeSkills();
+    if (!p.lifeStats) p.lifeStats = createDefaultLifeStats();
+    if (!p.claimedAchievements) p.claimedAchievements = [];
+    return {
+      lifeMaterials: p.lifeMaterials,
+      lifeSkills: p.lifeSkills,
+      lifeStats: p.lifeStats,
+      claimedAchievements: p.claimedAchievements,
+    };
+  }
+
+  private recordSideQuestAction(
+    actionKind: NonNullable<(typeof QUEST_DEFINITIONS)[number]['actionKind']>,
+    delta: number,
+  ): void {
+    for (const def of QUEST_DEFINITIONS) {
+      if (def.actionKind !== actionKind) continue;
+      const qp = this.state.quests.find((q) => q.id === def.id);
+      if (!qp || qp.completed) continue;
+      qp.progress = Math.min(def.requiredCount, qp.progress + delta);
+      if (qp.progress >= def.requiredCount) {
+        qp.completed = true;
+        pushNotice(this.state, `支线委托「${def.title}」已完成！打开悬赏面板领取丰厚奖励！`, 'gold');
+        pushSound(this.state, 'quest_complete');
+      }
+    }
+  }
+
+  public brewAlchemyRecipe(recipeId: AlchemyRecipeId): { ok: boolean; message: string } {
+    const recipe = ALCHEMY_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return { ok: false, message: '未知的炼金配方。' };
+
+    const player = this.state.player;
+    const { lifeMaterials, lifeSkills, lifeStats } = this.ensureLifeState();
+
+    if (player.gold < recipe.goldCost) {
+      return { ok: false, message: `金币不足！炼制「${recipe.name}」需要 ${recipe.goldCost} 金币。` };
+    }
+
+    for (const ing of recipe.ingredients) {
+      if ((lifeMaterials[ing.id] ?? 0) < ing.qty) {
+        return {
+          ok: false,
+          message: `材料不足：缺少「${LIFE_MATERIALS[ing.id].name}」（需 ${ing.qty} 个，当前 ${lifeMaterials[ing.id] ?? 0} 个）。`,
+        };
+      }
+    }
+
+    player.gold -= recipe.goldCost;
+    for (const ing of recipe.ingredients) {
+      lifeMaterials[ing.id] = Math.max(0, (lifeMaterials[ing.id] ?? 0) - ing.qty);
+    }
+
+    if (recipe.hpPotionsGain) {
+      player.hpPotions = Math.min(99, player.hpPotions + recipe.hpPotionsGain);
+    }
+    if (recipe.mpPotionsGain) {
+      player.mpPotions = Math.min(99, player.mpPotions + recipe.mpPotionsGain);
+    }
+    if (recipe.fullRestore) {
+      player.hp = player.stats.maxHp;
+      player.mp = player.stats.maxMp;
+    }
+    if (recipe.buffKind && recipe.buffDuration) {
+      const existing = player.activeBuffs.find((b) => b.kind === recipe.buffKind);
+      const name = recipe.buffName ?? recipe.name;
+      const desc = recipe.buffDesc ?? recipe.desc;
+      if (existing) {
+        existing.name = name;
+        existing.description = desc;
+        existing.timer = Math.max(existing.timer, recipe.buffDuration);
+        existing.maxTimer = Math.max(existing.maxTimer, recipe.buffDuration);
+      } else {
+        player.activeBuffs.push({
+          kind: recipe.buffKind,
+          name,
+          description: desc,
+          color: recipe.color,
+          timer: recipe.buffDuration,
+          maxTimer: recipe.buffDuration,
+        });
+      }
+      this.recomputePlayerStats(false);
+    }
+
+    lifeStats.potionsBrewed += 1;
+    lifeSkills.alchemyXp += recipe.alchemyXp;
+    let leveled = false;
+    while (lifeSkills.alchemyXp >= lifeXpForNextLevel(lifeSkills.alchemyLv)) {
+      lifeSkills.alchemyXp -= lifeXpForNextLevel(lifeSkills.alchemyLv);
+      lifeSkills.alchemyLv += 1;
+      leveled = true;
+    }
+
+    this.recordSideQuestAction('brew_alchemy', 1);
+    pushSound(this.state, 'potion');
+    const msg = leveled
+      ? `成功炼制「${recipe.name}」！炼金术升至 Lv.${lifeSkills.alchemyLv}！`
+      : `成功炼制「${recipe.name}」！`;
+    pushNotice(this.state, msg, recipe.id === 'elixir_dragon' ? 'legendary' : 'gold');
+    this.checkTitleUnlocks();
+    this.saveGame({ immediateCloud: true });
+    return { ok: true, message: msg };
+  }
+
+  public claimAchievement(achievementId: string): { ok: boolean; message: string } {
+    const def = ACHIEVEMENT_DEFINITIONS.find((a) => a.id === achievementId);
+    if (!def) return { ok: false, message: '未找到该成就。' };
+
+    const { lifeMaterials, claimedAchievements } = this.ensureLifeState();
+    if (claimedAchievements.includes(def.id)) {
+      return { ok: false, message: '该成就奖励已领取。' };
+    }
+
+    const current = getAchievementCurrentValue(this.state, def);
+    if (current < def.target) {
+      return { ok: false, message: `成就尚未达成（${current}/${def.target}）。` };
+    }
+
+    claimedAchievements.push(def.id);
+    const player = this.state.player;
+    player.gold += def.rewardGold;
+    grantExpAndCheckLevelUp(this.state, def.rewardExp);
+
+    const extras: string[] = [];
+    if (def.rewardRarity) {
+      const rewardItem = generateEquipment(Math.max(player.level, 5), def.rewardRarity);
+      if (player.inventory.length < INVENTORY_CAPACITY) {
+        player.inventory.push(rewardItem);
+      } else {
+        this.state.loots.push({
+          id: nextEngineId('loot'),
+          x: player.x + 28,
+          y: player.y + 18,
+          vx: 35,
+          vy: 15,
+          age: 0,
+          kind: 'equipment',
+          item: rewardItem,
+        });
+      }
+      if (def.rewardRarity === 'legendary') {
+        player.legendaryDrops += 1;
+      }
+      extras.push(`获赠「${rewardItem.name}」`);
+    }
+    if (def.rewardMaterial) {
+      lifeMaterials[def.rewardMaterial.id] =
+        (lifeMaterials[def.rewardMaterial.id] ?? 0) + def.rewardMaterial.qty;
+      extras.push(`${LIFE_MATERIALS[def.rewardMaterial.id].name}×${def.rewardMaterial.qty}`);
+    }
+    if (def.rewardTitle && !player.unlockedTitles.includes(def.rewardTitle)) {
+      player.unlockedTitles.push(def.rewardTitle);
+      const tDef = TITLE_DEFINITIONS.find((t) => t.id === def.rewardTitle);
+      if (tDef) extras.push(`解锁称号【${tDef.name}】`);
+    }
+
+    pushSound(this.state, 'quest_complete');
+    const extraStr = extras.length > 0 ? `，${extras.join('、')}` : '';
+    const msg = `领取成就「${def.title}」奖励：+${def.rewardGold} 金币、+${def.rewardExp} 经验${extraStr}！`;
+    pushNotice(this.state, msg, def.rewardRarity === 'legendary' ? 'legendary' : 'gold');
+    this.checkTitleUnlocks();
+    this.saveGame({ immediateCloud: true });
+    return { ok: true, message: msg };
   }
 
   public buyPotion(kind: 'hp' | 'mp', qty: number): boolean {
@@ -2980,6 +3397,10 @@ export class GameEngine implements GameActions {
     const player = this.state.player;
     player.gold += chapter.rewardGold;
     grantExpAndCheckLevelUp(this.state, chapter.rewardExp);
+    if (chapter.rewardPotions) {
+      player.hpPotions = Math.min(99, player.hpPotions + chapter.rewardPotions);
+      player.mpPotions = Math.min(99, player.mpPotions + chapter.rewardPotions);
+    }
 
     let rewardItemName = '';
     if (chapter.rewardRarity) {
@@ -3013,7 +3434,11 @@ export class GameEngine implements GameActions {
       story.progress = 0;
     } else {
       const nextChapter = STORY_CHAPTERS[story.chapterIndex];
-      story.progress = nextChapter.kind === 'talk_npc' ? 1 : 0;
+      story.progress =
+        nextChapter.kind === 'talk_npc' ||
+        (nextChapter.kind === 'clear_rift' && player.highestRiftTier >= 1)
+          ? 1
+          : 0;
     }
 
     pushSound(this.state, 'quest_complete');
@@ -3069,6 +3494,23 @@ export class GameEngine implements GameActions {
 
   private checkTitleUnlocks(): void {
     const player = this.state.player;
+    const ls = player.lifeStats ?? createDefaultLifeStats();
+    const sideIds = new Set(
+      QUEST_DEFINITIONS.filter((q) => q.category === 'side').map((q) => q.id),
+    );
+    const sideClaimed = this.state.quests.filter((q) => q.claimed && sideIds.has(q.id)).length;
+
+    // Auto-sync Chapter 7 clear_rift progress if player already conquered Rift Tier 1+
+    const activeStoryChapter = STORY_CHAPTERS[this.state.story.chapterIndex];
+    if (
+      !this.state.story.completedAll &&
+      activeStoryChapter?.kind === 'clear_rift' &&
+      player.highestRiftTier >= 1 &&
+      this.state.story.progress < activeStoryChapter.requiredCount
+    ) {
+      this.state.story.progress = activeStoryChapter.requiredCount;
+    }
+
     const checks: Array<{ id: TitleId; met: boolean }> = [
       { id: 'novice_hunter', met: player.kills >= 10 },
       { id: 'slaughter_king', met: player.bestKillStreak >= 20 },
@@ -3076,6 +3518,9 @@ export class GameEngine implements GameActions {
       { id: 'legend_collector', met: player.legendaryDrops >= 3 },
       { id: 'rift_conqueror', met: player.highestRiftTier >= 3 },
       { id: 'rich_tycoon', met: player.gold >= 3000 },
+      { id: 'master_alchemist', met: ls.potionsBrewed >= 3 },
+      { id: 'grand_angler', met: ls.fishCaught >= 5 },
+      { id: 'sanctuary_polymath', met: sideClaimed >= 3 },
     ];
 
     let unlockedAny = false;
@@ -3109,6 +3554,12 @@ export class GameEngine implements GameActions {
     const player = this.state.player;
     player.gold += def.rewardGold;
     grantExpAndCheckLevelUp(this.state, def.rewardExp);
+
+    if (def.rewardMaterial) {
+      const { lifeMaterials } = this.ensureLifeState();
+      lifeMaterials[def.rewardMaterial.id] =
+        (lifeMaterials[def.rewardMaterial.id] ?? 0) + def.rewardMaterial.qty;
+    }
 
     if (def.rewardRarity) {
       const rewardItem = generateEquipment(

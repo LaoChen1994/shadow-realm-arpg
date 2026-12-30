@@ -27,6 +27,7 @@ import type {
 } from '../shared/types.ts';
 import { getWorldMapArtCanvas } from './mapArt.ts';
 import { getClassPortraitSvg, getSkillIconSvg } from './icons.ts';
+import { countClaimableAchievements } from '../core/engine.ts';
 
 const SHRINE_GLYPHS: Record<ShrineKind, string> = {
   frenzy: '狂',
@@ -184,6 +185,7 @@ export class HudView {
   private readonly bagBadgeEl: HTMLElement;
   private readonly attrBadgeEl: HTMLElement;
   private readonly skillBadgeEl: HTMLElement;
+  private readonly achBadgeEl: HTMLElement;
   private readonly riftUtilBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly muteIconEl: HTMLElement;
@@ -436,6 +438,15 @@ export class HudView {
                 <span class="util-key">K</span>
                 <span class="util-badge is-gold tabular-nums" data-el="skill-badge"></span>
               </button>
+              <button type="button" class="util-btn" data-action="alchemy" title="采药钓鱼与炼金工坊 [L]">
+                <span>炼金</span>
+                <span class="util-key">L</span>
+              </button>
+              <button type="button" class="util-btn" data-action="achievements" title="圣域成就殿堂与奖励 [U]">
+                <span>成就</span>
+                <span class="util-key">U</span>
+                <span class="util-badge is-gold tabular-nums" data-el="ach-badge"></span>
+              </button>
               <button type="button" class="util-btn" data-action="worldmap" title="大地图传送 [M]">
                 <span>地图</span>
                 <span class="util-key">M</span>
@@ -570,6 +581,7 @@ export class HudView {
     this.bagBadgeEl = this.mustQuery('[data-el="bag-badge"]');
     this.attrBadgeEl = this.mustQuery('[data-el="attr-badge"]');
     this.skillBadgeEl = this.mustQuery('[data-el="skill-badge"]');
+    this.achBadgeEl = this.mustQuery('[data-el="ach-badge"]');
     this.riftUtilBtn = this.mustQuery('[data-el="rift-util-btn"]') as HTMLButtonElement;
     this.muteBtn = this.mustQuery('[data-el="mute-btn"]') as HTMLButtonElement;
     this.muteIconEl = this.mustQuery('[data-el="mute-icon"]');
@@ -716,6 +728,14 @@ export class HudView {
 
     this.mustQuery('[data-action="skilltree"]').addEventListener('click', () => {
       this.actions.openModal('skilltree');
+    });
+
+    this.mustQuery('[data-action="alchemy"]').addEventListener('click', () => {
+      this.actions.openModal('alchemy');
+    });
+
+    this.mustQuery('[data-action="achievements"]').addEventListener('click', () => {
+      this.actions.openModal('achievements');
     });
 
     this.mustQuery('[data-action="worldmap"]').addEventListener('click', () => {
@@ -1008,6 +1028,14 @@ export class HudView {
       this.skillBadgeEl.classList.add('is-visible');
     } else {
       this.skillBadgeEl.classList.remove('is-visible');
+    }
+
+    const claimableAch = countClaimableAchievements(state);
+    if (claimableAch > 0) {
+      this.achBadgeEl.textContent = String(claimableAch);
+      this.achBadgeEl.classList.add('is-visible');
+    } else {
+      this.achBadgeEl.classList.remove('is-visible');
     }
 
     this.riftUtilBtn.classList.toggle('is-active', state.rift.active);
@@ -1410,6 +1438,10 @@ export class HudView {
       this.npcPromptBtn.classList.toggle('is-interactable', item.kind === 'shrine');
       if (item.kind === 'chest') {
         this.npcPromptTextEl.textContent = `开启 ${item.name}`;
+      } else if (item.kind === 'herb') {
+        this.npcPromptTextEl.textContent = `采集 ${item.name}（采药）`;
+      } else if (item.kind === 'fishing_spot') {
+        this.npcPromptTextEl.textContent = `抛竿垂钓 · ${item.name}`;
       } else {
         const meta = item.shrineKind ? SHRINE_META[item.shrineKind] : null;
         this.npcPromptTextEl.textContent = meta

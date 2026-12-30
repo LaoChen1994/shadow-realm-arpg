@@ -2147,18 +2147,18 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
 }
 
 .util-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 5.5px;
   border-radius: 3px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--text-primary);
   background: linear-gradient(180deg, #272026 0%, #161218 100%);
@@ -6193,7 +6193,7 @@ button:disabled {
   position: absolute;
   left: 12px;
   bottom: 12px;
-  width: 268px;
+  width: 238px;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
@@ -7029,4 +7029,224 @@ body.touch-mode-active .world-chat-dock {
   height: 26px;
   display: block;
 }
+
+/* ============================================================================
+ * V11 LIFE SKILLS (HERBALISM / FISHING / ALCHEMY) & ACHIEVEMENT HALL STYLES
+ * ============================================================================ */
+.story-portrait {
+  padding: 0;
+  overflow: hidden;
+}
+
+.npc-portrait-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.v11-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.life-skills-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.life-skill-card {
+  background: rgba(15, 13, 22, 0.88);
+  border: 1px solid rgba(168, 136, 82, 0.28);
+  border-top: 2px solid var(--life-color, #4ef29b);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.life-skill-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.life-skill-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.life-skill-lv {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--life-color, #4ef29b);
+}
+
+.life-skill-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.life-skill-tip {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.life-mat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.life-mat-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 5px;
+  background: rgba(14, 13, 20, 0.78);
+  border: 1px solid rgba(130, 114, 88, 0.22);
+  opacity: 0.62;
+  font-size: 12px;
+}
+
+.life-mat-chip.has-qty {
+  opacity: 1;
+  border-color: var(--mat-color, #4ef29b);
+  box-shadow: inset 0 0 8px rgba(255, 255, 255, 0.04);
+}
+
+.life-mat-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.life-mat-name {
+  color: var(--text-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.life-mat-kind {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.life-mat-qty {
+  color: var(--gold-bright);
+}
+
+.alchemy-recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.alchemy-recipe-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(16, 14, 24, 0.88);
+  border: 1px solid rgba(145, 116, 72, 0.24);
+}
+
+.alchemy-recipe-card.is-craftable {
+  border-color: rgba(242, 198, 92, 0.58);
+  box-shadow: inset 0 0 14px rgba(242, 198, 92, 0.08);
+}
+
+.alchemy-recipe-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.alchemy-recipe-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.alchemy-recipe-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.alchemy-recipe-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.alchemy-ing-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.alchemy-ing-pill {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(160, 140, 110, 0.3);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.alchemy-ing-pill.is-ok {
+  color: #66ffae;
+  border-color: rgba(102, 255, 174, 0.45);
+}
+
+.alchemy-ing-pill.is-lack {
+  color: #ff8c94;
+  border-color: rgba(255, 108, 120, 0.4);
+}
+
+.ach-summary-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(64, 42, 16, 0.45), rgba(20, 17, 30, 0.85));
+  border: 1px solid rgba(236, 188, 88, 0.38);
+}
+
+.ach-summary-stats {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ach-points-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffe07d;
+  background: rgba(145, 102, 28, 0.28);
+  border: 1px solid rgba(242, 196, 90, 0.4);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
 
