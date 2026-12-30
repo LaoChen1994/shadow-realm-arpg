@@ -14,10 +14,13 @@ interface StartedTestServer {
 
 const activeServers: StartedTestServer[] = [];
 
-async function startTestServer(existingDataDir?: string): Promise<StartedTestServer> {
+async function startTestServer(
+  existingDataDir?: string,
+  extra?: { worldBossMaxHp?: number },
+): Promise<StartedTestServer> {
   const dataDir =
     existingDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-realm-server-test-'));
-  const { server } = createGameServer({ dataDir });
+  const { server } = createGameServer({ dataDir, worldBossMaxHp: extra?.worldBossMaxHp });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -411,5 +414,64 @@ describe('Shadow Realm Backend Account & Cloud Save Server', () => {
     expect(chatRes.status).toBe(201);
     const chatJson = (await chatRes.json()) as { ok: boolean; messages: Array<{ text: string }> };
     expect(chatJson.messages.some((m) => m.text === '勇者庇护城集合冲秘境！')).toBe(true);
+  });
+
+  it('runs shared World Boss Raid: co-op multi-player damage, killing blow broadcast, and atomic reward claim', async () => {
+    const srv = await startTestServer(undefined, { worldBossMaxHp: 2200 });
+
+    // Raider 1 strikes
+    const hit1 = await fetch(`${srv.baseUrl}/api/worldboss/attack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actorId: 'raider_1',
+        heroName: '赤月剑皇',
+        classId: 'warrior',
+        powerScore: 1400,
+      }),
+    });
+    expect(hit1.status).toBe(200);
+    const h1 = (await hit1.json()) as { ok: boolean; damage: number; boss: { hp: number; alive: boolean } };
+    expect(h1.ok).toBe(true);
+    expect(h1.damage).toBeGreaterThan(0);
+
+    // Raider 2 finishes boss if still alive
+    const hit2 = await fetch(`${srv.baseUrl}/api/worldboss/attack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actorId: 'raider_2',
+        heroName: '冰焰主宰',
+        classId: 'mage',
+        powerScore: 8000,
+      }),
+    });
+    const h2 = (await hit2.json()) as {
+      ok: boolean;
+      killingBlow: boolean;
+      boss: { alive: boolean; hp: number; rankings: Array<{ heroName: string }> };
+    };
+    expect(h2.ok).toBe(true);
+    expect(h2.boss.alive).toBe(false);
+    expect(h2.boss.hp).toBe(0);
+    expect(h2.boss.rankings.length).toBe(2);
+
+    // Raider 1 claims reward once; second claim rejected!
+    const claim1 = await fetch(`${srv.baseUrl}/api/worldboss/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorId: 'raider_1' }),
+    });
+    expect(claim1.status).toBe(200);
+    const c1 = (await claim1.json()) as { ok: boolean; reward: { gold: number; rarity: string } };
+    expect(c1.ok).toBe(true);
+    expect(c1.reward.gold).toBeGreaterThanOrEqual(850);
+
+    const claimDup = await fetch(`${srv.baseUrl}/api/worldboss/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actorId: 'raider_1' }),
+    });
+    expect(claimDup.status).toBe(400);
   });
 });

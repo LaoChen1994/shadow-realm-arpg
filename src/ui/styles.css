@@ -6284,3 +6284,118 @@ button:disabled {
     display: none;
   }
 }
+
+/* ============================================================================
+ * V5-M1: Shared Server World Boss Raid Panel
+ * ============================================================================ */
+
+.hero-mini-btn.is-boss {
+  color: #ffc5b8;
+  border-color: rgba(235, 82, 64, 0.8);
+  background: linear-gradient(180deg, rgba(118, 28, 24, 0.92), rgba(58, 12, 12, 0.96));
+}
+
+.wb-hero-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(64, 18, 16, 0.92), rgba(24, 11, 14, 0.96));
+  border: 1px solid rgba(255, 102, 66, 0.72);
+  box-shadow: inset 0 0 22px rgba(255, 72, 36, 0.22);
+}
+
+.wb-hero-banner.is-slain {
+  border-color: rgba(245, 208, 76, 0.75);
+  background: linear-gradient(180deg, rgba(58, 44, 16, 0.88), rgba(20, 16, 14, 0.95));
+}
+
+.wb-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wb-boss-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffe3cc;
+}
+
+.wb-boss-lv {
+  font-size: 12px;
+  color: #ff9c70;
+}
+
+.wb-boss-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.wb-hp-track {
+  position: relative;
+  height: 24px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(10, 6, 8, 0.92);
+  border: 1px solid rgba(255, 112, 74, 0.65);
+}
+
+.wb-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #8a1618 0%, #e03628 55%, #ff7b3b 100%);
+  box-shadow: 0 0 14px rgba(255, 84, 48, 0.6);
+  transition: width 0.25s ease-out;
+}
+
+.wb-hp-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff6e8;
+  text-shadow: 0 1px 3px #000;
+}
+
+.wb-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wb-my-summary {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.wb-my-summary strong {
+  color: #ffd866;
+}
+
+.wb-rewards-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #ffdba0;
+  background: rgba(34, 24, 16, 0.78);
+  border: 1px solid rgba(216, 178, 106, 0.42);
+}
