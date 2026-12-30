@@ -1,7 +1,9 @@
 import type {
   CloudSaveSummary,
   EquipmentItem,
+  GemKind,
   HeroClassId,
+  ItemRarity,
   LeaderboardEntry,
   LeaderboardInspectProfile,
   MarketListing,
@@ -9,6 +11,7 @@ import type {
   SavePayload,
   TitleId,
   WingTier,
+  WorldBossState,
   WorldChatMessage,
   ZoneId,
 } from '../shared/types.ts';
@@ -331,4 +334,81 @@ export async function apiSendWorldChat(payload: {
     return { ok: false };
   }
   return { ok: true, messages: res.data.messages };
+}
+
+export async function apiFetchWorldBoss(actorId: string): Promise<WorldBossState | null> {
+  const res = await apiFetch<{ ok: boolean; boss?: WorldBossState }>(
+    `/api/worldboss?actorId=${encodeURIComponent(actorId)}`,
+    { method: 'GET' },
+  );
+  if (!res.ok || !res.data?.ok || !res.data.boss) return null;
+  return res.data.boss;
+}
+
+export async function apiAttackWorldBoss(payload: {
+  actorId: string;
+  heroName: string;
+  classId: HeroClassId;
+  powerScore: number;
+}): Promise<{
+  ok: boolean;
+  damage?: number;
+  crit?: boolean;
+  killingBlow?: boolean;
+  boss?: WorldBossState;
+  error?: string;
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    damage?: number;
+    crit?: boolean;
+    killingBlow?: boolean;
+    boss?: WorldBossState;
+    error?: string;
+  }>('/api/worldboss/attack', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (res.networkError) {
+    return { ok: false, error: '未连接云端后端服务器，无法参与全服魔龙讨伐' };
+  }
+  if (!res.ok || !res.data?.ok) {
+    return { ok: false, boss: res.data?.boss, error: res.data?.error || '攻击失败' };
+  }
+  return res.data;
+}
+
+export async function apiClaimWorldBossReward(actorId: string): Promise<{
+  ok: boolean;
+  reward?: {
+    gold: number;
+    feathers: number;
+    mayaGems: number;
+    gemKind: GemKind;
+    rarity: ItemRarity;
+    rank: number;
+  };
+  boss?: WorldBossState;
+  error?: string;
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    reward?: {
+      gold: number;
+      feathers: number;
+      mayaGems: number;
+      gemKind: GemKind;
+      rarity: ItemRarity;
+      rank: number;
+    };
+    boss?: WorldBossState;
+    error?: string;
+  }>('/api/worldboss/claim', {
+    method: 'POST',
+    body: JSON.stringify({ actorId }),
+  });
+  if (res.networkError || !res.ok || !res.data?.ok) {
+    return { ok: false, boss: res.data?.boss, error: res.data?.error || '领取宝箱失败' };
+  }
+  return res.data;
 }

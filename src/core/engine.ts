@@ -65,6 +65,7 @@ import type {
   TalentId,
   TitleId,
   WaypointEntity,
+  WorldBossState,
   WorldChatMessage,
   WorldInteractable,
   WingTier,
@@ -72,14 +73,17 @@ import type {
   ZoneId,
 } from '../shared/types.ts';
 import {
+  apiAttackWorldBoss,
   apiBuyMarketListing,
   apiCancelMarketListing,
   apiClaimMarketGold,
+  apiClaimWorldBossReward,
   apiCreateMarketListing,
   apiDeleteCloudSave,
   apiFetchLeaderboard,
   apiFetchMarket,
   apiFetchMe,
+  apiFetchWorldBoss,
   apiInspectLeaderboardHero,
   apiLogin,
   apiLogout,
@@ -347,6 +351,7 @@ export class GameEngine implements GameActions {
   private onlineHeroesCache: OnlineHeroPresence[] = [];
   private onlineCountCache = 1;
   private worldChatCache: WorldChatMessage[] = [];
+  private worldBossCache: WorldBossState | null = null;
   private roster: Record<string, StoredCharacterSlot> = {};
   private sharedStash: EquipmentItem[] = [];
   private activeSlotId: string | null = null;
@@ -400,6 +405,7 @@ export class GameEngine implements GameActions {
       onlineHeroes: [...this.onlineHeroesCache],
       onlineCount: this.onlineCountCache,
       worldChat: [...this.worldChatCache],
+      worldBoss: this.worldBossCache,
       activeSlotId: this.activeSlotId,
       characterSlots: this.computeCharacterSlotSummaries(),
       sharedStash: [...this.sharedStash],
@@ -559,6 +565,7 @@ export class GameEngine implements GameActions {
     this.state.onlineHeroes = [...this.onlineHeroesCache];
     this.state.onlineCount = this.onlineCountCache;
     this.state.worldChat = [...this.worldChatCache];
+    this.state.worldBoss = this.worldBossCache;
     this.state.activeSlotId = this.activeSlotId;
     this.state.characterSlots = this.computeCharacterSlotSummaries();
     this.state.sharedStash = [...this.sharedStash];
@@ -961,6 +968,98 @@ export class GameEngine implements GameActions {
       return true;
     }
     return false;
+  }
+
+  public async refreshWorldBoss(): Promise<void> {
+    const actorId = this.accountState.userId ?? this.presenceSessionId;
+    const boss = await apiFetchWorldBoss(actorId);
+    if (boss) {
+      this.worldBossCache = boss;
+      this.syncAccountIntoState();
+    }
+  }
+
+  public async attackWorldBoss(): Promise<{
+    ok: boolean;
+    damage?: number;
+    crit?: boolean;
+    killingBlow?: boolean;
+    message: string;
+  }> {
+    const player = this.state.player;
+    const actorId = this.accountState.userId ?? this.presenceSessionId;
+    const res = await apiAttackWorldBoss({
+      actorId,
+      heroName: player.name,
+      classId: player.classId,
+      powerScore: player.stats.powerScore,
+    });
+    if (res.boss) {
+      this.worldBossCache = res.boss;
+      this.syncAccountIntoState();
+    }
+    if (!res.ok) {
+      return { ok: false, message: res.error ?? '讨伐攻击未能命中。' };
+    }
+    pushSound(this.state, res.crit ? 'crit' : 'hit');
+    if (res.killingBlow) {
+      pushSound(this.state, 'level_up');
+      pushNotice(
+        this.state,
+        `致命一击！你造成 ${(res.damage ?? 0).toLocaleString()} 伤害斩杀了全服世界首领！快领取讨伐宝箱！`,
+        'legendary',
+      );
+      return {
+        ok: true,
+        damage: res.damage,
+        crit: res.crit,
+        killingBlow: true,
+        message: `致命一击 ${(res.damage ?? 0).toLocaleString()}！全服世界首领已被讨伐，快领取排名宝箱！`,
+      };
+    }
+    return {
+      ok: true,
+      damage: res.damage,
+      crit: res.crit,
+      killingBlow: false,
+      message: `${res.crit ? '暴击连招！' : '技能命中！'}对世界首领造成 ${(res.damage ?? 0).toLocaleString()} 点伤害！`,
+    };
+  }
+
+  public async claimWorldBossReward(): Promise<{ ok: boolean; message: string }> {
+    const player = this.state.player;
+    const actorId = this.accountState.userId ?? this.presenceSessionId;
+    const res = await apiClaimWorldBossReward(actorId);
+    if (res.boss) {
+      this.worldBossCache = res.boss;
+      this.syncAccountIntoState();
+    }
+    if (!res.ok || !res.reward) {
+      return { ok: false, message: res.error ?? '领取全服首领宝箱失败。' };
+    }
+    const rw = res.reward;
+    player.gold += rw.gold;
+    player.wingMaterials.feathers += rw.feathers;
+    player.wingMaterials.mayaGems += rw.mayaGems;
+    player.gems[rw.gemKind] = (player.gems[rw.gemKind] ?? 0) + 1;
+    const gear = generateEquipment(Math.max(8, player.level + 2), rw.rarity);
+    if (player.inventory.length < INVENTORY_CAPACITY) {
+      player.inventory.push(gear);
+    } else {
+      this.sharedStash.push(gear);
+    }
+    if (gear.rarity === 'legendary') {
+      player.legendaryDrops += 1;
+    }
+    pushSound(this.state, 'loot_legendary');
+    const gDef = GEM_DEFINITIONS[rw.gemKind];
+    const msg = `领取全服第 ${rw.rank} 名魔龙宝箱：+${rw.gold}金、+${rw.feathers}洛克之羽、+${rw.mayaGems}玛雅宝石、${gDef.name} 与「${gear.name}」！`;
+    pushNotice(this.state, msg, 'legendary');
+    this.saveGame();
+    if (this.accountState.status === 'authenticated') {
+      void this.syncCloudSaveNow(false);
+    }
+    return { ok: true, message: msg };
   }
 
   private broadcastWorldEvent(text: string): void {

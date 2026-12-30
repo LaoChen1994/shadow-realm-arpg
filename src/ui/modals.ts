@@ -375,6 +375,11 @@ export class ModalView {
         const bagSig = player.inventory.map((i) => `${i.id}:${i.locked ? 1 : 0}`).join(',');
         return `mkt|${this.marketTab}|${this.marketSellItemId ?? ''}|${acct.status}|${acct.username ?? ''}|${player.gold}|${state.marketPendingGold}|${mSig}|${bagSig}|${this.feedbackSeq}`;
       }
+      case 'worldboss': {
+        const wb = state.worldBoss;
+        const rSig = wb ? wb.rankings.map((r) => `${r.rank}:${r.totalDamage}`).join(',') : '';
+        return `wb|${wb ? `${wb.cycle}:${wb.hp}:${wb.alive ? 1 : 0}:${wb.canClaimReward ? 1 : 0}:${wb.rewardClaimed ? 1 : 0}:${wb.myDamage}` : 'null'}|${rSig}|${player.stats.powerScore}|${this.feedbackSeq}`;
+      }
     }
   }
 
@@ -426,6 +431,9 @@ export class ModalView {
         break;
       case 'market':
         this.root.innerHTML = this.renderMarketModal(state);
+        break;
+      case 'worldboss':
+        this.root.innerHTML = this.renderWorldBossModal(state);
         break;
     }
   }
@@ -3129,6 +3137,120 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 13. Shared Server World Boss Raid Modal
+   * ------------------------------------------------------------------------ */
+  private renderWorldBossModal(state: WorldState): string {
+    const wb = state.worldBoss;
+    const { player } = state;
+
+    if (!wb) {
+      return this.wrapModal(
+        '全服共斗世界首领 — 赤月魔龙讨伐',
+        `<span class="metric-power tabular-nums">我的战力 ${player.stats.powerScore.toLocaleString()}</span>`,
+        `
+          ${this.renderFeedbackBanner()}
+          <div class="market-empty">
+            正在连接全服魔龙讨伐战场……（若处于单机离线模式，请运行 pnpm start 启动全栈后端）
+            <div style="margin-top:12px">
+              <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-action="wb-refresh">重新连接战场</button>
+            </div>
+          </div>
+        `,
+        'modal-window-lg',
+      );
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (wb.hp / Math.max(1, wb.maxHp)) * 100));
+    const respawnSec = wb.respawnAt ? Math.max(0, Math.ceil((wb.respawnAt - Date.now()) / 1000)) : 0;
+
+    const rankRows =
+      wb.rankings.length > 0
+        ? wb.rankings
+            .map((r) => {
+              const cls = HERO_CLASSES[r.classId];
+              const pct = ((r.totalDamage / Math.max(1, wb.maxHp)) * 100).toFixed(1);
+              return `
+                <tr class="lb-row ${r.heroName === player.name && r.totalDamage === wb.myDamage ? 'is-me' : ''}">
+                  <td class="tabular-nums"><span class="lb-rank-badge ${r.rank <= 3 ? `is-rank-${r.rank}` : ''}">${r.rank}</span></td>
+                  <td style="font-weight:700; color:#fff2d1">${escapeHtml(r.heroName)}</td>
+                  <td style="color:${cls?.accentColor ?? '#eee'}">${escapeHtml(cls?.name ?? r.classId)}</td>
+                  <td class="tabular-nums lb-power-col">${r.totalDamage.toLocaleString()}</td>
+                  <td class="tabular-nums">${pct}%</td>
+                  <td class="tabular-nums">${r.hits} 次</td>
+                </tr>
+              `;
+            })
+            .join('')
+        : `<tr><td colspan="6" class="lb-empty-cell">尚无勇者出手，点击下方按钮打响全服讨伐第一枪！</td></tr>`;
+
+    return this.wrapModal(
+      `全服共斗世界首领 — 第 ${wb.cycle} 轮`,
+      `<span class="metric-power tabular-nums">我的战力 ${player.stats.powerScore.toLocaleString()}</span>`,
+      `
+        ${this.renderFeedbackBanner()}
+        <div class="wb-hero-banner ${wb.alive ? '' : 'is-slain'}">
+          <div class="wb-banner-top">
+            <div>
+              <div class="wb-boss-name">
+                <span class="boss-tag">全服共斗</span>
+                <span>${escapeHtml(wb.name)}</span>
+                <span class="wb-boss-lv tabular-nums">Lv.${wb.level}</span>
+              </div>
+              <div class="wb-boss-sub">${escapeHtml(wb.title)}</div>
+            </div>
+            <button type="button" class="gothic-btn gothic-btn-sm" data-action="wb-refresh">刷新血量</button>
+          </div>
+
+          <div class="wb-hp-track">
+            <div class="wb-hp-fill" style="width:${hpPct.toFixed(1)}%"></div>
+            <div class="wb-hp-text tabular-nums">
+              ${wb.alive ? `${wb.hp.toLocaleString()} / ${wb.maxHp.toLocaleString()} (${hpPct.toFixed(1)}%)` : `已被全服讨伐！致命一击：${escapeHtml(wb.slainBy ?? '圣域勇者')}${respawnSec > 0 ? ` · ${respawnSec}s 后新一轮降临` : ''}`}
+            </div>
+          </div>
+
+          <div class="wb-action-bar">
+            <div class="wb-my-summary tabular-nums">
+              <span>我的累计输出：<strong>${wb.myDamage.toLocaleString()}</strong></span>
+              <span>当前全服排名：<strong>${wb.myRank ? `第 ${wb.myRank} 名` : '未参战'}</strong></span>
+            </div>
+            <div class="wb-action-btns">
+              ${
+                wb.alive
+                  ? `<button type="button" class="gothic-btn gothic-btn-primary title-cta-btn" data-action="wb-attack">发动全力连招（共斗讨伐）</button>`
+                  : wb.canClaimReward
+                    ? `<button type="button" class="gothic-btn gothic-btn-gold title-cta-btn" data-action="wb-claim">领取全服讨伐宝箱！</button>`
+                    : `<button type="button" class="gothic-btn" disabled>${wb.rewardClaimed ? '本轮宝箱已领取' : '等待下一轮首领降临'}</button>`
+              }
+            </div>
+          </div>
+        </div>
+
+        <div class="wb-rewards-strip">
+          <span><strong>全服前 3 名奖励：</strong>1,800 金币 · 4 洛克之羽 · 2 玛雅宝石 · 冥界暗影符文 · 必爆传奇暗金</span>
+          <span><strong>参战奖励：</strong>850 金币 · 2 洛克之羽 · 1 玛雅宝石 · 赤炎红宝石 · 史诗装备</span>
+        </div>
+
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>名次</th>
+                <th>勇者名号</th>
+                <th>职业</th>
+                <th>累计伤害</th>
+                <th>输出占比</th>
+                <th>连招次数</th>
+              </tr>
+            </thead>
+            <tbody>${rankRows}</tbody>
+          </table>
+        </div>
+      `,
+      'modal-window-lg',
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -3925,6 +4047,27 @@ export class ModalView {
 
       case 'market-claim-gold': {
         void this.actions.claimMarketGold().then((res) => {
+          this.setFeedback(res.ok, res.message);
+        });
+        break;
+      }
+
+      case 'wb-refresh': {
+        void this.actions.refreshWorldBoss().then(() => {
+          this.setFeedback(true, '全服世界首领血量与贡献榜已刷新！');
+        });
+        break;
+      }
+
+      case 'wb-attack': {
+        void this.actions.attackWorldBoss().then((res) => {
+          this.setFeedback(res.ok, res.message);
+        });
+        break;
+      }
+
+      case 'wb-claim': {
+        void this.actions.claimWorldBossReward().then((res) => {
           this.setFeedback(res.ok, res.message);
         });
         break;

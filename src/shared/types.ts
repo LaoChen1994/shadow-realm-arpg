@@ -569,7 +569,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss';
 
 export interface CloudSaveSummary {
   heroName: string;
@@ -671,6 +671,32 @@ export interface WorldChatMessage {
   createdAt: number;
 }
 
+export interface WorldBossDamageRank {
+  rank: number;
+  actorId: string;
+  heroName: string;
+  classId: HeroClassId;
+  totalDamage: number;
+  hits: number;
+}
+
+export interface WorldBossState {
+  cycle: number;
+  name: string;
+  title: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  slainBy: string | null;
+  respawnAt: number | null;
+  rankings: WorldBossDamageRank[];
+  myDamage: number;
+  myRank: number | null;
+  canClaimReward: boolean;
+  rewardClaimed: boolean;
+}
+
 export interface WorldState {
   started: boolean;
   time: number;
@@ -687,6 +713,7 @@ export interface WorldState {
   onlineHeroes: OnlineHeroPresence[];
   onlineCount: number;
   worldChat: WorldChatMessage[];
+  worldBoss: WorldBossState | null;
   activeSlotId: string | null;
   characterSlots: CharacterSlotSummary[];
   sharedStash: EquipmentItem[];
@@ -793,6 +820,9 @@ export interface GameActions {
   cancelMarketListing: (listingId: string) => Promise<{ ok: boolean; message: string }>;
   claimMarketGold: () => Promise<{ ok: boolean; amount: number; message: string }>;
   sendWorldChat: (text: string) => Promise<boolean>;
+  refreshWorldBoss: () => Promise<void>;
+  attackWorldBoss: () => Promise<{ ok: boolean; damage?: number; crit?: boolean; killingBlow?: boolean; message: string }>;
+  claimWorldBossReward: () => Promise<{ ok: boolean; message: string }>;
   selectCharacterSlot: (slotId: string) => boolean;
   createCharacterInSlot: (slotId: string, classId: HeroClassId, heroName?: string) => void;
   deleteCharacterSlot: (slotId: string) => boolean;

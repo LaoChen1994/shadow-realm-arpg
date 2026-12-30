@@ -202,6 +202,15 @@ function bootstrap(): void {
       return engine.claimMarketGold();
     },
     sendWorldChat: (text) => engine.sendWorldChat(text),
+    refreshWorldBoss: () => engine.refreshWorldBoss(),
+    attackWorldBoss: () => {
+      sound.unlock();
+      return engine.attackWorldBoss();
+    },
+    claimWorldBossReward: () => {
+      sound.unlock();
+      return engine.claimWorldBossReward();
+    },
     selectCharacterSlot: (slotId) => {
       sound.unlock();
       return engine.selectCharacterSlot(slotId);
@@ -342,6 +351,15 @@ function bootstrap(): void {
       engine.openModal(next);
       if (next === 'market') {
         void engine.refreshMarket();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (key === 'v') {
+      const next = state.activeModal === 'worldboss' ? 'none' : 'worldboss';
+      engine.openModal(next);
+      if (next === 'worldboss') {
+        void engine.refreshWorldBoss();
       }
       e.preventDefault();
       return;

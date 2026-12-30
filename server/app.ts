@@ -3,11 +3,14 @@ import http from 'node:http';
 import path from 'node:path';
 import type {
   EquipmentItem,
+  GemKind,
   HeroClassId,
+  ItemRarity,
   OnlineHeroPresence,
   SavePayload,
   TitleId,
   WingTier,
+  WorldBossState,
   WorldChatMessage,
   ZoneId,
 } from '../src/shared/types.ts';
@@ -98,7 +101,11 @@ function serveStaticFile(res: http.ServerResponse, distDir: string, pathname: st
   return true;
 }
 
-export function createGameServer(options: { dataDir: string; distDir?: string }): {
+export function createGameServer(options: {
+  dataDir: string;
+  distDir?: string;
+  worldBossMaxHp?: number;
+}): {
   server: http.Server;
   db: GameDatabase;
 } {
@@ -112,12 +119,105 @@ export function createGameServer(options: { dataDir: string; distDir?: string })
       id: 'sys_welcome',
       kind: 'broadcast',
       senderName: '圣域公告',
-      text: '欢迎踏入《暗影纪元：遗忘圣域》！勇者庇护城已开启全服实时同屏与世界频道。',
+      text: '欢迎踏入《暗影纪元：遗忘圣域》！全服世界首领「赤月魔龙·巴哈姆特」已降临，点击顶部【魔龙】按钮即可全服共斗！',
       createdAt: Date.now(),
     },
   ];
   let chatSeq = 1;
   const PRESENCE_TTL_MS = 18_000;
+
+  // Shared Server World Boss Raid Hub
+  const WORLD_BOSS_ROSTER = [
+    { name: '赤月魔龙·巴哈姆特', title: '全服共斗世界首领 · 灭世龙炎', level: 25 },
+    { name: '深渊毁灭君主·迪亚波罗', title: '全服共斗世界首领 · 恐惧化身', level: 26 },
+    { name: '永夜骸骨皇帝·李奥瑞克', title: '全服共斗世界首领 · 冥界主宰', level: 24 },
+  ];
+  const WB_DEFAULT_HP = Math.max(2000, Math.round(options.worldBossMaxHp ?? 60_000));
+  const WB_RESPAWN_MS = 45_000;
+
+  interface RaidParticipant {
+    actorId: string;
+    heroName: string;
+    classId: HeroClassId;
+    totalDamage: number;
+    hits: number;
+    lastHitAt: number;
+  }
+
+  let wbCycle = 1;
+  let wbHp = WB_DEFAULT_HP;
+  let wbMaxHp = WB_DEFAULT_HP;
+  let wbAlive = true;
+  let wbSlainBy: string | null = null;
+  let wbRespawnAt: number | null = null;
+  const wbParticipants = new Map<string, RaidParticipant>();
+  const wbClaimedActors = new Set<string>();
+
+  const pushServerBroadcast = (text: string): void => {
+    chatSeq += 1;
+    worldMessages.push({
+      id: `msg_${Date.now()}_${chatSeq}`,
+      kind: 'broadcast',
+      senderName: '全服通告',
+      text,
+      createdAt: Date.now(),
+    });
+    if (worldMessages.length > 40) {
+      worldMessages.splice(0, worldMessages.length - 40);
+    }
+  };
+
+  const checkWorldBossRespawn = (): void => {
+    if (!wbAlive && wbRespawnAt && Date.now() >= wbRespawnAt) {
+      wbCycle += 1;
+      wbMaxHp = WB_DEFAULT_HP;
+      wbHp = wbMaxHp;
+      wbAlive = true;
+      wbSlainBy = null;
+      wbRespawnAt = null;
+      wbParticipants.clear();
+      wbClaimedActors.clear();
+      const tpl = WORLD_BOSS_ROSTER[(wbCycle - 1) % WORLD_BOSS_ROSTER.length];
+      pushServerBroadcast(`全服世界首领「${tpl.name}」(第 ${wbCycle} 轮) 已重新苏醒，全服勇者速往讨伐！`);
+    }
+  };
+
+  const buildWorldBossView = (actorId: string | null): WorldBossState => {
+    checkWorldBossRespawn();
+    const tpl = WORLD_BOSS_ROSTER[(wbCycle - 1) % WORLD_BOSS_ROSTER.length];
+    const sorted = Array.from(wbParticipants.values()).sort(
+      (a, b) => b.totalDamage - a.totalDamage || b.hits - a.hits,
+    );
+    const rankings = sorted.slice(0, 10).map((p, idx) => ({
+      rank: idx + 1,
+      actorId: p.actorId,
+      heroName: p.heroName,
+      classId: p.classId,
+      totalDamage: p.totalDamage,
+      hits: p.hits,
+    }));
+    const myIdx = actorId ? sorted.findIndex((p) => p.actorId === actorId) : -1;
+    const myEntry = myIdx >= 0 ? sorted[myIdx] : null;
+    const rewardClaimed = Boolean(actorId && wbClaimedActors.has(actorId));
+    const canClaimReward = Boolean(!wbAlive && myEntry && myEntry.totalDamage > 0 && !rewardClaimed);
+
+    return {
+      cycle: wbCycle,
+      name: tpl.name,
+      title: tpl.title,
+      level: tpl.level,
+      hp: wbHp,
+      maxHp: wbMaxHp,
+      alive: wbAlive,
+      slainBy: wbSlainBy,
+      respawnAt: wbRespawnAt,
+      rankings,
+      myDamage: myEntry?.totalDamage ?? 0,
+      myRank: myIdx >= 0 ? myIdx + 1 : null,
+      canClaimReward,
+      rewardClaimed,
+    };
+  };
 
   const pruneLivePlayers = (): void => {
     const cutoff = Date.now() - PRESENCE_TTL_MS;
@@ -456,6 +556,142 @@ export function createGameServer(options: { dataDir: string; distDir?: string })
           onlineCount: players.length,
           players,
           messages: worldMessages,
+        });
+        return;
+      }
+
+      if (pathname === '/api/worldboss' && method === 'GET') {
+        const session = db.resolveSession(getBearerToken(req));
+        const qActor = urlObj.searchParams.get('actorId');
+        const actorId = session?.userId ?? (qActor ? qActor.slice(0, 48) : null);
+        sendJson(res, 200, { ok: true, boss: buildWorldBossView(actorId) });
+        return;
+      }
+
+      if (pathname === '/api/worldboss/attack' && method === 'POST') {
+        checkWorldBossRespawn();
+        const session = db.resolveSession(getBearerToken(req));
+        const body = await readJsonBody(req);
+        const actorId =
+          session?.userId ?? (typeof body.actorId === 'string' ? body.actorId.slice(0, 48) : '');
+        if (!actorId) {
+          sendJson(res, 400, { ok: false, error: '无效的勇者标识' });
+          return;
+        }
+        if (!wbAlive) {
+          sendJson(res, 400, {
+            ok: false,
+            error: '当前世界首领已被全服击杀！请领取讨伐宝箱并等待下一轮刷新。',
+            boss: buildWorldBossView(actorId),
+          });
+          return;
+        }
+        const rawClass = body.classId;
+        const classId: HeroClassId =
+          rawClass === 'warrior' || rawClass === 'mage' || rawClass === 'summoner'
+            ? rawClass
+            : 'warrior';
+        const heroName = String(body.heroName || session?.username || '暗影勇者').slice(0, 16);
+        const powerScore = Math.max(200, Math.min(80_000, Math.round(Number(body.powerScore ?? 800))));
+        const existing = wbParticipants.get(actorId);
+        const now = Date.now();
+        if (existing && now - existing.lastHitAt < 400) {
+          sendJson(res, 429, {
+            ok: false,
+            error: '技能调息中，请稍候再发动连招！',
+            boss: buildWorldBossView(actorId),
+          });
+          return;
+        }
+
+        const isCrit = Math.random() < 0.34;
+        const variance = 0.88 + Math.random() * 0.28;
+        const rawDmg = Math.max(
+          450,
+          Math.min(18_000, Math.round((480 + powerScore * 0.42) * variance * (isCrit ? 1.65 : 1))),
+        );
+        const dealt = Math.min(wbHp, rawDmg);
+        wbHp = Math.max(0, wbHp - dealt);
+
+        if (existing) {
+          existing.heroName = heroName;
+          existing.classId = classId;
+          existing.totalDamage += dealt;
+          existing.hits += 1;
+          existing.lastHitAt = now;
+        } else {
+          wbParticipants.set(actorId, {
+            actorId,
+            heroName,
+            classId,
+            totalDamage: dealt,
+            hits: 1,
+            lastHitAt: now,
+          });
+        }
+
+        let killingBlow = false;
+        if (wbHp <= 0) {
+          wbAlive = false;
+          wbSlainBy = heroName;
+          wbRespawnAt = now + WB_RESPAWN_MS;
+          killingBlow = true;
+          const tpl = WORLD_BOSS_ROSTER[(wbCycle - 1) % WORLD_BOSS_ROSTER.length];
+          pushServerBroadcast(
+            `【全服首领击杀】勇者「${heroName}」给予「${tpl.name}」致命一击！所有参战勇者快前往【魔龙】界面领取讨伐宝箱！`,
+          );
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          damage: dealt,
+          crit: isCrit,
+          killingBlow,
+          boss: buildWorldBossView(actorId),
+        });
+        return;
+      }
+
+      if (pathname === '/api/worldboss/claim' && method === 'POST') {
+        checkWorldBossRespawn();
+        const session = db.resolveSession(getBearerToken(req));
+        const body = await readJsonBody(req);
+        const actorId =
+          session?.userId ?? (typeof body.actorId === 'string' ? body.actorId.slice(0, 48) : '');
+        if (!actorId) {
+          sendJson(res, 400, { ok: false, error: '无效的勇者标识' });
+          return;
+        }
+        const view = buildWorldBossView(actorId);
+        if (!view.canClaimReward) {
+          sendJson(res, 400, {
+            ok: false,
+            error: view.rewardClaimed ? '本轮全服首领宝箱已领取过了！' : '尚未满足领奖条件（需参战并等待首领被击杀）。',
+            boss: view,
+          });
+          return;
+        }
+        wbClaimedActors.add(actorId);
+        const isTop3 = (view.myRank ?? 99) <= 3;
+        const reward: {
+          gold: number;
+          feathers: number;
+          mayaGems: number;
+          gemKind: GemKind;
+          rarity: ItemRarity;
+          rank: number;
+        } = {
+          gold: isTop3 ? 1800 : 850,
+          feathers: isTop3 ? 4 : 2,
+          mayaGems: isTop3 ? 2 : 1,
+          gemKind: isTop3 ? 'shadow_rune' : 'ruby',
+          rarity: isTop3 ? 'legendary' : 'epic',
+          rank: view.myRank ?? 1,
+        };
+        sendJson(res, 200, {
+          ok: true,
+          reward,
+          boss: buildWorldBossView(actorId),
         });
         return;
       }
