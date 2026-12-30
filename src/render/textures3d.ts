@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { trackAssetPromise } from './gltfAssets.ts';
 import type { ZonePbrTextures, ZoneTextureMap } from './types3d.ts';
 
 const TEX_SIZE = 512;
@@ -1099,6 +1100,94 @@ function buildRiftTextures(): ZonePbrTextures {
     bumpMap: finalizeTexture(bump.canvas, false),
     roughnessMap: finalizeTexture(rough.canvas, false),
     emissiveMap: finalizeTexture(emissive.canvas, true),
+  };
+}
+
+// ============================================================================
+// REAL POLY HAVEN CC0 1K PHOTOGRAMMETRY PBR TEXTURES (V7 AAA Overhaul)
+// ============================================================================
+const photoLoader = new THREE.TextureLoader();
+
+export interface PhotoPbrSet {
+  map: THREE.Texture;
+  normalMap: THREE.Texture;
+  roughnessMap: THREE.Texture;
+  aoMap: THREE.Texture;
+}
+
+function loadPhotoTexture(
+  url: string,
+  isColor: boolean,
+  repX: number,
+  repY: number,
+): THREE.Texture {
+  const placeholder = new THREE.Texture();
+  placeholder.wrapS = THREE.RepeatWrapping;
+  placeholder.wrapT = THREE.RepeatWrapping;
+  placeholder.repeat.set(repX, repY);
+  placeholder.anisotropy = 8;
+  placeholder.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+
+  if (typeof window === 'undefined') {
+    return placeholder;
+  }
+
+  let resolveLoad!: () => void;
+  const loadPromise = new Promise<void>((resolve) => {
+    resolveLoad = resolve;
+  });
+  trackAssetPromise(loadPromise);
+
+  const tex = photoLoader.load(
+    url,
+    (loaded) => {
+      loaded.wrapS = THREE.RepeatWrapping;
+      loaded.wrapT = THREE.RepeatWrapping;
+      loaded.repeat.set(repX, repY);
+      loaded.anisotropy = 8;
+      loaded.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      loaded.needsUpdate = true;
+      resolveLoad();
+    },
+    undefined,
+    () => {
+      resolveLoad();
+    },
+  );
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repX, repY);
+  tex.anisotropy = 8;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  return tex;
+}
+
+export type PhotoSurfacePrefix =
+  | 'sanctuary'
+  | 'darkwood'
+  | 'bonegrave'
+  | 'lavacavern'
+  | 'stone_wall'
+  | 'wood_planks';
+
+/**
+ * Loads a genuine Poly Haven CC0 1K photogrammetry PBR material set:
+ * Diffuse (`_diff.jpg`), Tangent Normal (`_nor.jpg`), and ARM (`_arm.jpg` = R:AO, G:Roughness, B:Metalness).
+ */
+export function loadPolyHavenPbrSet(
+  prefix: PhotoSurfacePrefix,
+  repX = 1,
+  repY = 1,
+): PhotoPbrSet {
+  const base = `./assets/textures/${prefix}`;
+  const map = loadPhotoTexture(`${base}_diff.jpg`, true, repX, repY);
+  const normalMap = loadPhotoTexture(`${base}_nor.jpg`, false, repX, repY);
+  const arm = loadPhotoTexture(`${base}_arm.jpg`, false, repX, repY);
+  return {
+    map,
+    normalMap,
+    roughnessMap: arm,
+    aoMap: arm,
   };
 }
 

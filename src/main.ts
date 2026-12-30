@@ -1,6 +1,7 @@
 import './ui/styles.css';
 import { GameEngine } from './core/engine.ts';
 import { SoundManager } from './render/audio.ts';
+import { whenAssetsReady } from './render/gltfAssets.ts';
 import { GameRenderer } from './render/renderer.ts';
 import { HudView } from './ui/hud.ts';
 import { ModalView } from './ui/modals.ts';
@@ -515,6 +516,8 @@ function bootstrap(): void {
   (window as unknown as Record<string, unknown>).__SHADOW_REALM__ = {
     getState: () => engine.getState(),
     applyQaScene: (scene: QaSceneId) => engine.applyQaScene(scene),
+    whenAssetsReady: (timeoutMs?: number) => whenAssetsReady(timeoutMs),
+    setCameraZoom: (zoom: number) => renderer.setCameraZoom(zoom),
     actions,
   };
 

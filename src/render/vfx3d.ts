@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mountGltfIntoGroup, type GltfAssetKey } from './gltfAssets.ts';
 import type {
   CombatDecal,
   EnemyEntity,
@@ -627,10 +628,6 @@ export class Vfx3DSystem {
   private readonly geoPillarFlare: THREE.CylinderGeometry;
   private readonly geoUnitRing: THREE.RingGeometry;
   private readonly geoCoin: THREE.CylinderGeometry;
-  private readonly geoFlaskBulb: THREE.SphereGeometry;
-  private readonly geoFlaskCore: THREE.SphereGeometry;
-  private readonly geoFlaskNeck: THREE.CylinderGeometry;
-  private readonly geoFlaskCork: THREE.CylinderGeometry;
   private readonly geoRelicCrystal: THREE.OctahedronGeometry;
   private readonly geoRelicRing: THREE.TorusGeometry;
   private readonly geoTorusThin: THREE.TorusGeometry;
@@ -645,13 +642,8 @@ export class Vfx3DSystem {
   private readonly sharedMats: THREE.Material[] = [];
   private readonly matGoldCoin: THREE.MeshStandardMaterial;
   private readonly matGoldGlint: THREE.MeshBasicMaterial;
-  private readonly matGlass: THREE.MeshStandardMaterial;
-  private readonly matCork: THREE.MeshStandardMaterial;
-  private readonly matHpLiquid: THREE.MeshBasicMaterial;
-  private readonly matMpLiquid: THREE.MeshBasicMaterial;
   private readonly matHpGlow: THREE.MeshBasicMaterial;
   private readonly matMpGlow: THREE.MeshBasicMaterial;
-  private readonly matChestDark: THREE.MeshStandardMaterial;
   private readonly matChestTrimGold: THREE.MeshStandardMaterial;
   private readonly matChestTrimSet: THREE.MeshStandardMaterial;
 
@@ -759,10 +751,6 @@ export class Vfx3DSystem {
     this.geoUnitRing.rotateX(-Math.PI * 0.5);
 
     this.geoCoin = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.042, 14));
-    this.geoFlaskBulb = this.trackGeo(new THREE.SphereGeometry(0.22, 14, 12));
-    this.geoFlaskCore = this.trackGeo(new THREE.SphereGeometry(0.165, 12, 10));
-    this.geoFlaskNeck = this.trackGeo(new THREE.CylinderGeometry(0.075, 0.095, 0.16, 12));
-    this.geoFlaskCork = this.trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.09, 10));
 
     this.geoRelicCrystal = this.trackGeo(new THREE.OctahedronGeometry(0.28, 0));
     this.geoRelicRing = this.trackGeo(new THREE.TorusGeometry(0.38, 0.032, 8, 24));
@@ -810,33 +798,6 @@ export class Vfx3DSystem {
         depthWrite: false,
       }),
     );
-    this.matGlass = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xe6f6ff,
-        transparent: true,
-        opacity: 0.36,
-        roughness: 0.1,
-        metalness: 0.15,
-        depthWrite: false,
-      }),
-    );
-    this.matCork = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x8c5a34,
-        roughness: 0.85,
-        metalness: 0.05,
-      }),
-    );
-    this.matHpLiquid = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0xff2b44,
-      }),
-    );
-    this.matMpLiquid = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0x2d9cff,
-      }),
-    );
     this.matHpGlow = this.trackMat(
       new THREE.MeshBasicMaterial({
         map: this.texGlow,
@@ -855,13 +816,6 @@ export class Vfx3DSystem {
         opacity: 0.65,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-      }),
-    );
-    this.matChestDark = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x2a1f1c,
-        roughness: 0.6,
-        metalness: 0.35,
       }),
     );
     this.matChestTrimGold = this.trackMat(
@@ -1187,128 +1141,9 @@ export class Vfx3DSystem {
     gemMat: THREE.MeshStandardMaterial,
   ): THREE.Group {
     const g = new THREE.Group();
-    const metalMat = kind === 'set' ? this.matChestTrimSet : kind === 'legendary' || kind === 'rare' ? this.matChestTrimGold : this.matChestDark;
     const trimMat = kind === 'set' ? this.matChestTrimSet : this.matChestTrimGold;
 
-    if (shape === 'weapon') {
-      // Sculpted 3D Beveled Runeblade Greatsword tilted heroically at 36 deg
-      const sword = new THREE.Group();
-      sword.position.y = 0.62;
-      sword.rotation.set(0.18, 0, -0.58);
-      const blade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.15, 0.92, 0.045)), gemMat);
-      blade.position.y = 0.24;
-      const tip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.11, 0.26, 4)), gemMat);
-      tip.position.y = 0.83;
-      tip.rotation.y = Math.PI * 0.25;
-      const guard = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.085, 0.095)), trimMat);
-      guard.position.y = -0.22;
-      const grip = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 0.28, 8)), this.matChestDark);
-      grip.position.y = -0.38;
-      const pommel = new THREE.Mesh(this.geoRelicCrystal, trimMat);
-      pommel.position.y = -0.55;
-      pommel.scale.setScalar(0.32);
-      sword.add(blade, tip, guard, grip, pommel);
-      g.add(sword);
-    } else if (shape === 'helmet') {
-      // Sculpted Crested Knight Greathelm / Crown
-      const helm = new THREE.Group();
-      helm.position.y = 0.48;
-      const dome = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.26, 0.30, 0.34, 12)), metalMat);
-      const cap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.265, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), metalMat);
-      cap.position.y = 0.16;
-      const crest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.07, 0.24, 0.52)), trimMat);
-      crest.position.set(0, 0.32, -0.02);
-      const visor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.36, 0.09, 0.14)), gemMat);
-      visor.position.set(0, 0.04, 0.25);
-      const hornL = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.32, 6)), trimMat);
-      hornL.position.set(0.28, 0.26, 0);
-      hornL.rotation.z = -0.62;
-      const hornR = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.32, 6)), trimMat);
-      hornR.position.set(-0.28, 0.26, 0);
-      hornR.rotation.z = 0.62;
-      helm.add(dome, cap, crest, visor, hornL, hornR);
-      g.add(helm);
-    } else if (shape === 'armor') {
-      // Sculpted Gothic Plate Cuirass + Pauldrons + Glowing Chest Gem
-      const armor = new THREE.Group();
-      armor.position.y = 0.54;
-      const torso = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.34, 0.23, 0.58, 12)), metalMat);
-      torso.scale.set(1.15, 1, 0.72);
-      const shL = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), trimMat);
-      shL.position.set(0.38, 0.22, 0);
-      const shR = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), trimMat);
-      shR.position.set(-0.38, 0.22, 0);
-      const belt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.56, 0.10, 0.38)), trimMat);
-      belt.position.y = -0.22;
-      const core = new THREE.Mesh(this.geoRelicCrystal, gemMat);
-      core.position.set(0, 0.08, 0.25);
-      core.scale.set(0.45, 0.62, 0.32);
-      armor.add(torso, shL, shR, belt, core);
-      g.add(armor);
-    } else if (shape === 'boots') {
-      // Pair of Sculpted Armored Greave Boots
-      const pair = new THREE.Group();
-      pair.position.y = 0.36;
-      for (const side of [-1, 1]) {
-        const boot = new THREE.Group();
-        boot.position.set(side * 0.18, 0, side * 0.05);
-        boot.rotation.y = side * 0.22;
-        const shin = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.095, 0.42, 10)), metalMat);
-        shin.position.y = 0.12;
-        const cuff = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.115, 0.028, 6, 12)), trimMat);
-        cuff.rotation.x = Math.PI * 0.5;
-        cuff.position.y = 0.30;
-        const foot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.17, 0.13, 0.34)), gemMat);
-        foot.position.set(0, -0.10, 0.09);
-        boot.add(shin, cuff, foot);
-        pair.add(boot);
-      }
-      g.add(pair);
-    } else if (shape === 'gloves') {
-      // Sculpted Armored War Gauntlets
-      const pair = new THREE.Group();
-      pair.position.y = 0.48;
-      for (const side of [-1, 1]) {
-        const ga = new THREE.Group();
-        ga.position.set(side * 0.18, 0, 0);
-        ga.rotation.set(0.32, side * 0.24, side * -0.18);
-        const cuff = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.13, 0.10, 0.32, 10)), metalMat);
-        const fist = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(0.13, 0)), trimMat);
-        fist.position.y = 0.20;
-        const knuckle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.20, 0.07, 0.08)), gemMat);
-        knuckle.position.set(0, 0.22, 0.10);
-        ga.add(cuff, fist, knuckle);
-        pair.add(ga);
-      }
-      g.add(pair);
-    } else if (shape === 'ring') {
-      // Gleaming Gilded Signet Ring with Faceted Gemstone Setting
-      const ring = new THREE.Group();
-      ring.position.y = 0.52;
-      ring.rotation.set(0.32, 0, 0.22);
-      const band = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.24, 0.052, 10, 22)), trimMat);
-      const bezel = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.09, 0.08, 6)), trimMat);
-      bezel.position.y = 0.26;
-      const stone = new THREE.Mesh(this.geoRelicCrystal, gemMat);
-      stone.position.y = 0.36;
-      stone.scale.set(0.55, 0.65, 0.55);
-      ring.add(band, bezel, stone);
-      g.add(ring);
-    } else if (shape === 'amulet') {
-      // Ornate Medallion Pendant on Gold Chain Loop
-      const am = new THREE.Group();
-      am.position.y = 0.54;
-      const chain = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.25, 0.022, 8, 22)), trimMat);
-      chain.position.y = 0.14;
-      const frame = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.20, 0.20, 0.06, 8)), trimMat);
-      frame.rotation.x = Math.PI * 0.5;
-      frame.position.y = -0.14;
-      const stone = new THREE.Mesh(this.geoRelicCrystal, gemMat);
-      stone.position.y = -0.14;
-      stone.scale.set(0.56, 0.72, 0.36);
-      am.add(chain, frame, stone);
-      g.add(am);
-    } else {
+    if (shape === 'gem') {
       // Multi-Faceted Hexagonal Rune Crystal Cluster + Orbiting Metallic Ring (gem)
       const mainCrystal = new THREE.Mesh(
         this.trackGeo(
@@ -1337,9 +1172,50 @@ export class Vfx3DSystem {
       ring.position.y = 0.56;
       ring.rotation.x = Math.PI * 0.34;
       g.add(mainCrystal, shardL, shardR, ring);
+      return g;
     }
 
-    // Add ornate base aura ring for Epic / Legendary / Set items
+    // V7 AAA Realistic High-Poly Textured GLB Equipment Props!
+    const rarityEmissive: Record<'common' | 'magic' | 'rare' | 'epic' | 'legendary' | 'set', [number, number]> = {
+      common: [0x222222, 0.04],
+      magic: [0x2c78ff, 0.22],
+      rare: [0xe6b432, 0.28],
+      epic: [0xa03eff, 0.36],
+      legendary: [0xff781c, 0.46],
+      set: [0x26d86e, 0.46],
+    };
+    const [emHex, emInt] = rarityEmissive[kind];
+
+    const slotConfig: Record<
+      Exclude<LootPropShape, 'gold' | 'hp_potion' | 'mp_potion' | 'gem'>,
+      { key: GltfAssetKey; height: number; yOffset: number; tilt?: [number, number, number] }
+    > = {
+      weapon: { key: 'item_weapon_sword', height: 1.48, yOffset: 0.14, tilt: [0.18, 0, -0.46] },
+      helmet: { key: 'item_helmet', height: 1.05, yOffset: 0.10 },
+      armor: { key: 'item_armor', height: 1.28, yOffset: 0.08 },
+      gloves: { key: 'item_shield', height: 1.02, yOffset: 0.12, tilt: [0.22, 0, 0.18] },
+      boots: { key: 'item_weapon_staff', height: 1.42, yOffset: 0.14, tilt: [0.16, 0, 0.42] },
+      ring: { key: 'item_ring', height: 0.72, yOffset: 0.22, tilt: [0.28, 0, 0.16] },
+      amulet: { key: 'item_amulet', height: 0.82, yOffset: 0.20, tilt: [0.15, 0, 0] },
+    };
+
+    const cfg = slotConfig[shape as keyof typeof slotConfig] ?? slotConfig.weapon;
+    const holder = new THREE.Group();
+    holder.position.y = cfg.yOffset;
+    if (cfg.tilt) holder.rotation.set(cfg.tilt[0], cfg.tilt[1], cfg.tilt[2]);
+
+    mountGltfIntoGroup(cfg.key, holder, {
+      targetHeight: cfg.height,
+      albedoScale: 0.96,
+      emissiveColor: emHex,
+      emissiveIntensity: emInt,
+      envMapIntensity: 1.42,
+      castShadow: true,
+      receiveShadow: false,
+    });
+    g.add(holder);
+
+    // Ornate floating rarity halo ring for Epic / Legendary / Set items
     if (kind === 'epic' || kind === 'legendary' || kind === 'set') {
       const halo = new THREE.Mesh(this.geoRelicRing, trimMat);
       halo.position.y = 0.52;
@@ -1394,28 +1270,18 @@ export class Vfx3DSystem {
 
     if (kind === 'hp_potion' || kind === 'mp_potion') {
       const isHp = kind === 'hp_potion';
-      const liquidMat = isHp ? this.matHpLiquid : this.matMpLiquid;
       const glowMat = isHp ? this.matHpGlow : this.matMpGlow;
 
-      const core = new THREE.Mesh(this.geoFlaskCore, liquidMat);
-      core.position.y = 0.25;
-      core.scale.set(1.06, 0.94, 1.06);
-
-      const glass = new THREE.Mesh(this.geoFlaskBulb, this.matGlass);
-      glass.position.y = 0.26;
-      glass.scale.set(1.08, 0.98, 1.08);
-
-      const neck = new THREE.Mesh(this.geoFlaskNeck, this.matGlass);
-      neck.position.y = 0.49;
-
-      const collar = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.10, 0.022, 6, 12)), this.matChestTrimGold);
-      collar.rotation.x = Math.PI * 0.5;
-      collar.position.y = 0.44;
-
-      const cork = new THREE.Mesh(this.geoFlaskCork, this.matCork);
-      cork.position.y = 0.60;
-
-      propGroup.add(core, glass, neck, collar, cork);
+      mountGltfIntoGroup('item_potion', propGroup, {
+        targetHeight: 0.82,
+        tintColor: isHp ? 0xff2842 : 0x2688ff,
+        tintStrength: 0.65,
+        emissiveColor: isHp ? 0xc4122c : 0x1656d8,
+        emissiveIntensity: 0.48,
+        envMapIntensity: 1.35,
+        castShadow: true,
+        receiveShadow: false,
+      });
 
       const floorGlow = new THREE.Mesh(this.geoUnitPlane, glowMat);
       floorGlow.position.y = 0.035;

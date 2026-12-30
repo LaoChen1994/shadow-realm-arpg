@@ -28,10 +28,11 @@ export function facingToYaw(facing: number): number {
 }
 
 export interface ZonePbrTextures {
-  map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  emissiveMap?: THREE.CanvasTexture;
+  map: THREE.Texture;
+  bumpMap: THREE.Texture;
+  roughnessMap: THREE.Texture;
+  normalMap?: THREE.Texture;
+  emissiveMap?: THREE.Texture;
 }
 
 export interface AnimatedRig {
