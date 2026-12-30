@@ -472,6 +472,10 @@ function bootstrap(): void {
     }
   });
 
+  window.addEventListener('online', () => {
+    void engine.reconcileOnReconnect();
+  });
+
   canvas.addEventListener('mousemove', (e) => {
     const rect = canvas.getBoundingClientRect();
     lastMouseScreenX = e.clientX - rect.left;

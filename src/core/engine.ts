@@ -36,6 +36,7 @@ import {
 } from '../shared/config.ts';
 import type {
   AccountState,
+  CloudSaveSummary,
   ActiveModal,
   CharacterSlotSummary,
   EnemyEntity,
@@ -142,6 +143,189 @@ export const CLOUD_SYNC_INTERVAL_MS = 60_000;
 /** Coalescing debounce for high-value milestone cloud syncs (level up, legendary loot, enhance, etc.) */
 export const CLOUD_CRITICAL_DEBOUNCE_MS = 800;
 const KEEPALIVE_COOLDOWN_MS = 1_500;
+
+export interface SaveReconcileResult {
+  source: 'none' | 'local' | 'cloud' | 'merged';
+  payload: SavePayload | null;
+  shouldPushToCloud: boolean;
+  reason: string;
+}
+
+function getHeroProgressScore(p: SavePayload['player']): number {
+  return (
+    (p.level ?? 1) * 1_000_000 +
+    (p.kills ?? 0) * 1_000 +
+    (p.highestRiftTier ?? 0) * 50_000 +
+    (p.exp ?? 0) +
+    Math.floor((p.gold ?? 0) / 10)
+  );
+}
+
+function isLocalSlotNewer(
+  localSlot: StoredCharacterSlot,
+  cloudSlot: StoredCharacterSlot,
+): boolean {
+  const lTs = localSlot.updatedAt ?? localSlot.payload.savedAt ?? 0;
+  const cTs = cloudSlot.updatedAt ?? cloudSlot.payload.savedAt ?? 0;
+  if (lTs > cTs + 1000) return true;
+  if (cTs > lTs + 1000) return false;
+  return getHeroProgressScore(localSlot.payload.player) > getHeroProgressScore(cloudSlot.payload.player);
+}
+
+/**
+ * Pure local-vs-cloud save reconciliation invoked on login, session bootstrap, and network reconnect.
+ * - Isolates accounts via `accountUserId` so Account A's local cache never leaks into Account B.
+ * - Preserves newer offline local progress and merges multi-character roster slots across devices.
+ */
+export function reconcileLocalAndCloudSave(
+  localPayload: Partial<SavePayload> | null,
+  cloudEnvelope: CloudSaveEnvelope | null,
+  userId: string,
+): SaveReconcileResult {
+  const localValid = Boolean(
+    localPayload &&
+      localPayload.version === 1 &&
+      localPayload.player &&
+      typeof localPayload.player === 'object' &&
+      (!localPayload.accountUserId || localPayload.accountUserId === userId),
+  );
+  const local = localValid ? (localPayload as SavePayload) : null;
+  const cloud =
+    cloudEnvelope?.payload &&
+    cloudEnvelope.payload.version === 1 &&
+    cloudEnvelope.payload.player
+      ? cloudEnvelope.payload
+      : null;
+
+  if (!local && !cloud) {
+    return { source: 'none', payload: null, shouldPushToCloud: false, reason: 'no_saves' };
+  }
+
+  if (local && !cloud) {
+    return {
+      source: 'local',
+      payload: { ...local, accountUserId: userId },
+      shouldPushToCloud: true,
+      reason: 'local_only_upload',
+    };
+  }
+
+  if (!local && cloud) {
+    return {
+      source: 'cloud',
+      payload: { ...cloud, accountUserId: userId },
+      shouldPushToCloud: false,
+      reason: 'cloud_only_download',
+    };
+  }
+
+  // Both local (same user or adoptable guest) and cloud exist: compare timestamps, progress & per-slot rosters
+  const l = local!;
+  const c = cloud!;
+  const localTs = l.savedAt ?? 0;
+  const cloudTs = Math.max(c.savedAt ?? 0, cloudEnvelope?.updatedAt ?? 0);
+
+  const localPrimaryWins =
+    localTs > cloudTs + 1000 ||
+    (Math.abs(localTs - cloudTs) <= 1000 &&
+      getHeroProgressScore(l.player) > getHeroProgressScore(c.player));
+
+  const localRoster: Record<string, StoredCharacterSlot> = { ...(l.roster ?? {}) };
+  if (Object.keys(localRoster).length === 0) {
+    const sid = l.slotId || 'slot_1';
+    const { roster: _r, sharedStash: _s, ...single } = l;
+    localRoster[sid] = {
+      slotId: sid,
+      payload: single,
+      powerScore: 0,
+      updatedAt: localTs,
+    };
+  }
+
+  const cloudRoster: Record<string, StoredCharacterSlot> = { ...(c.roster ?? {}) };
+  if (Object.keys(cloudRoster).length === 0) {
+    const sid = c.slotId || 'slot_1';
+    const { roster: _r, sharedStash: _s, ...single } = c;
+    cloudRoster[sid] = {
+      slotId: sid,
+      payload: single,
+      powerScore: cloudEnvelope?.summary?.powerScore ?? 0,
+      updatedAt: cloudTs,
+    };
+  }
+
+  const mergedRoster: Record<string, StoredCharacterSlot> = {};
+  const allSlotIds = new Set([...Object.keys(localRoster), ...Object.keys(cloudRoster)]);
+  let tookFromLocal = false;
+  let tookFromCloud = false;
+
+  for (const sid of allSlotIds) {
+    const ls = localRoster[sid];
+    const cs = cloudRoster[sid];
+    if (ls && !cs) {
+      mergedRoster[sid] = ls;
+      tookFromLocal = true;
+    } else if (!ls && cs) {
+      mergedRoster[sid] = cs;
+      tookFromCloud = true;
+    } else if (ls && cs) {
+      if (isLocalSlotNewer(ls, cs)) {
+        mergedRoster[sid] = ls;
+        tookFromLocal = true;
+      } else {
+        mergedRoster[sid] = cs;
+        tookFromCloud = true;
+      }
+    }
+  }
+
+  const winner = localPrimaryWins ? l : c;
+  const activeSid = winner.slotId || Object.keys(mergedRoster)[0] || 'slot_1';
+  const activeSlot = mergedRoster[activeSid];
+  const primarySingle = activeSlot ? activeSlot.payload : winner;
+
+  // Prefer shared stash from whichever side had the newer primary timestamp (or union unique item IDs if merged)
+  const primaryStash = localPrimaryWins ? (l.sharedStash ?? []) : (c.sharedStash ?? []);
+  const secondaryStash = localPrimaryWins ? (c.sharedStash ?? []) : (l.sharedStash ?? []);
+  const mergedStash = [...primaryStash];
+  if (tookFromLocal && tookFromCloud) {
+    const seenIds = new Set(mergedStash.map((it) => it.id));
+    for (const it of secondaryStash) {
+      if (!seenIds.has(it.id) && mergedStash.length < SHARED_STASH_CAPACITY) {
+        mergedStash.push(it);
+        seenIds.add(it.id);
+      }
+    }
+  }
+
+  const reconciled: SavePayload = {
+    version: 1,
+    savedAt: Math.max(localTs, cloudTs),
+    accountUserId: userId,
+    slotId: activeSid,
+    player: primarySingle.player,
+    quests: primarySingle.quests,
+    story: primarySingle.story,
+    sharedStash: mergedStash,
+    roster: mergedRoster,
+  };
+
+  if (localPrimaryWins || tookFromLocal) {
+    return {
+      source: tookFromCloud ? 'merged' : 'local',
+      payload: reconciled,
+      shouldPushToCloud: true,
+      reason: tookFromCloud ? 'merged_local_and_cloud_slots' : 'local_newer_than_cloud',
+    };
+  }
+
+  return {
+    source: 'cloud',
+    payload: reconciled,
+    shouldPushToCloud: false,
+    reason: 'cloud_newer_or_equal',
+  };
+}
 
 const SANCTUARY_SPAWN_X = 760;
 const SANCTUARY_SPAWN_Y = 820;
@@ -613,6 +797,7 @@ export class GameEngine implements GameActions {
     const singleHeroPayload: Omit<SavePayload, 'roster' | 'sharedStash'> = {
       version: 1,
       savedAt: now,
+      accountUserId: this.accountState.status === 'authenticated' ? this.accountState.userId : null,
       slotId,
       player: persistedPlayer,
       quests: this.state.quests,
@@ -781,6 +966,84 @@ export class GameEngine implements GameActions {
     return true;
   }
 
+  private readLocalCachedSave(): Partial<SavePayload> | null {
+    try {
+      const raw = getStorageAdapter().getItem(SAVE_STORAGE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as Partial<SavePayload>;
+    } catch {
+      return null;
+    }
+  }
+
+  private async reconcileAndApplyOnAuth(
+    cloudEnvelope: CloudSaveEnvelope | null,
+    userId: string,
+    notifyUser: boolean,
+  ): Promise<SaveReconcileResult> {
+    const localCached = this.readLocalCachedSave();
+    const res = reconcileLocalAndCloudSave(localCached, cloudEnvelope, userId);
+
+    if (!res.payload) {
+      this.applyCloudSaveEnvelope(null);
+      return res;
+    }
+
+    const powerScore = computePlayerStats(res.payload.player).powerScore;
+    const syntheticSummary: CloudSaveSummary = {
+      heroName: res.payload.player.name,
+      classId: res.payload.player.classId,
+      level: res.payload.player.level,
+      powerScore,
+      highestRiftTier: res.payload.player.highestRiftTier ?? 0,
+      kills: res.payload.player.kills ?? 0,
+      updatedAt: res.payload.savedAt ?? Date.now(),
+    };
+
+    const envelopeToApply: CloudSaveEnvelope = {
+      payload: res.payload,
+      summary: res.source === 'cloud' && cloudEnvelope?.summary ? cloudEnvelope.summary : syntheticSummary,
+      updatedAt: res.source === 'cloud' && cloudEnvelope?.updatedAt ? cloudEnvelope.updatedAt : syntheticSummary.updatedAt,
+    };
+
+    this.applyCloudSaveEnvelope(envelopeToApply);
+
+    if (res.shouldPushToCloud) {
+      this.accountState.cloudDirty = true;
+      this.syncAccountIntoState();
+      const pushRes = await apiPushSave(res.payload, powerScore, false);
+      if (pushRes.ok) {
+        this.lastCloudFingerprint = this.computeSaveFingerprint(res.payload);
+        this.lastCloudSyncAtMs = Date.now();
+        this.accountState.cloudDirty = false;
+        this.accountState.hasCloudSave = true;
+        this.accountState.cloudSyncedAt = pushRes.updatedAt ?? Date.now();
+        if (pushRes.summary) {
+          this.accountState.cloudSaveSummary = { ...pushRes.summary };
+        }
+        this.syncAccountIntoState();
+        if (notifyUser && this.state.started) {
+          pushNotice(
+            this.state,
+            res.source === 'merged'
+              ? '已自动比对本地与云端存档并合并多角色最新进度！'
+              : '检测到本地离线进度更新，已自动同步至云端！',
+            'gold',
+          );
+        }
+      }
+    } else if (notifyUser && this.state.started && res.source === 'cloud') {
+      pushNotice(this.state, '云端存档已是最新进度，已同步至本地缓存。', 'info');
+    }
+
+    return res;
+  }
+
+  public async reconcileOnReconnect(): Promise<void> {
+    if (this.qaMode) return;
+    await this.bootstrapAccountSession();
+  }
+
   public async bootstrapAccountSession(): Promise<void> {
     const res = await apiFetchMe();
     if (!res.reachable) {
@@ -798,11 +1061,12 @@ export class GameEngine implements GameActions {
         userId: res.user.id,
         cloudSyncedAt: res.save?.updatedAt ?? null,
         cloudSyncing: false,
+        cloudDirty: false,
         hasCloudSave: Boolean(res.save),
         cloudSaveSummary: res.save?.summary ?? null,
         lastAuthError: null,
       };
-      this.applyCloudSaveEnvelope(res.save ?? null);
+      await this.reconcileAndApplyOnAuth(res.save ?? null, res.user.id, false);
     } else {
       this.accountState = createDefaultAccountState();
       this.syncAccountIntoState();
@@ -827,14 +1091,16 @@ export class GameEngine implements GameActions {
       userId: res.user.id,
       cloudSyncedAt: null,
       cloudSyncing: false,
+      cloudDirty: false,
       hasCloudSave: false,
       cloudSaveSummary: null,
       lastAuthError: null,
     };
-    this.applyCloudSaveEnvelope(res.save ?? null);
     if (this.state.started && !this.qaMode) {
-      await this.syncCloudSaveNow(false);
+      // Persist current active guest progress before reconciling so it uploads cleanly to the new account
+      this.saveGame();
     }
+    await this.reconcileAndApplyOnAuth(res.save ?? null, res.user.id, true);
     void this.refreshLeaderboard();
     void this.refreshGuilds();
     return { ok: true };
@@ -856,11 +1122,12 @@ export class GameEngine implements GameActions {
       userId: res.user.id,
       cloudSyncedAt: res.save?.updatedAt ?? null,
       cloudSyncing: false,
+      cloudDirty: false,
       hasCloudSave: Boolean(res.save),
       cloudSaveSummary: res.save?.summary ?? null,
       lastAuthError: null,
     };
-    this.applyCloudSaveEnvelope(res.save ?? null);
+    await this.reconcileAndApplyOnAuth(res.save ?? null, res.user.id, true);
     void this.refreshLeaderboard();
     void this.refreshGuilds();
     return { ok: true };
