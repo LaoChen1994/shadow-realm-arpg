@@ -137,6 +137,11 @@ import {
 const SAVE_STORAGE_KEY = 'shadow_realm_arpg_save_v1';
 const MUTE_STORAGE_KEY = 'shadow_realm_arpg_muted_v1';
 const AUTOSAVE_INTERVAL_SEC = 3;
+/** Cloud save periodic throttle (60s) to slash DB writes by ~20x while localStorage stays at 3s */
+export const CLOUD_SYNC_INTERVAL_MS = 60_000;
+/** Coalescing debounce for high-value milestone cloud syncs (level up, legendary loot, enhance, etc.) */
+export const CLOUD_CRITICAL_DEBOUNCE_MS = 800;
+const KEEPALIVE_COOLDOWN_MS = 1_500;
 
 const SANCTUARY_SPAWN_X = 760;
 const SANCTUARY_SPAWN_Y = 820;
@@ -231,6 +236,7 @@ function createDefaultAccountState(): AccountState {
     userId: null,
     cloudSyncedAt: null,
     cloudSyncing: false,
+    cloudDirty: false,
     hasCloudSave: false,
     cloudSaveSummary: null,
     lastAuthError: null,
@@ -365,6 +371,12 @@ export class GameEngine implements GameActions {
   private activeSlotId: string | null = null;
   private cloudSaveEnvelope: CloudSaveEnvelope | null = null;
   private cloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastCloudFingerprint: string | null = null;
+  private lastCloudSyncAtMs = 0;
+  private lastKeepaliveAtMs = 0;
+  private cloudSyncInFlightPromise: Promise<boolean> | null = null;
+  private lastLocalSavedFingerprint: string | null = null;
+  private localUnsavedSinceManualSave = false;
   private overworldSnapshot: {
     enemies: EnemyEntity[];
     loots: GroundLoot[];
@@ -621,48 +633,152 @@ export class GameEngine implements GameActions {
     };
   }
 
+  /**
+   * Produces a stable fingerprint of meaningful gameplay progress, stripping
+   * volatile timestamps (`savedAt`, `roster[*].updatedAt`) and per-frame
+   * transient fields (`facing`, `hp`, `mp`, cooldowns, timers) so idling,
+   * mouse movement, or HP/MP regen never triggers redundant cloud DB writes.
+   */
+  private normalizePlayerForFingerprint(rp: SavePayload['player']): Record<string, unknown> {
+    const {
+      facing: _facing,
+      hp: _hp,
+      mp: _mp,
+      skillCooldowns: _skillCooldowns,
+      basicAttackCd: _basicAttackCd,
+      killStreakTimer: _killStreakTimer,
+      activeBuffs: _activeBuffs,
+      guildLevel: _guildLevel,
+      guildTag: _guildTag,
+      ...stablePlayer
+    } = rp;
+    return {
+      ...stablePlayer,
+      x: Math.round(rp.x / 64),
+      y: Math.round(rp.y / 64),
+    };
+  }
+
+  private computeSaveFingerprint(payload: SavePayload): string {
+    const normalizedRoster: Record<string, unknown> = {};
+    for (const [sid, slot] of Object.entries(payload.roster ?? {})) {
+      const { savedAt: _sAt, player: rp, ...restSlotPayload } = slot.payload;
+      normalizedRoster[sid] = {
+        slotId: slot.slotId,
+        powerScore: slot.powerScore,
+        ...restSlotPayload,
+        player: this.normalizePlayerForFingerprint(rp),
+      };
+    }
+
+    return JSON.stringify({
+      version: payload.version,
+      slotId: payload.slotId,
+      player: this.normalizePlayerForFingerprint(payload.player),
+      quests: payload.quests,
+      story: payload.story,
+      sharedStash: payload.sharedStash ?? [],
+      roster: normalizedRoster,
+    });
+  }
+
+  public hasUnsavedCloudChanges(): boolean {
+    if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
+      return false;
+    }
+    if (this.accountState.cloudSyncing) {
+      return true;
+    }
+    const fp = this.computeSaveFingerprint(this.buildSavePayload());
+    return this.lastCloudFingerprint === null || fp !== this.lastCloudFingerprint;
+  }
+
+  /**
+   * Returns true when closing or refreshing the browser tab should trigger a
+   * native save-retention confirmation dialog so progress isn't lost mid-session.
+   */
+  public shouldPromptBeforeUnload(): boolean {
+    if (this.qaMode || !this.state.started) {
+      return false;
+    }
+    if (this.accountState.status === 'authenticated') {
+      return this.hasUnsavedCloudChanges();
+    }
+    return this.localUnsavedSinceManualSave;
+  }
+
   private applyCloudSaveEnvelope(envelope: CloudSaveEnvelope | null): void {
     this.cloudSaveEnvelope = envelope;
     this.accountState.hasCloudSave = Boolean(envelope);
     this.accountState.cloudSaveSummary = envelope?.summary ? { ...envelope.summary } : null;
     this.accountState.cloudSyncedAt = envelope?.updatedAt ?? null;
+    this.accountState.cloudDirty = false;
     if (envelope?.payload) {
       this.roster = {};
       this.sharedStash = [];
       this.activeSlotId = null;
       this.hydrateVaultFromPayload(envelope.payload);
+      this.lastCloudFingerprint = this.computeSaveFingerprint(envelope.payload);
+      this.lastCloudSyncAtMs = Date.now();
+      this.localUnsavedSinceManualSave = false;
       try {
         getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(envelope.payload));
       } catch {
         // Ignore storage errors
       }
+    } else {
+      this.lastCloudFingerprint = null;
     }
     this.syncAccountIntoState();
   }
 
-  private scheduleCloudSync(): void {
+  private scheduleCloudSync(immediate = false, isDirty = true): void {
     if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
       return;
     }
+    if (!isDirty) {
+      return;
+    }
+
+    const elapsed = Date.now() - this.lastCloudSyncAtMs;
+    const delayMs = immediate
+      ? CLOUD_CRITICAL_DEBOUNCE_MS
+      : Math.max(CLOUD_CRITICAL_DEBOUNCE_MS, CLOUD_SYNC_INTERVAL_MS - elapsed);
+
     if (this.cloudSyncTimer) {
+      if (!immediate) {
+        // Keep existing periodic timer running rather than resetting on every 3s local autosave
+        return;
+      }
       clearTimeout(this.cloudSyncTimer);
     }
+
     this.cloudSyncTimer = setTimeout(() => {
       this.cloudSyncTimer = null;
       void this.syncCloudSaveNow(false);
-    }, 900);
+    }, delayMs);
   }
 
-  public flushCloudSaveKeepalive(): void {
+  public flushCloudSaveKeepalive(): boolean {
     if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
-      return;
+      return false;
     }
+    const payload = this.buildSavePayload();
+    const fp = this.computeSaveFingerprint(payload);
+    if (this.lastCloudFingerprint !== null && fp === this.lastCloudFingerprint) {
+      return false;
+    }
+    const now = Date.now();
+    if (now - this.lastKeepaliveAtMs < KEEPALIVE_COOLDOWN_MS) {
+      return false;
+    }
+    this.lastKeepaliveAtMs = now;
     if (this.cloudSyncTimer) {
       clearTimeout(this.cloudSyncTimer);
       this.cloudSyncTimer = null;
     }
-    const payload = this.buildSavePayload();
     void apiPushSave(payload, this.state.player.stats.powerScore, true);
+    return true;
   }
 
   public async bootstrapAccountSession(): Promise<void> {
@@ -760,6 +876,9 @@ export class GameEngine implements GameActions {
     }
     await apiLogout();
     this.cloudSaveEnvelope = null;
+    this.lastCloudFingerprint = null;
+    this.lastCloudSyncAtMs = 0;
+    this.localUnsavedSinceManualSave = false;
     this.roster = {};
     this.sharedStash = [];
     this.activeSlotId = null;
@@ -774,48 +893,87 @@ export class GameEngine implements GameActions {
     this.syncAccountIntoState();
   }
 
-  public async syncCloudSaveNow(notify = true): Promise<boolean> {
-    if (this.qaMode || !this.state.started || this.accountState.status !== 'authenticated') {
+  public async syncCloudSaveNow(notify = true, force = false): Promise<boolean> {
+    if (this.qaMode || !this.state.started) {
       return false;
+    }
+    // Guest / Offline mode: perform immediate local save and clear close-retention flag
+    if (this.accountState.status !== 'authenticated') {
+      this.saveGame({ markManualSaved: true });
+      if (notify) {
+        pushNotice(this.state, '本地存档已安全保存！现在可以放心关闭页面。', 'gold');
+      }
+      return true;
     }
     if (this.cloudSyncTimer) {
       clearTimeout(this.cloudSyncTimer);
       this.cloudSyncTimer = null;
     }
+    if (this.cloudSyncInFlightPromise) {
+      await this.cloudSyncInFlightPromise;
+    }
     const payload = this.buildSavePayload();
-    this.accountState.cloudSyncing = true;
-    this.syncAccountIntoState();
-
-    const res = await apiPushSave(payload, this.state.player.stats.powerScore, false);
-    this.accountState.cloudSyncing = false;
-    if (res.ok) {
-      this.cloudSaveEnvelope = {
-        payload,
-        summary: res.summary ?? {
-          heroName: this.state.player.name,
-          classId: this.state.player.classId,
-          level: this.state.player.level,
-          powerScore: this.state.player.stats.powerScore,
-          highestRiftTier: this.state.player.highestRiftTier,
-          kills: this.state.player.kills,
-          updatedAt: res.updatedAt ?? Date.now(),
-        },
-        updatedAt: res.updatedAt ?? Date.now(),
-      };
-      this.accountState.cloudSyncedAt = this.cloudSaveEnvelope.updatedAt;
-      this.accountState.hasCloudSave = true;
-      this.accountState.cloudSaveSummary = { ...this.cloudSaveEnvelope.summary };
+    const fp = this.computeSaveFingerprint(payload);
+    if (!force && this.lastCloudFingerprint !== null && fp === this.lastCloudFingerprint) {
+      this.accountState.cloudDirty = false;
+      this.localUnsavedSinceManualSave = false;
       this.syncAccountIntoState();
       if (notify) {
-        pushNotice(this.state, '云端存档同步成功！数据已安全保存至服务器。', 'gold');
+        pushNotice(this.state, '云端存档已是最新状态，现在可以放心关闭页面。', 'info');
       }
       return true;
     }
+
+    this.accountState.cloudSyncing = true;
     this.syncAccountIntoState();
-    if (notify) {
-      pushNotice(this.state, '云端同步失败，已保留本地存档，请检查后端服务状态。', 'danger');
+
+    const runSync = async (): Promise<boolean> => {
+      const res = await apiPushSave(payload, this.state.player.stats.powerScore, false);
+      this.accountState.cloudSyncing = false;
+      if (res.ok) {
+        this.lastCloudFingerprint = fp;
+        this.lastCloudSyncAtMs = Date.now();
+        this.accountState.cloudDirty = false;
+        this.localUnsavedSinceManualSave = false;
+        this.cloudSaveEnvelope = {
+          payload,
+          summary: res.summary ?? {
+            heroName: this.state.player.name,
+            classId: this.state.player.classId,
+            level: this.state.player.level,
+            powerScore: this.state.player.stats.powerScore,
+            highestRiftTier: this.state.player.highestRiftTier,
+            kills: this.state.player.kills,
+            updatedAt: res.updatedAt ?? Date.now(),
+          },
+          updatedAt: res.updatedAt ?? Date.now(),
+        };
+        this.accountState.cloudSyncedAt = this.cloudSaveEnvelope.updatedAt;
+        this.accountState.hasCloudSave = true;
+        this.accountState.cloudSaveSummary = { ...this.cloudSaveEnvelope.summary };
+        this.syncAccountIntoState();
+        if (notify) {
+          pushNotice(this.state, '云端存档同步成功！数据已安全保存，可放心关闭页面。', 'gold');
+        }
+        return true;
+      }
+      this.accountState.cloudDirty = true;
+      this.syncAccountIntoState();
+      if (notify) {
+        pushNotice(this.state, '云端同步失败，已保留本地存档，请检查后端服务状态。', 'danger');
+      }
+      return false;
+    };
+
+    const p = runSync();
+    this.cloudSyncInFlightPromise = p;
+    try {
+      return await p;
+    } finally {
+      if (this.cloudSyncInFlightPromise === p) {
+        this.cloudSyncInFlightPromise = null;
+      }
     }
-    return false;
   }
 
   public async refreshLeaderboard(): Promise<LeaderboardEntry[]> {
@@ -1229,13 +1387,31 @@ export class GameEngine implements GameActions {
     });
   }
 
-  public saveGame(): void {
+  public saveGame(options?: { immediateCloud?: boolean; markManualSaved?: boolean }): void {
     if (!this.state.started || this.qaMode) return;
     try {
       const payload = this.buildSavePayload();
+      const fp = this.computeSaveFingerprint(payload);
       getStorageAdapter().setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+
+      const isCloudDirty = this.lastCloudFingerprint === null || fp !== this.lastCloudFingerprint;
+      if (this.accountState.status === 'authenticated') {
+        this.accountState.cloudDirty = isCloudDirty;
+      } else {
+        this.accountState.cloudDirty = false;
+      }
+
+      if (options?.markManualSaved) {
+        this.lastLocalSavedFingerprint = fp;
+        this.localUnsavedSinceManualSave = false;
+      } else if (this.lastLocalSavedFingerprint === null) {
+        this.lastLocalSavedFingerprint = fp;
+      } else if (fp !== this.lastLocalSavedFingerprint) {
+        this.localUnsavedSinceManualSave = true;
+      }
+
       this.syncAccountIntoState();
-      this.scheduleCloudSync();
+      this.scheduleCloudSync(Boolean(options?.immediateCloud), isCloudDirty);
     } catch {
       // Ignore storage quota or serialization errors safely
     }
@@ -1755,7 +1931,7 @@ export class GameEngine implements GameActions {
       pushSound(this.state, gem === 'shadow_rune' ? 'loot_legendary' : 'loot_rare');
       spawnFloatingText(this.state, loot.x, loot.y - 16, `+1 ${gDef.name}`, gDef.color, 1.15);
       pushNotice(this.state, `拾取符文宝石「${gDef.name}」（${gDef.desc}），可前往铁匠铺镶嵌！`, 'gold');
-      this.saveGame();
+      this.saveGame({ immediateCloud: true });
       return;
     }
 
@@ -1813,7 +1989,9 @@ export class GameEngine implements GameActions {
           );
         }
       }
-      this.saveGame();
+      this.saveGame({
+        immediateCloud: item.rarity === 'legendary' || item.rarity === 'epic' || Boolean(item.setId),
+      });
     }
   }
 
@@ -2036,14 +2214,14 @@ export class GameEngine implements GameActions {
       pushSound(this.state, 'enhance_ok');
       const msg = `强化成功！「${res.item.name}」提升至 +${res.item.enhanceLevel}（战力 ${res.item.powerScore}）`;
       pushNotice(this.state, msg, 'gold');
-      this.saveGame();
+      this.saveGame({ immediateCloud: true });
       return { ok: true, message: msg };
     }
 
     pushSound(this.state, 'enhance_fail');
     const msg = `强化失败，消耗 ${cost} 金币，装备完好无损。`;
     pushNotice(this.state, msg, 'danger');
-    this.saveGame();
+    this.saveGame({ immediateCloud: true });
     return { ok: false, message: msg };
   }
 
@@ -2066,7 +2244,7 @@ export class GameEngine implements GameActions {
     pushSound(this.state, 'enhance_ok');
     const msg = `重铸完成！「${reforged.name}」词条已刷新（战力 ${reforged.powerScore}）`;
     pushNotice(this.state, msg, 'gold');
-    this.saveGame();
+    this.saveGame({ immediateCloud: true });
     return { ok: true, message: msg };
   }
 
@@ -2170,7 +2348,7 @@ export class GameEngine implements GameActions {
     spawnParticles(this.state, player.x, player.y, '#c77dff', 30, 165, 5);
     const msg = `远古魔盒萃取成功！已永久收录威能：${effect}`;
     pushNotice(this.state, msg, 'legendary');
-    this.saveGame();
+    this.saveGame({ immediateCloud: true });
     return { ok: true, message: msg };
   }
 
@@ -2580,7 +2758,7 @@ export class GameEngine implements GameActions {
       chapter.rewardRarity === 'legendary' ? 'legendary' : 'gold',
     );
     this.checkTitleUnlocks();
-    this.saveGame();
+    this.saveGame({ immediateCloud: true });
     return true;
   }
 
@@ -2702,7 +2880,7 @@ export class GameEngine implements GameActions {
 
     pushSound(this.state, 'quest_complete');
     this.checkTitleUnlocks();
-    this.saveGame();
+    this.saveGame({ immediateCloud: true });
     return true;
   }
 
@@ -3618,6 +3796,7 @@ export class GameEngine implements GameActions {
 
     // World camps, enemies & combat systems
     const wasRiftCleared = this.state.rift.cleared;
+    const prevLevel = player.level;
     updateWorldCampsAndEnemies(
       this.state,
       clampedDt,
@@ -3629,8 +3808,8 @@ export class GameEngine implements GameActions {
       },
     );
     updateCombatSystems(this.state, clampedDt);
-    if (!wasRiftCleared && this.state.rift.cleared) {
-      this.saveGame();
+    if ((!wasRiftCleared && this.state.rift.cleared) || player.level > prevLevel) {
+      this.saveGame({ immediateCloud: true });
     }
 
     // Player death safe respawn in Sanctuary

@@ -48,7 +48,7 @@ import {
   spawnEnemyProjectile,
   spawnFloatingText,
 } from '../src/core/combat.ts';
-import { GameEngine } from '../src/core/engine.ts';
+import { CLOUD_CRITICAL_DEBOUNCE_MS, CLOUD_SYNC_INTERVAL_MS, GameEngine } from '../src/core/engine.ts';
 
 function makeSeededRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -1797,5 +1797,41 @@ describe('V5-M2: Guild Banner Combat Buff', () => {
     expect(lv10.atk).toBeGreaterThan(lv5.atk);
     expect(lv10.maxHp).toBeGreaterThan(lv5.maxHp);
     expect(lv10.powerScore).toBeGreaterThan(base.powerScore + 850);
+  });
+});
+
+describe('Cloud Save Throttling & Close-Retention Guard', () => {
+  it('enforces 60s periodic cloud sync throttle, dirty-checks idle ticks, and toggles beforeunload retention cleanly', async () => {
+    expect(CLOUD_SYNC_INTERVAL_MS).toBe(60_000);
+    expect(CLOUD_CRITICAL_DEBOUNCE_MS).toBe(800);
+
+    const engine = new GameEngine();
+    // Title screen (not started) must NOT prompt before unload
+    expect(engine.shouldPromptBeforeUnload()).toBe(false);
+
+    engine.startNewGame('warrior', '存档测试员');
+    // Freshly started character saved on creation -> clean until progress happens
+    expect(engine.shouldPromptBeforeUnload()).toBe(false);
+
+    // Standing idle with repeated 3s autosaves must NOT mark dirty
+    engine.saveGame();
+    expect(engine.shouldPromptBeforeUnload()).toBe(false);
+
+    // Making real gameplay progress (gaining gold/kills) activates close retention guard
+    const st = engine.getState();
+    st.player.gold += 350;
+    st.player.kills += 3;
+    engine.saveGame();
+    expect(engine.shouldPromptBeforeUnload()).toBe(true);
+
+    // Clicking manual Save clears close retention guard & posts feedback notice
+    const saved = await engine.syncCloudSaveNow(true);
+    expect(saved).toBe(true);
+    expect(engine.shouldPromptBeforeUnload()).toBe(false);
+    expect(st.notices.some((n) => n.text.includes('放心关闭页面'))).toBe(true);
+
+    // QA mode must never block page unload
+    engine.applyQaScene('town');
+    expect(engine.shouldPromptBeforeUnload()).toBe(false);
   });
 });

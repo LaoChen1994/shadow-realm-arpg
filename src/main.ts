@@ -448,9 +448,16 @@ function bootstrap(): void {
     engine.saveGame();
   });
 
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('beforeunload', (e) => {
     engine.saveGame();
     engine.flushCloudSaveKeepalive();
+    if (engine.shouldPromptBeforeUnload()) {
+      const leaveMsg = '您的冒险进度正在自动保存中，确定要离开遗忘圣域吗？';
+      e.preventDefault();
+      e.returnValue = leaveMsg;
+      return leaveMsg;
+    }
+    return undefined;
   });
 
   window.addEventListener('pagehide', () => {
@@ -518,6 +525,8 @@ function bootstrap(): void {
     applyQaScene: (scene: QaSceneId) => engine.applyQaScene(scene),
     whenAssetsReady: (timeoutMs?: number) => whenAssetsReady(timeoutMs),
     setCameraZoom: (zoom: number) => renderer.setCameraZoom(zoom),
+    shouldPromptBeforeUnload: () => engine.shouldPromptBeforeUnload(),
+    hasUnsavedCloudChanges: () => engine.hasUnsavedCloudChanges(),
     actions,
   };
 

@@ -590,6 +590,8 @@ export interface AccountState {
   userId: string | null;
   cloudSyncedAt: number | null;
   cloudSyncing: boolean;
+  /** True when gameplay state changed since the last confirmed cloud upload */
+  cloudDirty?: boolean;
   hasCloudSave: boolean;
   cloudSaveSummary: CloudSaveSummary | null;
   lastAuthError: string | null;
