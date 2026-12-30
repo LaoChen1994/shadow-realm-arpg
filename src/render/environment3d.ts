@@ -13,7 +13,8 @@ import type {
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
-import { createRoadTexture, getSharedSurfaceMaps } from './textures3d.ts';
+import { mountGltfIntoGroup } from './gltfAssets.ts';
+import { createRoadTexture, getSharedSurfaceMaps, loadPolyHavenPbrSet } from './textures3d.ts';
 import { WORLD_SCALE, type ZoneTextureMap } from './types3d.ts';
 
 // Exact road network matching src/core/world.ts for zero obstacle collision & seamless navigation
@@ -45,88 +46,88 @@ interface BiomeAtmosphere {
 
 const BIOME_ATMOSPHERE: Record<ZoneId | 'rift' | 'rift_boss' | 'rift_clear', BiomeAtmosphere> = {
   sanctuary: {
-    bg: new THREE.Color('#130f0f'),
-    fog: new THREE.Color('#1b1513'),
-    fogDensity: 0.0086,
-    hemiSky: new THREE.Color('#8ea8d8'),
-    hemiGround: new THREE.Color('#3b281c'),
-    hemiIntensity: 0.84,
-    dirColor: new THREE.Color('#ffd6a6'),
-    dirIntensity: 2.1,
-    heroLightColor: new THREE.Color('#ffb058'),
-    heroLightIntensity: 10.5,
+    bg: new THREE.Color('#0c0a0d'),
+    fog: new THREE.Color('#141013'),
+    fogDensity: 0.0094,
+    hemiSky: new THREE.Color('#7a92c4'),
+    hemiGround: new THREE.Color('#2a1c14'),
+    hemiIntensity: 0.68,
+    dirColor: new THREE.Color('#ffd09e'),
+    dirIntensity: 2.35,
+    heroLightColor: new THREE.Color('#ffa84e'),
+    heroLightIntensity: 11.2,
   },
   darkwood: {
-    bg: new THREE.Color('#09110e'),
-    fog: new THREE.Color('#0e1a15'),
-    fogDensity: 0.0102,
-    hemiSky: new THREE.Color('#8ea8d8'),
-    hemiGround: new THREE.Color('#2a1c14'),
-    hemiIntensity: 0.82,
-    dirColor: new THREE.Color('#b6ebd0'),
-    dirIntensity: 2.1,
-    heroLightColor: new THREE.Color('#ffb25a'),
-    heroLightIntensity: 12.8,
+    bg: new THREE.Color('#060c09'),
+    fog: new THREE.Color('#0a1410'),
+    fogDensity: 0.0112,
+    hemiSky: new THREE.Color('#6a88b0'),
+    hemiGround: new THREE.Color('#1c150f'),
+    hemiIntensity: 0.64,
+    dirColor: new THREE.Color('#a4d4c0'),
+    dirIntensity: 2.2,
+    heroLightColor: new THREE.Color('#ffaa52'),
+    heroLightIntensity: 13.0,
   },
   bonegrave: {
-    bg: new THREE.Color('#0a0d17'),
-    fog: new THREE.Color('#121629'),
-    fogDensity: 0.0106,
-    hemiSky: new THREE.Color('#8ea8d8'),
-    hemiGround: new THREE.Color('#2a1c14'),
-    hemiIntensity: 0.84,
-    dirColor: new THREE.Color('#b4c8ff'),
-    dirIntensity: 2.15,
-    heroLightColor: new THREE.Color('#ffb462'),
-    heroLightIntensity: 12.2,
+    bg: new THREE.Color('#070a14'),
+    fog: new THREE.Color('#0d1222'),
+    fogDensity: 0.0116,
+    hemiSky: new THREE.Color('#748ec8'),
+    hemiGround: new THREE.Color('#1a1418'),
+    hemiIntensity: 0.66,
+    dirColor: new THREE.Color('#a8beff'),
+    dirIntensity: 2.25,
+    heroLightColor: new THREE.Color('#ffae5c'),
+    heroLightIntensity: 12.6,
   },
   lavacavern: {
-    bg: new THREE.Color('#170806'),
-    fog: new THREE.Color('#250d08'),
-    fogDensity: 0.0108,
-    hemiSky: new THREE.Color('#a86a52'),
-    hemiGround: new THREE.Color('#3a150b'),
-    hemiIntensity: 0.88,
-    dirColor: new THREE.Color('#ffa275'),
-    dirIntensity: 2.05,
-    heroLightColor: new THREE.Color('#ff9644'),
-    heroLightIntensity: 10.5,
+    bg: new THREE.Color('#120605'),
+    fog: new THREE.Color('#1e0a07'),
+    fogDensity: 0.0118,
+    hemiSky: new THREE.Color('#8f5642'),
+    hemiGround: new THREE.Color('#2e1008'),
+    hemiIntensity: 0.72,
+    dirColor: new THREE.Color('#ff9668'),
+    dirIntensity: 2.2,
+    heroLightColor: new THREE.Color('#ff8e3c'),
+    heroLightIntensity: 11.2,
   },
   rift: {
-    bg: new THREE.Color('#080610'),
-    fog: new THREE.Color('#0d091a'),
-    fogDensity: 0.0088,
-    hemiSky: new THREE.Color('#8ea8d8'),
-    hemiGround: new THREE.Color('#22162e'),
-    hemiIntensity: 0.82,
-    dirColor: new THREE.Color('#c9beff'),
-    dirIntensity: 2.05,
-    heroLightColor: new THREE.Color('#ffbe78'),
-    heroLightIntensity: 11.5,
+    bg: new THREE.Color('#06050d'),
+    fog: new THREE.Color('#0b0716'),
+    fogDensity: 0.0094,
+    hemiSky: new THREE.Color('#7e94c8'),
+    hemiGround: new THREE.Color('#1a1026'),
+    hemiIntensity: 0.66,
+    dirColor: new THREE.Color('#c2b4ff'),
+    dirIntensity: 2.2,
+    heroLightColor: new THREE.Color('#ffb870'),
+    heroLightIntensity: 11.8,
   },
   rift_boss: {
-    bg: new THREE.Color('#12060a'),
-    fog: new THREE.Color('#1d090f'),
-    fogDensity: 0.0092,
-    hemiSky: new THREE.Color('#b87a84'),
-    hemiGround: new THREE.Color('#2a1214'),
-    hemiIntensity: 0.84,
-    dirColor: new THREE.Color('#ff9a7a'),
-    dirIntensity: 2.15,
-    heroLightColor: new THREE.Color('#ff9d54'),
-    heroLightIntensity: 12.0,
+    bg: new THREE.Color('#100508'),
+    fog: new THREE.Color('#19070c'),
+    fogDensity: 0.0098,
+    hemiSky: new THREE.Color('#a46a74'),
+    hemiGround: new THREE.Color('#240e10'),
+    hemiIntensity: 0.68,
+    dirColor: new THREE.Color('#ff8e6e'),
+    dirIntensity: 2.3,
+    heroLightColor: new THREE.Color('#ff944c'),
+    heroLightIntensity: 12.4,
   },
   rift_clear: {
-    bg: new THREE.Color('#06120e'),
-    fog: new THREE.Color('#0b1e17'),
-    fogDensity: 0.008,
-    hemiSky: new THREE.Color('#88d8b8'),
-    hemiGround: new THREE.Color('#1c2e24'),
-    hemiIntensity: 0.9,
-    dirColor: new THREE.Color('#c2ffe2'),
-    dirIntensity: 2.2,
-    heroLightColor: new THREE.Color('#98ffc8'),
-    heroLightIntensity: 11.5,
+    bg: new THREE.Color('#050e0b'),
+    fog: new THREE.Color('#091812'),
+    fogDensity: 0.0086,
+    hemiSky: new THREE.Color('#7cc8a8'),
+    hemiGround: new THREE.Color('#16241c'),
+    hemiIntensity: 0.74,
+    dirColor: new THREE.Color('#b8f5d8'),
+    dirIntensity: 2.25,
+    heroLightColor: new THREE.Color('#8effc0'),
+    heroLightIntensity: 11.6,
   },
 };
 
@@ -204,7 +205,7 @@ function hashString(str: string): number {
   return h / 4294967296;
 }
 
-function cloneWithRepeat(tex: THREE.CanvasTexture, rx: number, ry: number): THREE.CanvasTexture {
+function cloneWithRepeat(tex: THREE.Texture, rx: number, ry: number): THREE.Texture {
   const c = tex.clone();
   c.repeat.set(rx, ry);
   c.wrapS = THREE.RepeatWrapping;
@@ -587,37 +588,44 @@ export class Environment3D {
     this.sharedGeos.ventRim = new THREE.TorusGeometry(0.76, 0.14, 6, 12);
     this.sharedGeos.ventPool = new THREE.CircleGeometry(0.72, 12);
 
-    // --- Shared Materials ---
+    // --- Shared Materials (Real Poly Haven CC0 Photogrammetry PBR Masonry & Timber) ---
+    const photoStoneWall = loadPolyHavenPbrSet('stone_wall', 2, 2);
+    const photoWoodPlanks = loadPolyHavenPbrSet('wood_planks', 2, 2);
+    const photoLavaRock = loadPolyHavenPbrSet('lavacavern', 2, 2);
+
     this.sharedMats.stoneSanctuary = new THREE.MeshStandardMaterial({
-      color: '#6b655c',
-      map: this.textures.sanctuary.map,
-      bumpMap: this.textures.sanctuary.bumpMap,
-      bumpScale: 0.14,
-      roughnessMap: this.textures.sanctuary.roughnessMap,
-      roughness: 0.82,
-      metalness: 0.16,
+      color: '#9c9488',
+      map: photoStoneWall.map,
+      normalMap: photoStoneWall.normalMap,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughnessMap: photoStoneWall.roughnessMap,
+      roughness: 0.88,
+      metalness: 0.14,
+      envMapIntensity: 1.05,
     });
 
     this.sharedMats.stoneBonegrave = new THREE.MeshStandardMaterial({
-      color: '#5a6074',
-      map: this.textures.bonegrave.map,
-      bumpMap: this.textures.bonegrave.bumpMap,
-      bumpScale: 0.16,
-      roughnessMap: this.textures.bonegrave.roughnessMap,
-      roughness: 0.78,
-      metalness: 0.2,
+      color: '#7e869c',
+      map: photoStoneWall.map,
+      normalMap: photoStoneWall.normalMap,
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      roughnessMap: photoStoneWall.roughnessMap,
+      roughness: 0.84,
+      metalness: 0.18,
+      envMapIntensity: 1.05,
     });
 
     this.sharedMats.stoneObsidian = new THREE.MeshStandardMaterial({
-      color: '#3c2d2c',
-      map: this.textures.lavacavern.map,
-      bumpMap: this.textures.lavacavern.bumpMap,
-      bumpScale: 0.2,
-      roughness: 0.55,
-      metalness: 0.34,
+      color: '#5a433f',
+      map: photoLavaRock.map,
+      normalMap: photoLavaRock.normalMap,
+      normalScale: new THREE.Vector2(1.5, 1.5),
+      roughnessMap: photoLavaRock.roughnessMap,
+      roughness: 0.62,
+      metalness: 0.30,
       emissive: new THREE.Color('#4f1506'),
-      emissiveIntensity: 0.32,
-      flatShading: true,
+      emissiveIntensity: 0.28,
+      envMapIntensity: 1.12,
     });
 
     this.sharedMats.stoneMossRock = new THREE.MeshStandardMaterial({
@@ -772,11 +780,14 @@ export class Environment3D {
     });
 
     this.sharedMats.timberDark = new THREE.MeshStandardMaterial({
-      color: '#4d3422',
-      bumpMap: surf.wood,
-      bumpScale: 0.08,
+      color: '#886850',
+      map: photoWoodPlanks.map,
+      normalMap: photoWoodPlanks.normalMap,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: photoWoodPlanks.roughnessMap,
       roughness: 0.88,
       metalness: 0.06,
+      envMapIntensity: 0.95,
     });
 
     this.sharedMats.roofSlate = new THREE.MeshStandardMaterial({
@@ -929,23 +940,47 @@ export class Environment3D {
 
     const zoneMaterialTuning: Record<
       ZoneId,
-      { bumpScale: number; metalness: number; roughness: number; emissiveHex?: number; emissiveInt?: number }
+      {
+        color: string;
+        tileMeters: number;
+        normalScale: number;
+        metalness: number;
+        roughness: number;
+        emissiveHex?: number;
+        emissiveInt?: number;
+      }
     > = {
-      sanctuary: { bumpScale: 0.14, metalness: 0.14, roughness: 0.92 },
-      darkwood: { bumpScale: 0.18, metalness: 0.05, roughness: 0.98 },
+      sanctuary: {
+        color: '#8f877b',
+        tileMeters: 5.4,
+        normalScale: 1.45,
+        metalness: 0.12,
+        roughness: 0.90,
+      },
+      darkwood: {
+        color: '#6b7260',
+        tileMeters: 6.2,
+        normalScale: 1.55,
+        metalness: 0.04,
+        roughness: 0.96,
+      },
       bonegrave: {
-        bumpScale: 0.16,
-        metalness: 0.18,
+        color: '#788096',
+        tileMeters: 6.4,
+        normalScale: 1.5,
+        metalness: 0.16,
         roughness: 0.88,
-        emissiveHex: 0x5c7eff,
-        emissiveInt: 0.32,
+        emissiveHex: 0x4666cc,
+        emissiveInt: 0.22,
       },
       lavacavern: {
-        bumpScale: 0.22,
-        metalness: 0.24,
+        color: '#664a42',
+        tileMeters: 6.4,
+        normalScale: 1.65,
+        metalness: 0.22,
         roughness: 0.86,
-        emissiveHex: 0xff6b1a,
-        emissiveInt: 1.55,
+        emissiveHex: 0xff5a14,
+        emissiveInt: 1.35,
       },
     };
 
@@ -956,18 +991,21 @@ export class Environment3D {
       const cxM = (cfg.bounds.x + cfg.bounds.w * 0.5) * WORLD_SCALE;
       const czM = (cfg.bounds.y + cfg.bounds.h * 0.5) * WORLD_SCALE;
 
-      const repX = Math.max(4, Math.round(wM / 5.2));
-      const repY = Math.max(4, Math.round(hM / 5.2));
-      const src = this.textures[zoneId];
       const tune = zoneMaterialTuning[zoneId];
+      const repX = Math.max(4, Math.round(wM / tune.tileMeters));
+      const repY = Math.max(4, Math.round(hM / tune.tileMeters));
+      const src = this.textures[zoneId];
+      const photo = loadPolyHavenPbrSet(zoneId, repX, repY);
 
       const mat = new THREE.MeshStandardMaterial({
-        map: cloneWithRepeat(src.map, repX, repY),
-        bumpMap: cloneWithRepeat(src.bumpMap, repX, repY),
-        bumpScale: tune.bumpScale,
-        roughnessMap: cloneWithRepeat(src.roughnessMap, repX, repY),
+        color: tune.color,
+        map: photo.map,
+        normalMap: photo.normalMap,
+        normalScale: new THREE.Vector2(tune.normalScale, tune.normalScale),
+        roughnessMap: photo.roughnessMap,
         roughness: tune.roughness,
         metalness: tune.metalness,
+        envMapIntensity: 0.92,
       });
 
       if (src.emissiveMap && tune.emissiveHex !== undefined) {
@@ -1014,14 +1052,16 @@ export class Environment3D {
     const plaza = new THREE.Group();
     plaza.position.set(px, 0, pz);
 
+    const plazaPhoto = loadPolyHavenPbrSet('sanctuary', 4, 4);
     const daisStoneMat = new THREE.MeshStandardMaterial({
-      color: '#5f5950',
-      map: cloneWithRepeat(this.textures.sanctuary.map, 4, 4),
-      bumpMap: cloneWithRepeat(this.textures.sanctuary.bumpMap, 4, 4),
-      bumpScale: 0.14,
-      roughnessMap: cloneWithRepeat(this.textures.sanctuary.roughnessMap, 4, 4),
-      roughness: 0.78,
-      metalness: 0.18,
+      color: '#9b9182',
+      map: plazaPhoto.map,
+      normalMap: plazaPhoto.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: plazaPhoto.roughnessMap,
+      roughness: 0.82,
+      metalness: 0.16,
+      envMapIntensity: 1.0,
     });
 
     // Tier 1: Outer grand octagonal carved basalt dais
@@ -1115,6 +1155,26 @@ export class Environment3D {
       wg.add(crystal);
 
       plaza.add(wg);
+    }
+
+    // 4 Realistic High-Poly Gothic Hero Statues flanking the Sanctuary Plaza Court (V7 AAA)
+    const plazaStatues: Array<{ key: 'env_statue_knight' | 'env_statue_mage'; x: number; z: number; yaw: number }> = [
+      { key: 'env_statue_knight', x: -11.4, z: -10.8, yaw: 0.65 },
+      { key: 'env_statue_mage', x: 11.4, z: -10.8, yaw: -0.65 },
+      { key: 'env_statue_knight', x: -11.8, z: 9.8, yaw: 2.35 },
+      { key: 'env_statue_mage', x: 11.8, z: 9.8, yaw: -2.35 },
+    ];
+    for (const st of plazaStatues) {
+      const sg = new THREE.Group();
+      sg.position.set(st.x, 0.12, st.z);
+      sg.rotation.y = st.yaw;
+      mountGltfIntoGroup(st.key, sg, {
+        targetHeight: 4.15,
+        albedoScale: 0.90,
+        envMapIntensity: 1.15,
+        cloneMaterials: false,
+      });
+      plaza.add(sg);
     }
 
     this.overworldGroup.add(plaza);
@@ -1323,11 +1383,7 @@ export class Environment3D {
         baseOpacity: 0.62,
       });
 
-      // Sculpted Gothic Boss Altar Monoliths & Alternating Roaring Fire-Cauldron Braziers
-      const plinthGeo = new THREE.CylinderGeometry(0.68, 0.84, 0.42, 6);
-      const colGeo = new THREE.CylinderGeometry(0.42, 0.54, 1.95, 6);
-      const capGeo = new THREE.CylinderGeometry(0.62, 0.44, 0.32, 6);
-      const collarGeo = new THREE.TorusGeometry(0.48, 0.06, 6, 12);
+      // V7 AAA High-Poly Gothic Shackle Pillars & Alternating Roaring Cast-Iron Braziers
       const isNecroArena = arena.style === 'necrotic';
       for (let i = 0; i < arena.pillarCount; i++) {
         const a = (i / arena.pillarCount) * Math.PI * 2;
@@ -1337,60 +1393,38 @@ export class Environment3D {
         monolith.position.set(px, 0, pz);
         monolith.rotation.y = -a + Math.PI * 0.5;
 
-        const pl = new THREE.Mesh(plinthGeo, arena.stoneMat);
-        pl.position.y = 0.21;
-        pl.castShadow = true;
-        pl.receiveShadow = true;
-        monolith.add(pl);
-
         const isTallBrazier = i % 2 === 0;
-        const colH = isTallBrazier ? 1.0 : 0.62;
-        const col = new THREE.Mesh(colGeo, arena.stoneMat);
-        col.position.y = 0.42 + 0.975 * colH;
-        col.scale.set(1, colH, 1);
-        col.castShadow = true;
-        col.receiveShadow = true;
-        monolith.add(col);
-
-        const collar = new THREE.Mesh(collarGeo, arena.trimMat);
-        collar.rotation.x = Math.PI * 0.5;
-        collar.position.y = 0.42 + 1.45 * colH;
-        monolith.add(collar);
-
-        const cap = new THREE.Mesh(capGeo, arena.stoneMat);
-        cap.position.y = 0.42 + 1.95 * colH + 0.14;
-        cap.castShadow = true;
-        monolith.add(cap);
-
         if (isTallBrazier) {
-          const bowlY = 0.42 + 1.95 + 0.34;
-          const bowl = new THREE.Mesh(this.sharedGeos.torchBowl, this.sharedMats.forgedIron);
-          bowl.position.y = bowlY;
-          bowl.scale.set(1.45, 1.25, 1.45);
-          monolith.add(bowl);
+          mountGltfIntoGroup('env_brazier', monolith, {
+            targetHeight: 2.25,
+            albedoScale: 0.88,
+            envMapIntensity: 1.18,
+            cloneMaterials: false,
+          });
 
+          const bowlY = 1.98;
           const coals = new THREE.Mesh(
             this.sharedGeos.torchCoals,
             isNecroArena ? this.sharedMats.coalsNecro : this.sharedMats.coalsHot,
           );
-          coals.position.y = bowlY + 0.14;
-          coals.scale.set(1.35, 0.55, 1.35);
+          coals.position.y = bowlY + 0.12;
+          coals.scale.set(1.45, 0.55, 1.45);
           monolith.add(coals);
 
           const outerFlame = new THREE.Mesh(
             this.sharedGeos.flameOuter,
             isNecroArena ? this.sharedMats.flameOuterNecro : this.sharedMats.flameOuterWarm,
           );
-          outerFlame.position.y = bowlY + 0.68;
-          outerFlame.scale.set(1.35, 1.45, 1.35);
+          outerFlame.position.y = bowlY + 0.72;
+          outerFlame.scale.set(1.45, 1.55, 1.45);
           monolith.add(outerFlame);
 
           const innerFlame = new THREE.Mesh(
             this.sharedGeos.flameInner,
             isNecroArena ? this.sharedMats.flameInnerNecro : this.sharedMats.flameInnerWarm,
           );
-          innerFlame.position.y = bowlY + 0.54;
-          innerFlame.scale.set(1.25, 1.32, 1.25);
+          innerFlame.position.y = bowlY + 0.58;
+          innerFlame.scale.set(1.3, 1.38, 1.3);
           monolith.add(innerFlame);
 
           this.landmarkTorches.push({
@@ -1400,7 +1434,16 @@ export class Environment3D {
             innerFlame,
             phase: i * 1.15,
             isNecro: isNecroArena,
-            baseScale: 1.35,
+            baseScale: 1.4,
+          });
+        } else {
+          mountGltfIntoGroup('env_pillar', monolith, {
+            targetHeight: 4.85,
+            albedoScale: 0.86,
+            tintColor: isNecroArena ? 0x5c688a : arena.style === 'infernal' ? 0x6b3a30 : 0x586854,
+            tintStrength: 0.22,
+            envMapIntensity: 1.12,
+            cloneMaterials: false,
           });
         }
         grp.add(monolith);
@@ -2874,66 +2917,22 @@ export class Environment3D {
 
   private createPillarMesh(zone: ZoneId, seed: number, scaleR: number): THREE.Group {
     const g = new THREE.Group();
-    const stoneMat =
-      zone === 'lavacavern'
-        ? this.sharedMats.stoneObsidian
-        : zone === 'bonegrave'
-          ? this.sharedMats.stoneBonegrave
-          : this.sharedMats.stoneSanctuary;
-    const bandMat =
-      zone === 'lavacavern'
-        ? this.sharedMats.emberRing
-        : zone === 'sanctuary'
-          ? this.sharedMats.brassTrim
-          : this.sharedMats.forgedIron;
-
-    const hScale = 0.88 + seed * 0.34;
-    const rScale = Math.min(1.35, Math.max(0.85, scaleR));
-
-    const plinth = new THREE.Mesh(this.sharedGeos.pillarPlinth, stoneMat);
-    plinth.position.y = 0.19;
-    plinth.scale.set(rScale, 1, rScale);
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    g.add(plinth);
-
-    const base = new THREE.Mesh(this.sharedGeos.pillarBase, stoneMat);
-    base.position.y = 0.56;
-    base.scale.set(rScale, 1, rScale);
-    base.castShadow = true;
-    g.add(base);
-
-    const shaft = new THREE.Mesh(this.sharedGeos.pillarShaft, stoneMat);
-    shaft.position.y = 0.72 + 1.8 * hScale;
-    shaft.scale.set(rScale, hScale, rScale);
-    shaft.castShadow = true;
-    shaft.receiveShadow = true;
-    g.add(shaft);
-
-    // Mid-shaft forged metal/brass binding band
-    const ring = new THREE.Mesh(this.sharedGeos.pillarRing, bandMat);
-    ring.rotation.x = Math.PI * 0.5;
-    ring.position.y = 0.72 + 1.85 * hScale;
-    ring.scale.setScalar(rScale);
-    g.add(ring);
-
-    // Intact vs weathered broken capital based on zone & deterministic seed
-    const isBroken = zone !== 'sanctuary' && seed > 0.66;
-    if (!isBroken) {
-      const capY = 0.72 + 3.6 * hScale + 0.22;
-      const capital = new THREE.Mesh(this.sharedGeos.pillarCapital, stoneMat);
-      capital.position.y = capY;
-      capital.scale.set(rScale, 1, rScale);
-      capital.castShadow = true;
-      g.add(capital);
-
-      const abacus = new THREE.Mesh(this.sharedGeos.pillarAbacus, stoneMat);
-      abacus.position.y = capY + 0.36;
-      abacus.scale.set(rScale, 1, rScale);
-      abacus.castShadow = true;
-      g.add(abacus);
-    }
-
+    const hScale = 0.88 + seed * 0.28;
+    const rScale = Math.min(1.25, Math.max(0.85, scaleR));
+    mountGltfIntoGroup('env_pillar', g, {
+      targetHeight: 4.55 * hScale,
+      albedoScale: 0.88,
+      tintColor:
+        zone === 'lavacavern'
+          ? 0x6b3a30
+          : zone === 'bonegrave'
+            ? 0x627092
+            : 0x9c9284,
+      tintStrength: 0.22,
+      envMapIntensity: 1.12,
+      cloneMaterials: false,
+    });
+    g.scale.set(rScale, 1, rScale);
     g.rotation.y = Math.floor(seed * 4) * (Math.PI * 0.5);
     return g;
   }
@@ -3159,57 +3158,21 @@ export class Environment3D {
   private createTorchBrazierMesh(zone: ZoneId, wx: number, wz: number, seed: number): THREE.Group {
     const g = new THREE.Group();
     const isNecro = zone === 'bonegrave';
-    const trimMat = isNecro ? this.sharedMats.forgedIron : this.sharedMats.brassTrim;
 
-    // Stepped Octagonal Carved Stone Plinth
-    const foot = new THREE.Mesh(this.sharedGeos.torchFoot, this.sharedMats.stoneSanctuary);
-    foot.position.y = 0.16;
-    foot.scale.set(1.18, 1.15, 1.18);
-    foot.castShadow = true;
-    foot.receiveShadow = true;
-    g.add(foot);
-
-    // Ornate Sculpted Forged-Iron Column + 3 Buttress Legs + Dual Gilded Collar Rings
-    const stem = new THREE.Mesh(this.sharedGeos.torchStem, this.sharedMats.forgedIron);
-    stem.position.y = 1.02;
-    stem.castShadow = true;
-    g.add(stem);
-
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2;
-      const strut = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.036, 0.055, 1.45, 6),
-        this.sharedMats.forgedIron,
-      );
-      strut.position.set(Math.cos(a) * 0.24, 0.88, Math.sin(a) * 0.24);
-      strut.rotation.set(Math.sin(a) * 0.22, 0, -Math.cos(a) * 0.22);
-      strut.castShadow = true;
-      g.add(strut);
-    }
-
-    const collar = new THREE.Mesh(this.sharedGeos.torchCollar, trimMat);
-    collar.rotation.x = Math.PI * 0.5;
-    collar.position.y = 1.56;
-    g.add(collar);
-
-    const bowl = new THREE.Mesh(this.sharedGeos.torchBowl, this.sharedMats.forgedIron);
-    bowl.position.y = 1.98;
-    bowl.scale.set(1.22, 1.08, 1.22);
-    bowl.castShadow = true;
-    g.add(bowl);
-
-    const rim = new THREE.Mesh(this.sharedGeos.torchCollar, trimMat);
-    rim.rotation.x = Math.PI * 0.5;
-    rim.position.y = 2.12;
-    rim.scale.set(1.72, 1.72, 1.0);
-    g.add(rim);
+    // V7 AAA High-Poly Sculpted Forged-Iron Brazier (`brazier.glb`)
+    mountGltfIntoGroup('env_brazier', g, {
+      targetHeight: 1.92,
+      albedoScale: 0.88,
+      envMapIntensity: 1.18,
+      cloneMaterials: false,
+    });
 
     const coals = new THREE.Mesh(
       this.sharedGeos.torchCoals,
       isNecro ? this.sharedMats.coalsNecro : this.sharedMats.coalsHot,
     );
-    coals.position.y = 2.10;
-    coals.scale.set(1.18, 0.52, 1.18);
+    coals.position.y = 1.76;
+    coals.scale.set(1.22, 0.52, 1.22);
     g.add(coals);
 
     // Layered animated 3D flame meshes (outer + bright inner core)
@@ -3217,14 +3180,14 @@ export class Environment3D {
       this.sharedGeos.flameOuter,
       isNecro ? this.sharedMats.flameOuterNecro : this.sharedMats.flameOuterWarm,
     );
-    outerFlame.position.y = 2.54;
+    outerFlame.position.y = 2.26;
     g.add(outerFlame);
 
     const innerFlame = new THREE.Mesh(
       this.sharedGeos.flameInner,
       isNecro ? this.sharedMats.flameInnerNecro : this.sharedMats.flameInnerWarm,
     );
-    innerFlame.position.y = 2.44;
+    innerFlame.position.y = 2.16;
     g.add(innerFlame);
 
     this.animatedTorches.push({

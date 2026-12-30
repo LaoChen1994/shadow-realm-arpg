@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -6,6 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../shared/config.ts';
 import type { HeroClassId, PlayerState, SummonEntity, Vec2, WorldState } from '../shared/types.ts';
 import { Environment3D } from './environment3d.ts';
+import { preloadCoreGltfAssets, trackAssetPromise } from './gltfAssets.ts';
 import {
   createEnemyRig,
   createHeroRig,
@@ -120,6 +122,7 @@ export class GameRenderer {
   private camFocusX = 760;
   private camFocusY = 740;
   private camInitialized = false;
+  private cameraZoomFactor = 1.0;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
@@ -139,14 +142,17 @@ export class GameRenderer {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.28;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#0c0a0e');
+    this.scene.background = new THREE.Color('#09080c');
+    // Immediate procedural IBL fallback, upgraded asynchronously to real Poly Haven CC0 1K HDRI
     this.scene.environment = buildDarkFantasyEnvironment(this.renderer);
-    this.scene.environmentIntensity = 1.32;
+    this.scene.environmentIntensity = 0.92;
+    this.loadRealHdriEnvironment();
+    preloadCoreGltfAssets();
 
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV, 16 / 9, 0.5, 220);
 
@@ -161,6 +167,39 @@ export class GameRenderer {
     this.overlay = overlayCanvas ? new Overlay2D(overlayCanvas) : null;
 
     this.resize();
+  }
+
+  private loadRealHdriEnvironment(): void {
+    if (typeof window === 'undefined') return;
+    const rgbeLoader = new RGBELoader();
+    const p = new Promise<void>((resolve) => {
+      rgbeLoader.load(
+        './assets/env/dark_cathedral_1k.hdr',
+        (hdrTex) => {
+          try {
+            const pmrem = new THREE.PMREMGenerator(this.renderer);
+            pmrem.compileEquirectangularShader();
+            const envRT = pmrem.fromEquirectangular(hdrTex);
+            const oldEnv = this.scene.environment;
+            this.scene.environment = envRT.texture;
+            this.scene.environmentIntensity = 0.96;
+            hdrTex.dispose();
+            pmrem.dispose();
+            if (oldEnv) oldEnv.dispose();
+          } catch (err) {
+            console.warn('[V7 HDRI] PMREM generation failed, keeping fallback IBL:', err);
+          }
+          resolve();
+        },
+        undefined,
+        () => resolve(),
+      );
+    });
+    trackAssetPromise(p);
+  }
+
+  public setCameraZoom(zoomFactor: number): void {
+    this.cameraZoomFactor = Math.max(0.28, Math.min(1.6, zoomFactor));
   }
 
   public resize(): void {
@@ -321,11 +360,11 @@ export class GameRenderer {
     const fz = this.camFocusY * WORLD_SCALE + sz;
 
     this.camera.position.set(
-      fx + CAMERA_OFFSET.x,
-      CAMERA_OFFSET.y,
-      fz + CAMERA_OFFSET.z,
+      fx + CAMERA_OFFSET.x * this.cameraZoomFactor,
+      CAMERA_OFFSET.y * this.cameraZoomFactor,
+      fz + CAMERA_OFFSET.z * this.cameraZoomFactor,
     );
-    this.camera.lookAt(fx, 0.85, fz);
+    this.camera.lookAt(fx, 0.95, fz);
   }
 
   private syncHero(state: WorldState, time: number, dt: number): void {
