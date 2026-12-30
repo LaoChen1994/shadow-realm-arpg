@@ -542,9 +542,12 @@ function createMoltenCraterTexture(): THREE.CanvasTexture {
 // ============================================================================
 
 type LootVisualKind = 'gold' | 'hp_potion' | 'mp_potion' | 'common' | 'magic' | 'rare' | 'epic' | 'legendary' | 'set';
+type LootPropShape = 'gold' | 'hp_potion' | 'mp_potion' | 'gem' | 'weapon' | 'helmet' | 'armor' | 'gloves' | 'boots' | 'ring' | 'amulet';
 
 interface LootVisual {
   kind: LootVisualKind;
+  shape: LootPropShape;
+  poolKey: string;
   root: THREE.Group;
   propGroup: THREE.Group;
   pillarGroup?: THREE.Group;
@@ -629,7 +632,6 @@ export class Vfx3DSystem {
   private readonly geoFlaskNeck: THREE.CylinderGeometry;
   private readonly geoFlaskCork: THREE.CylinderGeometry;
   private readonly geoRelicCrystal: THREE.OctahedronGeometry;
-  private readonly geoRelicBox: THREE.BoxGeometry;
   private readonly geoRelicRing: THREE.TorusGeometry;
   private readonly geoTorusThin: THREE.TorusGeometry;
   private readonly geoTorusThick: THREE.TorusGeometry;
@@ -670,7 +672,7 @@ export class Vfx3DSystem {
 
   // Synced live maps + object pools
   private readonly activeLoots = new Map<string, LootVisual>();
-  private readonly lootPools = new Map<LootVisualKind, LootVisual[]>();
+  private readonly lootPools = new Map<string, LootVisual[]>();
 
   private readonly activeEffects = new Map<string, EffectVisual>();
   private readonly effectPools = new Map<GroundEffect['kind'], EffectVisual[]>();
@@ -763,7 +765,6 @@ export class Vfx3DSystem {
     this.geoFlaskCork = this.trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.09, 10));
 
     this.geoRelicCrystal = this.trackGeo(new THREE.OctahedronGeometry(0.28, 0));
-    this.geoRelicBox = this.trackGeo(new THREE.BoxGeometry(0.56, 0.34, 0.4));
     this.geoRelicRing = this.trackGeo(new THREE.TorusGeometry(0.38, 0.032, 8, 24));
 
     this.geoTorusThin = this.trackGeo(new THREE.TorusGeometry(1, 0.055, 10, 40));
@@ -1160,8 +1161,199 @@ export class Vfx3DSystem {
     return rarity;
   }
 
-  private acquireLootVisual(kind: LootVisualKind): LootVisual {
-    const pool = this.lootPools.get(kind);
+  private getLootPropShape(loot: GroundLoot): LootPropShape {
+    if (loot.kind === 'gold') return 'gold';
+    if (loot.kind === 'hp_potion') return 'hp_potion';
+    if (loot.kind === 'mp_potion') return 'mp_potion';
+    if (loot.kind === 'gem') return 'gem';
+    const slot = loot.item?.slot;
+    if (
+      slot === 'weapon' ||
+      slot === 'helmet' ||
+      slot === 'armor' ||
+      slot === 'gloves' ||
+      slot === 'boots' ||
+      slot === 'ring' ||
+      slot === 'amulet'
+    ) {
+      return slot;
+    }
+    return 'weapon';
+  }
+
+  private buildSculptedEquipmentProp(
+    shape: LootPropShape,
+    kind: 'common' | 'magic' | 'rare' | 'epic' | 'legendary' | 'set',
+    gemMat: THREE.MeshStandardMaterial,
+  ): THREE.Group {
+    const g = new THREE.Group();
+    const metalMat = kind === 'set' ? this.matChestTrimSet : kind === 'legendary' || kind === 'rare' ? this.matChestTrimGold : this.matChestDark;
+    const trimMat = kind === 'set' ? this.matChestTrimSet : this.matChestTrimGold;
+
+    if (shape === 'weapon') {
+      // Sculpted 3D Beveled Runeblade Greatsword tilted heroically at 36 deg
+      const sword = new THREE.Group();
+      sword.position.y = 0.62;
+      sword.rotation.set(0.18, 0, -0.58);
+      const blade = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.15, 0.92, 0.045)), gemMat);
+      blade.position.y = 0.24;
+      const tip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.11, 0.26, 4)), gemMat);
+      tip.position.y = 0.83;
+      tip.rotation.y = Math.PI * 0.25;
+      const guard = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.085, 0.095)), trimMat);
+      guard.position.y = -0.22;
+      const grip = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 0.28, 8)), this.matChestDark);
+      grip.position.y = -0.38;
+      const pommel = new THREE.Mesh(this.geoRelicCrystal, trimMat);
+      pommel.position.y = -0.55;
+      pommel.scale.setScalar(0.32);
+      sword.add(blade, tip, guard, grip, pommel);
+      g.add(sword);
+    } else if (shape === 'helmet') {
+      // Sculpted Crested Knight Greathelm / Crown
+      const helm = new THREE.Group();
+      helm.position.y = 0.48;
+      const dome = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.26, 0.30, 0.34, 12)), metalMat);
+      const cap = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.265, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), metalMat);
+      cap.position.y = 0.16;
+      const crest = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.07, 0.24, 0.52)), trimMat);
+      crest.position.set(0, 0.32, -0.02);
+      const visor = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.36, 0.09, 0.14)), gemMat);
+      visor.position.set(0, 0.04, 0.25);
+      const hornL = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.32, 6)), trimMat);
+      hornL.position.set(0.28, 0.26, 0);
+      hornL.rotation.z = -0.62;
+      const hornR = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.32, 6)), trimMat);
+      hornR.position.set(-0.28, 0.26, 0);
+      hornR.rotation.z = 0.62;
+      helm.add(dome, cap, crest, visor, hornL, hornR);
+      g.add(helm);
+    } else if (shape === 'armor') {
+      // Sculpted Gothic Plate Cuirass + Pauldrons + Glowing Chest Gem
+      const armor = new THREE.Group();
+      armor.position.y = 0.54;
+      const torso = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.34, 0.23, 0.58, 12)), metalMat);
+      torso.scale.set(1.15, 1, 0.72);
+      const shL = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), trimMat);
+      shL.position.set(0.38, 0.22, 0);
+      const shR = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.18, 10, 8)), trimMat);
+      shR.position.set(-0.38, 0.22, 0);
+      const belt = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.56, 0.10, 0.38)), trimMat);
+      belt.position.y = -0.22;
+      const core = new THREE.Mesh(this.geoRelicCrystal, gemMat);
+      core.position.set(0, 0.08, 0.25);
+      core.scale.set(0.45, 0.62, 0.32);
+      armor.add(torso, shL, shR, belt, core);
+      g.add(armor);
+    } else if (shape === 'boots') {
+      // Pair of Sculpted Armored Greave Boots
+      const pair = new THREE.Group();
+      pair.position.y = 0.36;
+      for (const side of [-1, 1]) {
+        const boot = new THREE.Group();
+        boot.position.set(side * 0.18, 0, side * 0.05);
+        boot.rotation.y = side * 0.22;
+        const shin = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.095, 0.42, 10)), metalMat);
+        shin.position.y = 0.12;
+        const cuff = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.115, 0.028, 6, 12)), trimMat);
+        cuff.rotation.x = Math.PI * 0.5;
+        cuff.position.y = 0.30;
+        const foot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.17, 0.13, 0.34)), gemMat);
+        foot.position.set(0, -0.10, 0.09);
+        boot.add(shin, cuff, foot);
+        pair.add(boot);
+      }
+      g.add(pair);
+    } else if (shape === 'gloves') {
+      // Sculpted Armored War Gauntlets
+      const pair = new THREE.Group();
+      pair.position.y = 0.48;
+      for (const side of [-1, 1]) {
+        const ga = new THREE.Group();
+        ga.position.set(side * 0.18, 0, 0);
+        ga.rotation.set(0.32, side * 0.24, side * -0.18);
+        const cuff = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.13, 0.10, 0.32, 10)), metalMat);
+        const fist = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(0.13, 0)), trimMat);
+        fist.position.y = 0.20;
+        const knuckle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.20, 0.07, 0.08)), gemMat);
+        knuckle.position.set(0, 0.22, 0.10);
+        ga.add(cuff, fist, knuckle);
+        pair.add(ga);
+      }
+      g.add(pair);
+    } else if (shape === 'ring') {
+      // Gleaming Gilded Signet Ring with Faceted Gemstone Setting
+      const ring = new THREE.Group();
+      ring.position.y = 0.52;
+      ring.rotation.set(0.32, 0, 0.22);
+      const band = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.24, 0.052, 10, 22)), trimMat);
+      const bezel = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.11, 0.09, 0.08, 6)), trimMat);
+      bezel.position.y = 0.26;
+      const stone = new THREE.Mesh(this.geoRelicCrystal, gemMat);
+      stone.position.y = 0.36;
+      stone.scale.set(0.55, 0.65, 0.55);
+      ring.add(band, bezel, stone);
+      g.add(ring);
+    } else if (shape === 'amulet') {
+      // Ornate Medallion Pendant on Gold Chain Loop
+      const am = new THREE.Group();
+      am.position.y = 0.54;
+      const chain = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.25, 0.022, 8, 22)), trimMat);
+      chain.position.y = 0.14;
+      const frame = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.20, 0.20, 0.06, 8)), trimMat);
+      frame.rotation.x = Math.PI * 0.5;
+      frame.position.y = -0.14;
+      const stone = new THREE.Mesh(this.geoRelicCrystal, gemMat);
+      stone.position.y = -0.14;
+      stone.scale.set(0.56, 0.72, 0.36);
+      am.add(chain, frame, stone);
+      g.add(am);
+    } else {
+      // Multi-Faceted Hexagonal Rune Crystal Cluster + Orbiting Metallic Ring (gem)
+      const mainCrystal = new THREE.Mesh(
+        this.trackGeo(
+          new THREE.LatheGeometry(
+            [
+              new THREE.Vector2(0.01, -0.34),
+              new THREE.Vector2(0.20, -0.16),
+              new THREE.Vector2(0.20, 0.18),
+              new THREE.Vector2(0.01, 0.42),
+            ],
+            6,
+          ),
+        ),
+        gemMat,
+      );
+      mainCrystal.position.y = 0.56;
+      const shardL = new THREE.Mesh(this.geoRelicCrystal, gemMat);
+      shardL.position.set(0.22, 0.42, 0.06);
+      shardL.rotation.z = -0.45;
+      shardL.scale.set(0.45, 0.88, 0.45);
+      const shardR = new THREE.Mesh(this.geoRelicCrystal, gemMat);
+      shardR.position.set(-0.20, 0.40, -0.05);
+      shardR.rotation.z = 0.42;
+      shardR.scale.set(0.42, 0.78, 0.42);
+      const ring = new THREE.Mesh(this.geoRelicRing, trimMat);
+      ring.position.y = 0.56;
+      ring.rotation.x = Math.PI * 0.34;
+      g.add(mainCrystal, shardL, shardR, ring);
+    }
+
+    // Add ornate base aura ring for Epic / Legendary / Set items
+    if (kind === 'epic' || kind === 'legendary' || kind === 'set') {
+      const halo = new THREE.Mesh(this.geoRelicRing, trimMat);
+      halo.position.y = 0.52;
+      halo.rotation.x = Math.PI * 0.42;
+      halo.scale.setScalar(1.18);
+      g.add(halo);
+    }
+
+    return g;
+  }
+
+  private acquireLootVisual(kind: LootVisualKind, shape: LootPropShape): LootVisual {
+    const poolKey = `${kind}:${shape}`;
+    const pool = this.lootPools.get(poolKey);
     if (pool && pool.length > 0) {
       const reused = pool.pop()!;
       reused.root.visible = true;
@@ -1173,14 +1365,17 @@ export class Vfx3DSystem {
     root.add(propGroup);
 
     if (kind === 'gold') {
-      // Stacked 3D gleaming gold coin pile + warm floor glint
+      // Rich 9-coin stepped 3D gleaming gold coin pile + warm floor glint
       const offsets: Array<[number, number, number, number]> = [
-        [-0.14, 0.025, 0.06, 0.1],
-        [0.13, 0.025, 0.08, -0.2],
-        [0.0, 0.025, -0.1, 0.05],
-        [-0.08, 0.068, 0.02, 0.3],
-        [0.08, 0.068, -0.02, -0.15],
-        [0.0, 0.11, 0.01, 0.25],
+        [-0.17, 0.025, 0.08, 0.1],
+        [0.16, 0.025, 0.10, -0.2],
+        [0.02, 0.025, -0.14, 0.05],
+        [-0.12, 0.025, -0.12, 0.2],
+        [0.14, 0.025, -0.08, -0.1],
+        [-0.08, 0.068, 0.03, 0.3],
+        [0.09, 0.068, -0.02, -0.15],
+        [0.0, 0.112, 0.02, 0.25],
+        [0.02, 0.154, 0.0, -0.12],
       ];
       for (const [cx, cy, cz, rz] of offsets) {
         const coin = new THREE.Mesh(this.geoCoin, this.matGoldCoin);
@@ -1190,11 +1385,11 @@ export class Vfx3DSystem {
       }
       const glint = new THREE.Mesh(this.geoUnitPlane, this.matGoldGlint);
       glint.position.y = 0.035;
-      glint.scale.setScalar(1.35);
+      glint.scale.setScalar(1.45);
       root.add(glint);
 
       this.root.add(root);
-      return { kind, root, propGroup, seed: 0 };
+      return { kind, shape, poolKey, root, propGroup, seed: 0 };
     }
 
     if (kind === 'hp_potion' || kind === 'mp_potion') {
@@ -1204,63 +1399,38 @@ export class Vfx3DSystem {
 
       const core = new THREE.Mesh(this.geoFlaskCore, liquidMat);
       core.position.y = 0.25;
-      core.scale.set(1, 0.92, 1);
+      core.scale.set(1.06, 0.94, 1.06);
 
       const glass = new THREE.Mesh(this.geoFlaskBulb, this.matGlass);
       glass.position.y = 0.26;
-      glass.scale.set(1, 0.96, 1);
+      glass.scale.set(1.08, 0.98, 1.08);
 
       const neck = new THREE.Mesh(this.geoFlaskNeck, this.matGlass);
-      neck.position.y = 0.48;
+      neck.position.y = 0.49;
+
+      const collar = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.10, 0.022, 6, 12)), this.matChestTrimGold);
+      collar.rotation.x = Math.PI * 0.5;
+      collar.position.y = 0.44;
 
       const cork = new THREE.Mesh(this.geoFlaskCork, this.matCork);
-      cork.position.y = 0.58;
+      cork.position.y = 0.60;
 
-      propGroup.add(core, glass, neck, cork);
+      propGroup.add(core, glass, neck, collar, cork);
 
       const floorGlow = new THREE.Mesh(this.geoUnitPlane, glowMat);
       floorGlow.position.y = 0.035;
-      floorGlow.scale.setScalar(1.5);
+      floorGlow.scale.setScalar(1.55);
       root.add(floorGlow);
 
       this.root.add(root);
-      return { kind, root, propGroup, seed: 0 };
+      return { kind, shape, poolKey, root, propGroup, seed: 0 };
     }
 
-    // Equipment: floating glowing relic chest/crystal + layered Diablo volumetric pillar
+    // Equipment / Rune Gem: true sculpted 3D item prop + layered Diablo volumetric pillar
     const mats = this.lootRarityMats[kind];
-
-    // Relic chest / crystal centerpiece
-    const isHigh = kind === 'epic' || kind === 'legendary' || kind === 'set';
     const isTop = kind === 'legendary' || kind === 'set';
 
-    if (isHigh) {
-      // Ornate gilded relic chest + hovering glowing crystal crown
-      const chest = new THREE.Mesh(this.geoRelicBox, this.matChestDark);
-      chest.position.y = 0.22;
-      const trim = new THREE.Mesh(
-        this.geoRelicBox,
-        kind === 'set' ? this.matChestTrimSet : this.matChestTrimGold,
-      );
-      trim.position.y = 0.22;
-      trim.scale.set(1.06, 0.26, 1.06);
-
-      const crystal = new THREE.Mesh(this.geoRelicCrystal, mats.crystal);
-      crystal.position.y = 0.72;
-      crystal.scale.set(0.82, 1.28, 0.82);
-
-      const haloRing = new THREE.Mesh(this.geoRelicRing, mats.crystal);
-      haloRing.position.y = 0.72;
-      haloRing.rotation.x = Math.PI * 0.35;
-
-      propGroup.add(chest, trim, crystal, haloRing);
-    } else {
-      // Floating faceted glowing relic shard
-      const crystal = new THREE.Mesh(this.geoRelicCrystal, mats.crystal);
-      crystal.position.y = 0.46;
-      crystal.scale.set(0.88, 1.25, 0.88);
-      propGroup.add(crystal);
-    }
+    propGroup.add(this.buildSculptedEquipmentProp(shape, kind, mats.crystal));
 
     // Ground floor aura glow (compact so neighboring drops stay distinct)
     const floorGlow = new THREE.Mesh(this.geoUnitPlane, mats.floorGlow);
@@ -1352,6 +1522,8 @@ export class Vfx3DSystem {
     this.root.add(root);
     return {
       kind,
+      shape,
+      poolKey,
       root,
       propGroup,
       pillarGroup,
@@ -1365,10 +1537,10 @@ export class Vfx3DSystem {
 
   private releaseLootVisual(vis: LootVisual): void {
     vis.root.visible = false;
-    let pool = this.lootPools.get(vis.kind);
+    let pool = this.lootPools.get(vis.poolKey);
     if (!pool) {
       pool = [];
-      this.lootPools.set(vis.kind, pool);
+      this.lootPools.set(vis.poolKey, pool);
     }
     pool.push(vis);
   }
@@ -1379,11 +1551,13 @@ export class Vfx3DSystem {
     for (const loot of loots) {
       this.seenIds.add(loot.id);
       const wantKind = this.getLootVisualKind(loot);
+      const wantShape = this.getLootPropShape(loot);
+      const wantPoolKey = `${wantKind}:${wantShape}`;
       let vis = this.activeLoots.get(loot.id);
 
-      if (!vis || vis.kind !== wantKind) {
+      if (!vis || vis.poolKey !== wantPoolKey) {
         if (vis) this.releaseLootVisual(vis);
-        vis = this.acquireLootVisual(wantKind);
+        vis = this.acquireLootVisual(wantKind, wantShape);
         vis.seed = hashString(loot.id) * 0.017;
         this.activeLoots.set(loot.id, vis);
       }
