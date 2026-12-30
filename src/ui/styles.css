@@ -6925,3 +6925,108 @@ body.touch-mode-active .world-chat-dock {
     transform-origin: top right;
   }
 }
+
+/* ============================================================================
+ * V10 BESPOKE DARK-FANTASY SVG PORTRAITS, SKILL ICONS & EQUIPMENT ART
+ * ============================================================================ */
+.hero-emblem {
+  overflow: visible;
+  padding: 0;
+}
+
+.hero-emblem [data-el="hero-glyph"] {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.portrait-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 50%;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.75));
+}
+
+.class-seal {
+  overflow: hidden;
+  padding: 0;
+}
+
+.char-slot-glyph {
+  overflow: hidden;
+  padding: 0;
+}
+
+.skill-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 2px;
+}
+
+.skill-svg {
+  width: 32px;
+  height: 32px;
+  display: block;
+}
+
+.class-skill-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+}
+
+.class-skill-glyph .skill-svg {
+  width: 26px;
+  height: 26px;
+}
+
+.skilltree-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.skilltree-glyph .skill-svg,
+.skilltree-glyph .equip-svg {
+  width: 28px;
+  height: 28px;
+}
+
+.inspect-skill-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inspect-skill-glyph .skill-svg,
+.inspect-skill-glyph .equip-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.item-glyph-box .equip-svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+.bag-cell-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bag-cell-glyph .equip-svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+

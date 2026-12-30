@@ -1815,10 +1815,139 @@ export class Environment3D {
     this.buildTownGatehouse(1280, 750, 19.0, true);
     this.buildTownGatehouse(790, 1280, 19.0, false);
 
-    // 4. Three Iconic Medieval Town Buildings behind the 3 Sanctuary NPCs
+    // 4. Five Iconic Medieval Town Landmarks framing Sanctuary Plaza (V10 Gothic Timber-Framed Architecture!)
     this.buildBlacksmithForgeHouse(395, 470);
     this.buildApothecaryTower(1125, 470);
     this.buildSanctuaryChapel(760, 315);
+    this.buildAdventurerTavern(410, 1065);
+    this.buildSanctuaryFishingPier(1115, 1075);
+  }
+
+  /** Build a genuine pitched medieval gable roof with overhanging eaves, timber bargeboards & ridge beam. */
+  private createGableRoof(
+    width: number,
+    length: number,
+    ridgeH: number,
+    roofMat: THREE.Material,
+  ): THREE.Group {
+    const roofGrp = new THREE.Group();
+    const halfW = width * 0.5;
+    const shape = new THREE.Shape();
+    shape.moveTo(-halfW, 0);
+    shape.lineTo(0, ridgeH);
+    shape.lineTo(halfW, 0);
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: length,
+      bevelEnabled: false,
+      steps: 1,
+    });
+    geo.translate(0, 0, -length * 0.5);
+    const prism = new THREE.Mesh(geo, roofMat);
+    prism.castShadow = true;
+    prism.receiveShadow = true;
+    roofGrp.add(prism);
+
+    // Dark timber ridge cap beam running along peak
+    const ridgeBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.28, length + 0.36),
+      this.sharedMats.timberDark,
+    );
+    ridgeBeam.position.set(0, ridgeH + 0.04, 0);
+    roofGrp.add(ridgeBeam);
+
+    // Front & back slanted timber bargeboard trim rafters
+    const slopeLen = Math.hypot(halfW, ridgeH) + 0.25;
+    const slopeAngle = Math.atan2(ridgeH, halfW);
+    for (const endZ of [-length * 0.5 - 0.06, length * 0.5 + 0.06]) {
+      for (const side of [-1, 1]) {
+        const rafter = new THREE.Mesh(
+          new THREE.BoxGeometry(slopeLen, 0.18, 0.22),
+          this.sharedMats.timberDark,
+        );
+        rafter.position.set(side * halfW * 0.5, ridgeH * 0.5 + 0.04, endZ);
+        rafter.rotation.z = -side * slopeAngle;
+        roofGrp.add(rafter);
+      }
+    }
+
+    return roofGrp;
+  }
+
+  /** Recessed medieval mullioned leaded-glass window with stone sill & dark timber surround. */
+  private createGothicWindow(
+    w: number,
+    h: number,
+    glowMat: THREE.Material,
+  ): THREE.Group {
+    const winGrp = new THREE.Group();
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.24, h + 0.24, 0.16),
+      this.sharedMats.timberDark,
+    );
+    winGrp.add(frame);
+
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.20), glowMat);
+    winGrp.add(glass);
+
+    // Cross mullions (+ lattice)
+    const vBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, h + 0.04, 0.24),
+      this.sharedMats.timberDark,
+    );
+    const hBar = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.04, 0.08, 0.24),
+      this.sharedMats.timberDark,
+    );
+    winGrp.add(vBar, hBar);
+
+    // Protruding carved stone sill
+    const sill = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.36, 0.16, 0.32),
+      this.sharedMats.stoneSanctuary,
+    );
+    sill.position.set(0, -h * 0.5 - 0.12, 0.08);
+    winGrp.add(sill);
+
+    return winGrp;
+  }
+
+  /** Hanging wrought-iron medieval wall lantern with warm glowing glass lantern core. */
+  private createWallLantern(glowMat: THREE.Material): THREE.Group {
+    const grp = new THREE.Group();
+    const arm = new THREE.Mesh(
+      new THREE.BoxGeometry(0.09, 0.09, 0.95),
+      this.sharedMats.forgedIron,
+    );
+    arm.position.set(0, 0.32, 0.45);
+    grp.add(arm);
+
+    const chain = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 0.32, 5),
+      this.sharedMats.forgedIron,
+    );
+    chain.position.set(0, 0.16, 0.85);
+    grp.add(chain);
+
+    const hood = new THREE.Mesh(
+      new THREE.ConeGeometry(0.22, 0.18, 6),
+      this.sharedMats.forgedIron,
+    );
+    hood.position.set(0, 0.02, 0.85);
+    grp.add(hood);
+
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.30, 6), glowMat);
+    core.position.set(0, -0.20, 0.85);
+    grp.add(core);
+
+    const base = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.12, 0.08, 6),
+      this.sharedMats.forgedIron,
+    );
+    base.position.set(0, -0.37, 0.85);
+    grp.add(base);
+    return grp;
   }
 
   private createGothicWatchtower(
@@ -2003,127 +2132,202 @@ export class Environment3D {
     g.position.set(wx, 0, wz);
     g.rotation.y = 0.62; // Angled welcomingly toward Blacksmith NPC at (560, 620)
 
-    // Heavy stone base foundation
+    // 1. Heavy ashlar stone ground story (6.2m x 4.6m)
     const base = new THREE.Mesh(
-      new THREE.BoxGeometry(5.8, 1.15, 4.4),
+      new THREE.BoxGeometry(6.2, 2.05, 4.6),
       this.sharedMats.stoneSanctuary,
     );
-    base.position.y = 0.575;
+    base.position.y = 1.025;
     base.castShadow = true;
     base.receiveShadow = true;
     g.add(base);
 
-    // Half-timbered upper cottage walls
-    const walls = new THREE.Mesh(
-      new THREE.BoxGeometry(5.4, 2.35, 4.05),
+    // 2. Protruding medieval half-timbered 2nd-story jetty overhang
+    const upper = new THREE.Mesh(
+      new THREE.BoxGeometry(6.65, 2.15, 5.05),
       this.sharedMats.townPlaster,
     );
-    walls.position.y = 2.28;
-    walls.castShadow = true;
-    walls.receiveShadow = true;
-    g.add(walls);
+    upper.position.y = 3.12;
+    upper.castShadow = true;
+    upper.receiveShadow = true;
+    g.add(upper);
 
-    // Timber frame corner beams & cross-braces
-    const postGeo = new THREE.BoxGeometry(0.24, 2.45, 0.24);
-    for (const sx of [-2.68, 0, 2.68]) {
-      for (const sz of [-2.0, 2.0]) {
+    // Exposed Tudor timber posts, horizontal sill/eave beams & diagonal X-braces
+    const postGeo = new THREE.BoxGeometry(0.24, 2.25, 0.24);
+    for (const sx of [-3.3, -1.1, 1.1, 3.3]) {
+      for (const sz of [-2.52, 2.52]) {
         const post = new THREE.Mesh(postGeo, this.sharedMats.timberDark);
-        post.position.set(sx, 2.28, sz);
+        post.position.set(sx, 3.12, sz);
         g.add(post);
       }
     }
-    const horizontalBeam = new THREE.Mesh(
-      new THREE.BoxGeometry(5.65, 0.24, 4.25),
-      this.sharedMats.timberDark,
-    );
-    horizontalBeam.position.y = 3.42;
-    g.add(horizontalBeam);
+    for (const by of [2.08, 4.18]) {
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(6.88, 0.24, 5.26),
+        this.sharedMats.timberDark,
+      );
+      beam.position.y = by;
+      g.add(beam);
+    }
+    for (const sx of [-2.2, 2.2]) {
+      const brace = new THREE.Mesh(
+        new THREE.BoxGeometry(2.35, 0.16, 0.18),
+        this.sharedMats.timberDark,
+      );
+      brace.position.set(sx, 3.12, 2.54);
+      brace.rotation.z = sx < 0 ? 0.72 : -0.72;
+      g.add(brace);
+    }
 
-    // Steep pitched dark-slate gable roof (4-sided rotated prism cone)
-    const roof = new THREE.Mesh(
-      new THREE.ConeGeometry(4.45, 2.65, 4),
-      this.sharedMats.roofSlate,
-    );
-    roof.position.y = 4.78;
-    roof.rotation.y = Math.PI * 0.25;
-    roof.scale.set(1.06, 1.0, 0.82);
-    roof.castShadow = true;
-    roof.receiveShadow = true;
+    // 3. Genuine steep pitched medieval slate gable roof + front dormer gable!
+    const roof = this.createGableRoof(6.1, 7.6, 2.85, this.sharedMats.roofSlate);
+    roof.position.set(0, 4.22, 0);
+    roof.rotation.y = Math.PI * 0.5;
     g.add(roof);
 
-    // Tall stone forge chimney with glowing molten ember cap
+    const dormerRoof = this.createGableRoof(2.05, 1.9, 1.15, this.sharedMats.roofSlate);
+    dormerRoof.position.set(1.15, 5.15, 1.95);
+    g.add(dormerRoof);
+
+    const dormerBox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.65, 1.15, 1.45),
+      this.sharedMats.townPlaster,
+    );
+    dormerBox.position.set(1.15, 4.65, 1.9);
+    g.add(dormerBox);
+
+    const dormerWin = this.createGothicWindow(0.85, 0.78, this.sharedMats.windowWarmGlow);
+    dormerWin.position.set(1.15, 4.68, 2.66);
+    g.add(dormerWin);
+
+    // 4. Tapered stone forge chimney stack with iron flue & glowing embers
     const chimney = new THREE.Mesh(
-      new THREE.BoxGeometry(1.15, 6.2, 1.15),
+      new THREE.BoxGeometry(1.38, 7.4, 1.38),
       this.sharedMats.stoneSanctuary,
     );
-    chimney.position.set(-2.35, 3.1, -0.8);
+    chimney.position.set(-2.95, 3.7, -0.65);
     chimney.castShadow = true;
     g.add(chimney);
 
+    const chimneyCap = new THREE.Mesh(
+      new THREE.BoxGeometry(1.68, 0.28, 1.68),
+      this.sharedMats.stoneSanctuary,
+    );
+    chimneyCap.position.set(-2.95, 7.45, -0.65);
+    g.add(chimneyCap);
+
     const chimneyGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.82, 0.35, 0.82),
+      new THREE.BoxGeometry(0.95, 0.25, 0.95),
       this.sharedMats.coalsHot,
     );
-    chimneyGlow.position.set(-2.35, 6.25, -0.8);
+    chimneyGlow.position.set(-2.95, 7.56, -0.65);
     g.add(chimneyGlow);
 
-    // Blazing warm forge doorway & glowing furnace windows on front (+Z)
-    const forgeArch = new THREE.Mesh(
-      new THREE.BoxGeometry(1.55, 2.05, 0.25),
-      this.sharedMats.windowWarmGlow,
+    // 5. Recessed forge furnace arch + mullioned glowing upper windows + iron wall lantern
+    const furnaceFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 2.15, 0.48),
+      this.sharedMats.stoneSanctuary,
     );
-    forgeArch.position.set(-0.85, 1.12, 2.04);
-    g.add(forgeArch);
+    furnaceFrame.position.set(-1.25, 1.08, 2.38);
+    g.add(furnaceFrame);
 
-    const upperWindow = new THREE.Mesh(
-      new THREE.BoxGeometry(1.05, 0.95, 0.22),
-      this.sharedMats.windowWarmGlow,
+    const furnaceGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(1.42, 1.48, 0.56),
+      this.sharedMats.coalsHot,
     );
-    upperWindow.position.set(1.25, 2.35, 2.04);
-    g.add(upperWindow);
+    furnaceGlow.position.set(-1.25, 0.92, 2.40);
+    g.add(furnaceGlow);
 
-    // Open side timber forge awning + anvil + hanging broadsword sign
-    const awning = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.16, 1.85),
+    const frontWin = this.createGothicWindow(1.15, 1.05, this.sharedMats.windowWarmGlow);
+    frontWin.position.set(1.45, 3.12, 2.58);
+    g.add(frontWin);
+
+    const sideWin = this.createGothicWindow(1.05, 0.95, this.sharedMats.windowWarmGlow);
+    sideWin.position.set(3.36, 3.12, 0.1);
+    sideWin.rotation.y = Math.PI * 0.5;
+    g.add(sideWin);
+
+    const wallLantern = this.createWallLantern(this.sharedMats.mineLanternGlow);
+    wallLantern.position.set(2.45, 2.55, 2.48);
+    g.add(wallLantern);
+
+    // 6. Open Timber Smithy Porch with Anvil, Quench Barrel & Real 3D Forged Weapons Rack!
+    const porchRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.18, 2.45),
       this.sharedMats.roofSlate,
     );
-    awning.position.set(-0.85, 2.55, 2.75);
-    awning.rotation.x = 0.28;
-    awning.castShadow = true;
-    g.add(awning);
+    porchRoof.position.set(-0.75, 2.65, 3.45);
+    porchRoof.rotation.x = 0.24;
+    porchRoof.castShadow = true;
+    g.add(porchRoof);
 
-    const signArm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.12, 1.25),
-      this.sharedMats.forgedIron,
-    );
-    signArm.position.set(1.75, 2.95, 2.55);
-    g.add(signArm);
+    for (const px of [-2.7, 1.2]) {
+      const porchPost = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 2.55, 0.24),
+        this.sharedMats.timberDark,
+      );
+      porchPost.position.set(px, 1.25, 4.45);
+      porchPost.castShadow = true;
+      g.add(porchPost);
+    }
 
-    const swordSign = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 1.1, 0.36),
-      this.sharedMats.brassTrim,
+    // Oak stump + horned iron anvil
+    const stump = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.52, 0.65, 8),
+      this.sharedMats.barkDark,
     );
-    swordSign.position.set(1.75, 2.35, 2.95);
-    g.add(swordSign);
+    stump.position.set(-0.95, 0.32, 3.65);
+    g.add(stump);
 
     const anvil = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.65, 0.52),
+      new THREE.BoxGeometry(1.02, 0.42, 0.48),
       this.sharedMats.forgedIron,
     );
-    anvil.position.set(-0.75, 0.45, 2.95);
+    anvil.position.set(-0.95, 0.84, 3.65);
     anvil.castShadow = true;
     g.add(anvil);
+
+    // Quench water barrel
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.38, 0.88, 10),
+      this.sharedMats.timberDark,
+    );
+    barrel.position.set(0.55, 0.44, 3.65);
+    barrel.castShadow = true;
+    g.add(barrel);
+
+    // Authentic 3D weapon & armor display stand beside the forge!
+    const displayHolder = new THREE.Group();
+    displayHolder.position.set(2.35, 0, 3.25);
+    mountGltfIntoGroup('item_armor', displayHolder, {
+      targetHeight: 1.55,
+      albedoScale: 0.65,
+      metalnessFloor: 0.72,
+      cloneMaterials: false,
+    });
+    g.add(displayHolder);
+
+    const swordSignHolder = new THREE.Group();
+    swordSignHolder.position.set(1.55, 1.15, 4.35);
+    swordSignHolder.rotation.z = -0.35;
+    mountGltfIntoGroup('item_weapon_sword', swordSignHolder, {
+      targetHeight: 1.45,
+      albedoScale: 0.75,
+      metalnessFloor: 0.82,
+      cloneMaterials: false,
+    });
+    g.add(swordSignHolder);
 
     this.landmarkGlowLights.push({
       x: wx + 1.2,
       y: 2.6,
       z: wz + 1.8,
       color: 0xff8c2a,
-      intensity: 11.5,
-      distance: 16,
+      intensity: 12.5,
+      distance: 18,
       phase: 1.2,
     });
-    this.registerLandmark(g, wx, wz, 60);
+    this.registerLandmark(g, wx, wz, 64);
   }
 
   private buildApothecaryTower(xLogic: number, yLogic: number): void {
@@ -2133,112 +2337,143 @@ export class Environment3D {
     g.position.set(wx, 0, wz);
     g.rotation.y = -0.62; // Facing Merchant/Apothecary NPC at (960, 620)
 
-    // Cylindrical carved stone alchemy tower
+    // 1. Octagonal carved stone alchemy tower with projecting timber balcony gallery
     const towerBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.15, 2.45, 1.35, 10),
+      new THREE.CylinderGeometry(2.25, 2.6, 1.65, 8),
       this.sharedMats.stoneSanctuary,
     );
-    towerBase.position.y = 0.68;
+    towerBase.position.y = 0.82;
     towerBase.castShadow = true;
     towerBase.receiveShadow = true;
     g.add(towerBase);
 
     const towerShaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.9, 2.1, 4.6, 10),
+      new THREE.CylinderGeometry(2.05, 2.22, 4.85, 8),
       this.sharedMats.townPlaster,
     );
-    towerShaft.position.y = 3.55;
+    towerShaft.position.y = 3.95;
     towerShaft.castShadow = true;
     towerShaft.receiveShadow = true;
     g.add(towerShaft);
 
-    // Decorative timber ring band around tower waist
-    const ringBand = new THREE.Mesh(
-      new THREE.TorusGeometry(2.02, 0.14, 6, 12),
-      this.sharedMats.timberDark,
-    );
-    ringBand.rotation.x = Math.PI * 0.5;
-    ringBand.position.y = 3.45;
-    g.add(ringBand);
+    // 8 vertical timber corner pilasters + decorative ring cornices
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const pilaster = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 4.95, 0.18),
+        this.sharedMats.timberDark,
+      );
+      pilaster.position.set(Math.cos(a) * 2.12, 3.95, Math.sin(a) * 2.12);
+      pilaster.rotation.y = -a;
+      g.add(pilaster);
+    }
+    for (const ry of [1.65, 4.0, 6.25]) {
+      const ringBand = new THREE.Mesh(
+        new THREE.TorusGeometry(2.18, 0.14, 6, 8),
+        this.sharedMats.timberDark,
+      );
+      ringBand.rotation.x = Math.PI * 0.5;
+      ringBand.position.y = ry;
+      g.add(ringBand);
+    }
 
-    // Tall conical deep-sapphire shingled roof spire + golden star finial
+    // Steep conical deep-sapphire shingled spire + twin Gothic dormer gables + brass astrolabe finial
     const spire = new THREE.Mesh(
-      new THREE.ConeGeometry(2.55, 3.85, 10),
+      new THREE.ConeGeometry(2.85, 4.35, 8),
       this.sharedMats.roofSapphire,
     );
-    spire.position.y = 7.65;
+    spire.position.y = 8.45;
     spire.castShadow = true;
     g.add(spire);
 
-    const finial = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.42, 0),
+    const towerDormer = this.createGableRoof(1.35, 1.5, 0.88, this.sharedMats.roofSapphire);
+    towerDormer.position.set(0, 7.65, 1.65);
+    g.add(towerDormer);
+
+    const astrolabe = new THREE.Mesh(
+      new THREE.TorusGeometry(0.45, 0.06, 6, 16),
       this.sharedMats.brassTrim,
     );
-    finial.position.y = 9.75;
-    finial.scale.set(0.8, 1.45, 0.8);
+    astrolabe.position.y = 10.95;
+    g.add(astrolabe);
+
+    const finial = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32, 0),
+      this.sharedMats.brassTrim,
+    );
+    finial.position.y = 10.95;
+    finial.scale.set(0.85, 1.4, 0.85);
     g.add(finial);
 
-    // Attached half-timbered potion shop side cottage
-    const wing = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 2.75, 2.8),
+    // 2. Attached Half-Timbered Apothecary Shop Wing with Genuine Pitched Gable Roof!
+    const wingStone = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 1.35, 3.4),
+      this.sharedMats.stoneSanctuary,
+    );
+    wingStone.position.set(2.85, 0.68, -0.25);
+    wingStone.castShadow = true;
+    wingStone.receiveShadow = true;
+    g.add(wingStone);
+
+    const wingWalls = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 2.05, 3.6),
       this.sharedMats.townPlaster,
     );
-    wing.position.set(2.35, 1.45, -0.35);
-    wing.castShadow = true;
-    wing.receiveShadow = true;
-    g.add(wing);
+    wingWalls.position.set(2.85, 2.35, -0.25);
+    wingWalls.castShadow = true;
+    wingWalls.receiveShadow = true;
+    g.add(wingWalls);
 
-    const wingRoof = new THREE.Mesh(
-      new THREE.ConeGeometry(2.55, 1.85, 4),
-      this.sharedMats.roofSapphire,
-    );
-    wingRoof.position.set(2.35, 3.7, -0.35);
-    wingRoof.rotation.y = Math.PI * 0.25;
-    wingRoof.castShadow = true;
+    const wingRoof = this.createGableRoof(4.2, 5.1, 2.15, this.sharedMats.roofSapphire);
+    wingRoof.position.set(2.85, 3.38, -0.25);
+    wingRoof.rotation.y = Math.PI * 0.5;
     g.add(wingRoof);
 
-    // Glowing cyan stained-glass alchemy windows
-    for (const wy of [2.1, 4.35]) {
-      const win = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, 1.25, 0.22),
-        this.sharedMats.windowCyanGlow,
-      );
-      win.position.set(0, wy, 1.98);
+    // 3. Recessed mullioned cyan alchemy windows + hanging lantern
+    for (const wy of [2.55, 4.95]) {
+      const win = this.createGothicWindow(0.85, 1.15, this.sharedMats.windowCyanGlow);
+      win.position.set(0, wy, 2.14);
       g.add(win);
     }
-    const wingWin = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.95, 0.22),
-      this.sharedMats.windowCyanGlow,
-    );
-    wingWin.position.set(2.35, 1.75, 1.05);
+    const wingWin = this.createGothicWindow(1.15, 0.95, this.sharedMats.windowCyanGlow);
+    wingWin.position.set(2.95, 2.35, 1.58);
     g.add(wingWin);
 
-    // Hanging arcane blue lantern on wrought-iron bracket
-    const bracket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.1, 1.35),
-      this.sharedMats.forgedIron,
-    );
-    bracket.position.set(-1.35, 3.1, 2.05);
-    g.add(bracket);
-
-    const lantern = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.32, 0),
-      this.sharedMats.windowCyanGlow,
-    );
-    lantern.position.set(-1.35, 2.6, 2.62);
-    lantern.scale.set(0.85, 1.35, 0.85);
+    const lantern = this.createWallLantern(this.sharedMats.windowCyanGlow);
+    lantern.position.set(-1.35, 3.15, 1.95);
     g.add(lantern);
+
+    // 4. Outdoor Herb Drying & Potion Table with Real 3D Potions!
+    const table = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 0.82, 0.95),
+      this.sharedMats.timberDark,
+    );
+    table.position.set(2.75, 0.41, 2.45);
+    table.castShadow = true;
+    g.add(table);
+
+    for (const px of [2.2, 2.75, 3.3]) {
+      const pHolder = new THREE.Group();
+      pHolder.position.set(px, 0.82, 2.45);
+      mountGltfIntoGroup('item_potion', pHolder, {
+        targetHeight: 0.52,
+        emissiveColor: px > 2.7 ? 0x1e88ff : 0x32d880,
+        emissiveIntensity: 0.35,
+        cloneMaterials: false,
+      });
+      g.add(pHolder);
+    }
 
     this.landmarkGlowLights.push({
       x: wx - 1.2,
       y: 2.8,
       z: wz + 1.8,
       color: 0x45dcff,
-      intensity: 11.0,
-      distance: 16,
+      intensity: 12.0,
+      distance: 18,
       phase: 3.1,
     });
-    this.registerLandmark(g, wx, wz, 60);
+    this.registerLandmark(g, wx, wz, 64);
   }
 
   private buildSanctuaryChapel(xLogic: number, yLogic: number): void {
@@ -2247,112 +2482,400 @@ export class Environment3D {
     const g = new THREE.Group();
     g.position.set(wx, 0, wz);
 
-    // Stepped stone cathedral terrace
+    // 1. Stepped stone cathedral terrace
     const terrace = new THREE.Mesh(
-      new THREE.BoxGeometry(9.6, 0.55, 5.4),
+      new THREE.BoxGeometry(11.4, 0.62, 6.4),
       this.sharedMats.stoneSanctuary,
     );
-    terrace.position.y = 0.275;
+    terrace.position.y = 0.31;
     terrace.receiveShadow = true;
     g.add(terrace);
 
-    // Grand Gothic cathedral nave body
+    // 2. Grand Gothic cathedral nave body with flying buttresses
     const nave = new THREE.Mesh(
-      new THREE.BoxGeometry(8.2, 5.4, 4.4),
+      new THREE.BoxGeometry(9.4, 5.8, 5.0),
       this.sharedMats.stoneSanctuary,
     );
-    nave.position.y = 3.15;
+    nave.position.y = 3.45;
     nave.castShadow = true;
     nave.receiveShadow = true;
     g.add(nave);
 
-    // Steep Gothic slate roof & towering central bell spire
-    const naveRoof = new THREE.Mesh(
-      new THREE.ConeGeometry(6.1, 2.9, 4),
-      this.sharedMats.roofSlate,
-    );
-    naveRoof.position.y = 7.25;
-    naveRoof.rotation.y = Math.PI * 0.25;
-    naveRoof.scale.set(1.1, 1.0, 0.68);
-    naveRoof.castShadow = true;
+    // Genuine steep pitched Gothic cathedral nave gable roof + front portico gable!
+    const naveRoof = this.createGableRoof(6.2, 10.4, 3.25, this.sharedMats.roofSlate);
+    naveRoof.position.set(0, 6.32, 0);
+    naveRoof.rotation.y = Math.PI * 0.5;
     g.add(naveRoof);
 
+    const porticoGable = this.createGableRoof(4.8, 3.4, 2.75, this.sharedMats.roofSlate);
+    porticoGable.position.set(0, 6.1, 1.55);
+    g.add(porticoGable);
+
+    // Tall central belfry tower + arched louvers + slender Gothic spire + gilded cross
     const bellTower = new THREE.Mesh(
-      new THREE.BoxGeometry(2.3, 3.2, 2.3),
+      new THREE.BoxGeometry(2.6, 4.2, 2.6),
       this.sharedMats.stoneSanctuary,
     );
-    bellTower.position.set(0, 7.6, 0.35);
+    bellTower.position.set(0, 8.6, 0.25);
     bellTower.castShadow = true;
     g.add(bellTower);
 
+    const belfryWin = this.createGothicWindow(1.15, 1.55, this.sharedMats.windowWarmGlow);
+    belfryWin.position.set(0, 9.2, 1.58);
+    g.add(belfryWin);
+
     const bellSpire = new THREE.Mesh(
-      new THREE.ConeGeometry(1.75, 3.3, 4),
+      new THREE.ConeGeometry(1.95, 4.2, 4),
       this.sharedMats.roofSlate,
     );
-    bellSpire.position.set(0, 10.8, 0.35);
+    bellSpire.position.set(0, 12.7, 0.25);
     bellSpire.rotation.y = Math.PI * 0.25;
     bellSpire.castShadow = true;
     g.add(bellSpire);
 
-    // Twin stepped buttress columns framing the grand South portico
-    for (const bx of [-3.85, -1.95, 1.95, 3.85]) {
+    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.35, 0.16), this.sharedMats.brassTrim);
+    crossV.position.set(0, 15.2, 0.25);
+    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.16), this.sharedMats.brassTrim);
+    crossH.position.set(0, 15.45, 0.25);
+    g.add(crossV, crossH);
+
+    // 4 Stepped stone buttresses + flanking sculpted Gothic `env_pillar` colonnade
+    for (const bx of [-4.45, -2.25, 2.25, 4.45]) {
       const buttress = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, 5.8, 0.95),
+        new THREE.BoxGeometry(0.82, 6.2, 1.1),
         this.sharedMats.stoneSanctuary,
       );
-      buttress.position.set(bx, 3.2, 2.32);
+      buttress.position.set(bx, 3.45, 2.62);
       buttress.castShadow = true;
       g.add(buttress);
     }
+    for (const px of [-2.25, 2.25]) {
+      const colHolder = new THREE.Group();
+      colHolder.position.set(px, 0.55, 3.35);
+      mountGltfIntoGroup('env_pillar', colHolder, {
+        targetHeight: 4.4,
+        albedoScale: 0.72,
+        envMapIntensity: 1.05,
+        cloneMaterials: false,
+      });
+      g.add(colHolder);
+    }
 
-    // Recessed warm-lit cathedral doorway
+    // Recessed double oak cathedral doors with forged iron strap hinges
     const portal = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 2.75, 0.35),
+      new THREE.BoxGeometry(2.45, 3.1, 0.42),
       this.sharedMats.timberDark,
     );
-    portal.position.set(0, 1.85, 2.15);
+    portal.position.set(0, 2.05, 2.48);
     g.add(portal);
 
-    // Radiant golden circular Gothic Rose Window emblem above portal
+    for (const hy of [1.25, 2.65]) {
+      const hinge = new THREE.Mesh(
+        new THREE.BoxGeometry(2.38, 0.12, 0.48),
+        this.sharedMats.forgedIron,
+      );
+      hinge.position.set(0, hy, 2.50);
+      g.add(hinge);
+    }
+
+    // Traceried Golden Gothic Rose Window (outer brass ring + 8 radial stone spokes + warm stained glass)
     const roseRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.95, 0.12, 8, 20),
+      new THREE.TorusGeometry(1.08, 0.13, 8, 24),
       this.sharedMats.brassTrim,
     );
-    roseRing.position.set(0, 4.35, 2.26);
+    roseRing.position.set(0, 4.95, 2.58);
     g.add(roseRing);
 
     const roseGlass = new THREE.Mesh(
-      new THREE.CircleGeometry(0.86, 16),
+      new THREE.CircleGeometry(0.98, 20),
       this.sharedMats.windowWarmGlow,
     );
-    roseGlass.position.set(0, 4.35, 2.24);
+    roseGlass.position.set(0, 4.95, 2.55);
     g.add(roseGlass);
 
-    // Twin tall crimson-gold heraldic tapestries flanking portal
-    for (const tx of [-2.85, 2.85]) {
+    for (let s = 0; s < 4; s++) {
+      const spoke = new THREE.Mesh(
+        new THREE.BoxGeometry(1.96, 0.08, 0.12),
+        this.sharedMats.brassTrim,
+      );
+      spoke.position.set(0, 4.95, 2.59);
+      spoke.rotation.z = (s / 4) * Math.PI;
+      g.add(spoke);
+    }
+
+    // Flanking Gothic lancet stained-glass windows + crimson-gold heraldic banners
+    for (const tx of [-3.35, 3.35]) {
+      const lancet = this.createGothicWindow(0.88, 1.95, this.sharedMats.windowWarmGlow);
+      lancet.position.set(tx, 3.65, 2.56);
+      g.add(lancet);
+    }
+    for (const tx of [-2.25, 2.25]) {
       const tap = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.15, 3.4),
+        new THREE.PlaneGeometry(0.95, 3.15),
         this.sharedMats.bannerCrimson,
       );
-      tap.position.set(tx, 3.15, 2.34);
+      tap.position.set(tx, 3.15, 3.18);
       g.add(tap);
 
       const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(1.3, 0.14, 0.14),
+        new THREE.BoxGeometry(1.12, 0.14, 0.14),
         this.sharedMats.brassTrim,
       );
-      bar.position.set(tx, 4.88, 2.36);
+      bar.position.set(tx, 4.74, 3.20);
       g.add(bar);
     }
 
     this.landmarkGlowLights.push({
       x: wx,
-      y: 3.6,
-      z: wz + 2.8,
+      y: 3.8,
+      z: wz + 3.0,
       color: 0xffc862,
-      intensity: 12.0,
-      distance: 18,
+      intensity: 13.0,
+      distance: 20,
       phase: 5.4,
+    });
+    this.registerLandmark(g, wx, wz, 66);
+  }
+
+  /** V10 NEW: 暗月旅店 (Medieval Half-Timbered Adventurer's Tavern in Sanctuary SW Quarter) */
+  private buildAdventurerTavern(xLogic: number, yLogic: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+    g.rotation.y = 2.42; // Angled toward Sanctuary central plaza
+
+    const stoneBase = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 2.15, 4.8),
+      this.sharedMats.stoneSanctuary,
+    );
+    stoneBase.position.y = 1.08;
+    stoneBase.castShadow = true;
+    stoneBase.receiveShadow = true;
+    g.add(stoneBase);
+
+    const upperJetty = new THREE.Mesh(
+      new THREE.BoxGeometry(7.25, 2.35, 5.25),
+      this.sharedMats.townPlaster,
+    );
+    upperJetty.position.y = 3.28;
+    upperJetty.castShadow = true;
+    upperJetty.receiveShadow = true;
+    g.add(upperJetty);
+
+    // Timber framing & cross beams
+    for (const sx of [-3.6, -1.2, 1.2, 3.6]) {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 2.45, 0.24),
+        this.sharedMats.timberDark,
+      );
+      post.position.set(sx, 3.28, 2.62);
+      g.add(post);
+    }
+    const jettyBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(7.45, 0.26, 5.45),
+      this.sharedMats.timberDark,
+    );
+    jettyBeam.position.y = 2.18;
+    g.add(jettyBeam);
+
+    const roof = this.createGableRoof(6.4, 8.2, 2.95, this.sharedMats.roofSlate);
+    roof.position.set(0, 4.46, 0);
+    roof.rotation.y = Math.PI * 0.5;
+    g.add(roof);
+
+    // Warm tavern hearth chimney
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(1.25, 7.6, 1.25),
+      this.sharedMats.stoneSanctuary,
+    );
+    chimney.position.set(2.85, 3.8, -1.2);
+    chimney.castShadow = true;
+    g.add(chimney);
+
+    // Warm mullioned tavern windows + oak entry door + ale barrels
+    for (const wxPos of [-2.2, 0, 2.2]) {
+      const win = this.createGothicWindow(1.15, 1.05, this.sharedMats.windowWarmGlow);
+      win.position.set(wxPos, 3.32, 2.68);
+      g.add(win);
+    }
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 2.05, 0.26),
+      this.sharedMats.timberDark,
+    );
+    door.position.set(0, 1.02, 2.44);
+    g.add(door);
+
+    const lantern = this.createWallLantern(this.sharedMats.mineLanternGlow);
+    lantern.position.set(-1.35, 2.35, 2.45);
+    g.add(lantern);
+
+    for (const [bx, bz] of [[-2.1, 2.85], [-1.35, 2.95], [2.15, 2.85]]) {
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.38, 0.92, 10),
+        this.sharedMats.timberDark,
+      );
+      barrel.position.set(bx, 0.46, bz);
+      barrel.castShadow = true;
+      g.add(barrel);
+    }
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 2.8,
+      z: wz,
+      color: 0xffa642,
+      intensity: 11.5,
+      distance: 18,
+      phase: 2.7,
+    });
+    this.registerLandmark(g, wx, wz, 64);
+  }
+
+  /** V10 NEW: 圣域翡翠池与钓鱼码头 (Sanctuary Stone-Basin Reflecting Pool & Wooden Fishing Pier in SE Quarter) */
+  private buildSanctuaryFishingPier(xLogic: number, yLogic: number): void {
+    const wx = xLogic * WORLD_SCALE;
+    const wz = yLogic * WORLD_SCALE;
+    const g = new THREE.Group();
+    g.position.set(wx, 0, wz);
+
+    // Procedural rippling emerald-sapphire water texture (depth vignette + organic caustics + concentric ripples)
+    const waterTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d')!;
+      const grad = ctx.createRadialGradient(128, 128, 14, 128, 128, 126);
+      grad.addColorStop(0, '#071f2e');
+      grad.addColorStop(0.55, '#0e3b4e');
+      grad.addColorStop(0.86, '#1b5a6b');
+      grad.addColorStop(1, '#265c58');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Soft caustic ripples
+      ctx.strokeStyle = 'rgba(130, 232, 255, 0.14)';
+      ctx.lineWidth = 1.6;
+      for (const r of [24, 46, 70, 94, 114]) {
+        ctx.beginPath();
+        ctx.arc(128, 128, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 42; i++) {
+        const a = i * 2.39996;
+        const dist = 16 + ((i * 29) % 92);
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(165, 245, 255, 0.16)' : 'rgba(65, 195, 210, 0.12)';
+        ctx.beginPath();
+        ctx.ellipse(
+          128 + Math.cos(a) * dist,
+          128 + Math.sin(a) * dist,
+          8 + (i % 6),
+          2.2,
+          a,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+
+    const poolRadius = 5.45;
+    const waterMat = new THREE.MeshStandardMaterial({
+      map: waterTex,
+      emissive: new THREE.Color('#092838'),
+      emissiveIntensity: 0.25,
+      roughness: 0.14,
+      metalness: 0.45,
+      envMapIntensity: 1.45,
+    });
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(poolRadius, 24), waterMat);
+    pond.rotation.x = -Math.PI * 0.5;
+    pond.position.y = 0.08;
+    pond.receiveShadow = true;
+    g.add(pond);
+
+    // Carved 16-sided Gothic Stone Basin Curb framing the reflecting pool cleanly (zero cobble clipping!)
+    const basinCurb = new THREE.Mesh(
+      new THREE.TorusGeometry(poolRadius + 0.25, 0.36, 8, 16),
+      this.sharedMats.stoneSanctuary,
+    );
+    basinCurb.rotation.x = Math.PI * 0.5;
+    basinCurb.scale.set(1, 1, 0.65);
+    basinCurb.position.y = 0.22;
+    basinCurb.castShadow = true;
+    basinCurb.receiveShadow = true;
+    g.add(basinCurb);
+
+    // Accent mossy boulders along outer SE bank
+    for (let i = 0; i < 6; i++) {
+      const a = -0.35 + i * 0.62;
+      const r = poolRadius + 0.82;
+      const rock = new THREE.Mesh(this.sharedGeos.rockMain, this.sharedMats.stoneMossRock);
+      rock.position.set(Math.cos(a) * r, 0.32, Math.sin(a) * r);
+      rock.scale.set(0.85 + (i % 2) * 0.3, 0.48 + (i % 3) * 0.16, 0.8 + (i % 2) * 0.25);
+      rock.rotation.y = a * 1.9;
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      g.add(rock);
+    }
+
+    // Weathered wooden fishing pier jutting cleanly from NW bank over the water
+    const pier = new THREE.Group();
+    pier.rotation.y = -0.68;
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(2.35, 0.22, 4.9),
+      this.sharedMats.timberDark,
+    );
+    deck.position.set(0, 0.52, -3.25);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    pier.add(deck);
+
+    for (const px of [-0.98, 0.98]) {
+      for (const pz of [-5.4, -3.2, -1.0]) {
+        const piling = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.17, 1.25, 7),
+          this.sharedMats.barkDark,
+        );
+        piling.position.set(px, 0.52, pz);
+        piling.castShadow = true;
+        pier.add(piling);
+      }
+    }
+
+    const lanternPost = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.10, 2.55, 6),
+      this.sharedMats.timberDark,
+    );
+    lanternPost.position.set(0.98, 1.68, -1.0);
+    pier.add(lanternPost);
+
+    const pierLantern = this.createWallLantern(this.sharedMats.mineLanternGlow);
+    pierLantern.position.set(0.98, 2.65, -1.0);
+    pierLantern.rotation.y = Math.PI;
+    pier.add(pierLantern);
+
+    const crate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.70, 0.56, 0.70),
+      this.sharedMats.timberDark,
+    );
+    crate.position.set(-0.62, 0.88, -2.1);
+    crate.castShadow = true;
+    pier.add(crate);
+
+    g.add(pier);
+
+    this.landmarkGlowLights.push({
+      x: wx,
+      y: 2.5,
+      z: wz,
+      color: 0x3ec8e8,
+      intensity: 8.5,
+      distance: 15,
+      phase: 4.3,
     });
     this.registerLandmark(g, wx, wz, 64);
   }
