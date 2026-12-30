@@ -842,23 +842,34 @@ export class HudView {
         : `推荐 Lv.${zoneCfg.minLevel}-${zoneCfg.maxLevel}`;
     }
 
-    // Cloud account status strip
+    // Cloud / Local save status strip with one-click safe save
     const acct = state.account;
     if (acct.status === 'authenticated' && acct.username) {
-      this.cloudDotEl.className = `cloud-status-dot ${acct.cloudSyncing ? 'is-syncing' : 'is-online'}`;
+      const isDirty = Boolean(acct.cloudDirty);
+      this.cloudDotEl.className = `cloud-status-dot ${acct.cloudSyncing ? 'is-syncing' : isDirty ? 'is-dirty' : 'is-online'}`;
       this.cloudLabelEl.textContent = acct.cloudSyncing
         ? `同步中 · ${acct.username}`
-        : `云端 · ${acct.username}`;
+        : isDirty
+          ? `待同步 · ${acct.username}`
+          : `已同步 · ${acct.username}`;
       this.cloudSyncBtn.classList.remove('is-hidden');
+      this.cloudSyncBtn.classList.toggle('is-dirty', isDirty && !acct.cloudSyncing);
+      this.cloudSyncBtn.textContent = acct.cloudSyncing ? '保存中' : isDirty ? '保存' : '已存';
       this.cloudSyncBtn.disabled = acct.cloudSyncing;
     } else if (acct.status === 'offline') {
       this.cloudDotEl.className = 'cloud-status-dot is-offline';
       this.cloudLabelEl.textContent = '离线本地存档';
-      this.cloudSyncBtn.classList.add('is-hidden');
+      this.cloudSyncBtn.classList.remove('is-hidden');
+      this.cloudSyncBtn.classList.remove('is-dirty');
+      this.cloudSyncBtn.textContent = '保存';
+      this.cloudSyncBtn.disabled = false;
     } else {
       this.cloudDotEl.className = 'cloud-status-dot is-guest';
       this.cloudLabelEl.textContent = '游客本地存档';
-      this.cloudSyncBtn.classList.add('is-hidden');
+      this.cloudSyncBtn.classList.remove('is-hidden');
+      this.cloudSyncBtn.classList.remove('is-dirty');
+      this.cloudSyncBtn.textContent = '保存';
+      this.cloudSyncBtn.disabled = false;
     }
 
     // 2. Story tracker + Quest tracker OR Greater Rift HUD

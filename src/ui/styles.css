@@ -4849,9 +4849,9 @@ button:disabled {
 
 .hero-account-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
   padding-top: 5px;
   margin-top: 5px;
   border-top: 1px solid rgba(140, 109, 63, 0.25);
@@ -4888,6 +4888,17 @@ button:disabled {
   box-shadow: 0 0 8px rgba(245, 208, 76, 0.85);
 }
 
+.cloud-status-dot.is-dirty {
+  background: #ff9c40;
+  box-shadow: 0 0 8px rgba(255, 156, 64, 0.85);
+}
+
+.hud-account-btn.is-dirty {
+  border-color: rgba(255, 168, 76, 0.72);
+  color: #ffd79a;
+  background: rgba(140, 74, 18, 0.36);
+}
+
 .cloud-status-dot.is-guest {
   background: #7ab8ff;
   box-shadow: 0 0 6px rgba(122, 184, 255, 0.6);
@@ -4898,8 +4909,9 @@ button:disabled {
 }
 
 .hero-account-actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   flex-shrink: 0;
 }
