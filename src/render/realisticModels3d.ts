@@ -15,7 +15,7 @@ import {
   type GltfInstanceOptions,
   type GltfModelInstance,
 } from './gltfAssets.ts';
-import { getSharedSurfaceMaps, loadPolyHavenPbrSet, type PhotoPbrSet } from './textures3d.ts';
+import { loadPolyHavenPbrSet, type PhotoPbrSet } from './textures3d.ts';
 import {
   WORLD_SCALE,
   facingToYaw,
@@ -391,6 +391,7 @@ interface MonsterGlbSpec {
   emissiveIntensity?: number;
   overrideBumpMap?: THREE.Texture;
   roughnessFloor?: number;
+  rightHandWeapon?: GltfInstanceOptions['rightHandWeapon'];
   shadowRadius: number;
 }
 
@@ -399,7 +400,7 @@ function getMonsterGlbSpec(enemy: EnemyEntity): MonsterGlbSpec {
 
   switch (enemy.shape) {
     case 'abysslord':
-      // Massive Photoreal Winged Horned Gothic Demon (`graven-belfry`) darkened to obsidian-crimson Diablo!
+      // Massive Photoreal Winged Horned Gothic Demon (`graven-belfry`) wielding forged Hellfire Greatsword!
       return {
         key: 'monster_abysslord',
         height: 5.25 * tierScale,
@@ -410,6 +411,12 @@ function getMonsterGlbSpec(enemy: EnemyEntity): MonsterGlbSpec {
         tintStrength: 0.42,
         emissiveColor: 0x7c1806,
         emissiveIntensity: 0.24,
+        rightHandWeapon: {
+          key: 'item_weapon_sword',
+          scale: 0.68,
+          pos: [0.02, 0.08, 0.02],
+          rot: [Math.PI * 0.5, 0, Math.PI * 0.12],
+        },
         shadowRadius: 2.45,
       };
     case 'bonelord':
@@ -457,15 +464,12 @@ function getMonsterGlbSpec(enemy: EnemyEntity): MonsterGlbSpec {
         shadowRadius: 0.95,
       };
     case 'wolf':
-      // Gritty darkened 4-legged Dire Wolf with organic fur bump
+      // Photoreal Horned Minotaur Beast (`borak-stonehoof`) replacing cartoon plastic wolf!
       return {
         key: 'monster_wolf',
-        height: 1.48 * tierScale,
-        albedoScale: 0.52,
-        tintColor: 0x2a2d34,
-        tintStrength: 0.35,
-        overrideBumpMap: getSharedSurfaceMaps().organic,
-        roughnessFloor: 0.86,
+        height: 2.38 * tierScale,
+        preferredIdleClip: 'great_sword_idle',
+        albedoScale: 0.88,
         shadowRadius: 1.15,
       };
     case 'goblin':
@@ -550,6 +554,7 @@ export function createRealisticEnemyRig(
       emissiveIntensity: spec.emissiveIntensity,
       overrideBumpMap: spec.overrideBumpMap,
       roughnessFloor: spec.roughnessFloor,
+      rightHandWeapon: spec.rightHandWeapon,
       envMapIntensity: enemy.tier === 'boss' ? 1.25 : 1.12,
     },
     (inst) => {
@@ -640,14 +645,15 @@ export function createRealisticNpcRig(
       body,
       {
         targetHeight: 2.85,
-        albedoScale: 0.52,
-        tintColor: 0x383248,
-        tintStrength: 0.35,
+        replaceAlbedoMap: stonePbr.map,
+        albedoScale: 0.58,
+        tintColor: 0x4c4260,
+        tintStrength: 0.32,
         overrideNormalMap: stonePbr.normalMap,
         overrideRoughnessMap: stonePbr.roughnessMap,
-        roughnessFloor: 0.82,
+        roughnessFloor: 0.84,
         emissiveColor: 0x3b187a,
-        emissiveIntensity: 0.25,
+        emissiveIntensity: 0.20,
         envMapIntensity: 1.05,
       },
       (inst) => {
@@ -823,14 +829,14 @@ export function createRealisticSummonRig(
         : {
             key: 'monster_wolf',
             opts: {
-              targetHeight: 1.42,
-              albedoScale: 0.72,
+              targetHeight: 2.22,
+              preferredIdleClip: 'great_sword_idle',
+              albedoScale: 0.82,
               tintColor: 0x2ef0b4,
-              tintStrength: 0.55,
+              tintStrength: 0.45,
               emissiveColor: 0x1ee8a8,
-              emissiveIntensity: 0.36,
-              overrideBumpMap: getSharedSurfaceMaps().organic,
-              opacity: 0.78,
+              emissiveIntensity: 0.32,
+              opacity: 0.82,
             },
           };
 
@@ -904,13 +910,15 @@ export function createRealisticInteractableRig(
     addContactShadow(root, 1.25);
     mountGltfIntoGroup('item_chest', body, {
       targetHeight: 1.36,
-      albedoScale: 0.56,
-      tintColor: 0x5c4636,
-      tintStrength: 0.25,
+      replaceAlbedoMap: stonePbr.map,
+      albedoScale: 0.62,
+      tintColor: 0x6b5038,
+      tintStrength: 0.34,
       overrideNormalMap: stonePbr.normalMap,
       overrideRoughnessMap: stonePbr.roughnessMap,
-      roughnessFloor: 0.78,
-      envMapIntensity: 1.12,
+      roughnessFloor: 0.76,
+      metalnessFloor: 0.28,
+      envMapIntensity: 1.15,
     });
 
     const { group: auraRing } = helpers.createRuneAuraRing(1.28, 0xffcc42, false);
@@ -959,12 +967,13 @@ export function createRealisticInteractableRig(
 
   mountGltfIntoGroup('item_shrine', body, {
     targetHeight: 1.62,
-    albedoScale: 0.54,
-    tintColor: 0x423e48,
-    tintStrength: 0.28,
+    replaceAlbedoMap: stonePbr.map,
+    albedoScale: 0.58,
+    tintColor: 0x4e4852,
+    tintStrength: 0.32,
     overrideNormalMap: stonePbr.normalMap,
     overrideRoughnessMap: stonePbr.roughnessMap,
-    roughnessFloor: 0.82,
+    roughnessFloor: 0.84,
     envMapIntensity: 1.08,
   });
 

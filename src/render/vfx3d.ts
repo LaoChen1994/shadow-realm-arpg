@@ -1175,14 +1175,14 @@ export class Vfx3DSystem {
       return g;
     }
 
-    // V7 AAA Realistic High-Poly Textured GLB Equipment Props!
+    // V8 AAA Crisp Metallic PBR Equipment Drops (subtle rim glow only so sculpted metal never blows out white!)
     const rarityEmissive: Record<'common' | 'magic' | 'rare' | 'epic' | 'legendary' | 'set', [number, number]> = {
-      common: [0x222222, 0.04],
-      magic: [0x2c78ff, 0.22],
-      rare: [0xe6b432, 0.28],
-      epic: [0xa03eff, 0.36],
-      legendary: [0xff781c, 0.46],
-      set: [0x26d86e, 0.46],
+      common: [0x111111, 0.02],
+      magic: [0x1e60d8, 0.08],
+      rare: [0xc49222, 0.10],
+      epic: [0x7e28d8, 0.13],
+      legendary: [0xd85814, 0.16],
+      set: [0x18a852, 0.16],
     };
     const [emHex, emInt] = rarityEmissive[kind];
 
@@ -1206,10 +1206,12 @@ export class Vfx3DSystem {
 
     mountGltfIntoGroup(cfg.key, holder, {
       targetHeight: cfg.height,
-      albedoScale: 0.96,
+      albedoScale: 0.74,
       emissiveColor: emHex,
       emissiveIntensity: emInt,
-      envMapIntensity: 1.42,
+      metalnessFloor: 0.76,
+      roughnessCeil: 0.34,
+      envMapIntensity: 1.55,
       castShadow: true,
       receiveShadow: false,
     });
