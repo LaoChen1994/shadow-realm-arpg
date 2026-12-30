@@ -98,6 +98,7 @@ const LOCAL_PRELOAD_KEYS: GltfAssetKey[] = [
   'env_brazier',
   'env_pillar',
   'env_mine_shoring',
+  'env_sunken_altar',
 ];
 
 // Shared 52-bone Mixamo animation library (~1.29 MB total across all 16 Photoreal characters!)
