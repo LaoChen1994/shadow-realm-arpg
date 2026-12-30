@@ -4,6 +4,8 @@ import path from 'node:path';
 import type {
   CloudSaveSummary,
   EquipmentItem,
+  GuildInfo,
+  GuildMember,
   HeroClassId,
   LeaderboardEntry,
   LeaderboardInspectProfile,
@@ -37,6 +39,18 @@ export interface StoredSaveRecord {
   updatedAt: number;
 }
 
+export interface StoredGuild {
+  id: string;
+  name: string;
+  nameLower: string;
+  tag: string;
+  notice: string;
+  level: number;
+  exp: number;
+  createdAt: number;
+  members: GuildMember[];
+}
+
 interface DatabaseSchema {
   version: 1;
   users: StoredUser[];
@@ -44,6 +58,14 @@ interface DatabaseSchema {
   saves: Record<string, StoredSaveRecord>;
   marketListings: MarketListing[];
   marketGoldMailbox: Record<string, number>;
+  guilds: StoredGuild[];
+}
+
+const GUILD_MAX_LEVEL = 10;
+const GUILD_MAX_MEMBERS = 30;
+
+function guildExpForLevel(level: number): number {
+  return Math.max(1, level) * 300;
 }
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -86,6 +108,7 @@ export class GameDatabase {
               parsed.marketGoldMailbox && typeof parsed.marketGoldMailbox === 'object'
                 ? parsed.marketGoldMailbox
                 : {},
+            guilds: Array.isArray(parsed.guilds) ? parsed.guilds : [],
           };
         }
       }
@@ -99,6 +122,7 @@ export class GameDatabase {
       saves: {},
       marketListings: [],
       marketGoldMailbox: {},
+      guilds: [],
     };
   }
 
@@ -435,5 +459,186 @@ export class GameDatabase {
       this.flushToDisk();
     }
     return amount;
+  }
+
+  private toGuildInfo(g: StoredGuild): GuildInfo {
+    const sortedMembers = [...g.members].sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'leader' ? -1 : 1;
+      return b.contribution - a.contribution || a.joinedAt - b.joinedAt;
+    });
+    const leader = sortedMembers.find((m) => m.role === 'leader') ?? sortedMembers[0];
+    return {
+      id: g.id,
+      name: g.name,
+      tag: g.tag,
+      notice: g.notice,
+      level: g.level,
+      exp: g.exp,
+      expToNext: guildExpForLevel(g.level),
+      leaderUsername: leader?.username ?? '未知',
+      memberCount: sortedMembers.length,
+      maxMembers: GUILD_MAX_MEMBERS,
+      members: sortedMembers,
+      createdAt: g.createdAt,
+    };
+  }
+
+  public getGuilds(userId: string | null): { myGuild: GuildInfo | null; guilds: GuildInfo[] } {
+    const sorted = [...this.data.guilds].sort((a, b) => {
+      if (b.level !== a.level) return b.level - a.level;
+      if (b.exp !== a.exp) return b.exp - a.exp;
+      return b.members.length - a.members.length;
+    });
+    const infos = sorted.map((g) => this.toGuildInfo(g));
+    const myGuild = userId
+      ? infos.find((g) => g.members.some((m) => m.userId === userId)) ?? null
+      : null;
+    return { myGuild, guilds: infos };
+  }
+
+  public createGuild(
+    userId: string,
+    username: string,
+    heroName: string,
+    classId: HeroClassId,
+    heroLevel: number,
+    nameRaw: string,
+    tagRaw: string,
+    noticeRaw: string,
+  ): { ok: true; guild: GuildInfo } | { ok: false; error: string } {
+    if (this.data.guilds.some((g) => g.members.some((m) => m.userId === userId))) {
+      return { ok: false, error: '你已加入其他圣域战盟，请先退出后再创立新战盟' };
+    }
+    const name = nameRaw.trim().slice(0, 12);
+    if (name.length < 2) {
+      return { ok: false, error: '行会名称长度需在 2～12 个字符之间' };
+    }
+    const tag = tagRaw.trim().slice(0, 4);
+    if (tag.length < 1) {
+      return { ok: false, error: '行会徽章简称需在 1～4 个字符之间' };
+    }
+    const nameLower = name.toLowerCase();
+    if (this.data.guilds.some((g) => g.nameLower === nameLower)) {
+      return { ok: false, error: '该行会名称已被其他战盟抢注，请更换名称' };
+    }
+    const notice = (noticeRaw.trim() || '欢迎圣域勇者加入，共讨赤月魔龙！').slice(0, 80);
+    const now = Date.now();
+    const guild: StoredGuild = {
+      id: `gld_${crypto.randomBytes(6).toString('hex')}`,
+      name,
+      nameLower,
+      tag,
+      notice,
+      level: 1,
+      exp: 0,
+      createdAt: now,
+      members: [
+        {
+          userId,
+          username,
+          heroName: String(heroName || username).slice(0, 16),
+          classId,
+          level: Math.max(1, Math.min(30, Math.round(heroLevel || 1))),
+          role: 'leader',
+          contribution: 0,
+          joinedAt: now,
+        },
+      ],
+    };
+    this.data.guilds.push(guild);
+    this.flushToDisk();
+    return { ok: true, guild: this.toGuildInfo(guild) };
+  }
+
+  public joinGuild(
+    userId: string,
+    username: string,
+    heroName: string,
+    classId: HeroClassId,
+    heroLevel: number,
+    guildId: string,
+  ): { ok: true; guild: GuildInfo } | { ok: false; error: string } {
+    if (this.data.guilds.some((g) => g.members.some((m) => m.userId === userId))) {
+      return { ok: false, error: '你已身处圣域战盟中，无法重复加入' };
+    }
+    const guild = this.data.guilds.find((g) => g.id === guildId);
+    if (!guild) {
+      return { ok: false, error: '目标战盟不存在或已解散' };
+    }
+    if (guild.members.length >= GUILD_MAX_MEMBERS) {
+      return { ok: false, error: '该战盟成员已满员（30/30）' };
+    }
+    guild.members.push({
+      userId,
+      username,
+      heroName: String(heroName || username).slice(0, 16),
+      classId,
+      level: Math.max(1, Math.min(30, Math.round(heroLevel || 1))),
+      role: 'member',
+      contribution: 0,
+      joinedAt: Date.now(),
+    });
+    this.flushToDisk();
+    return { ok: true, guild: this.toGuildInfo(guild) };
+  }
+
+  public leaveGuild(userId: string): { ok: true; guildName: string; disbanded: boolean } | { ok: false; error: string } {
+    const gIdx = this.data.guilds.findIndex((g) => g.members.some((m) => m.userId === userId));
+    if (gIdx === -1) {
+      return { ok: false, error: '你尚未加入任何行会' };
+    }
+    const guild = this.data.guilds[gIdx];
+    const mIdx = guild.members.findIndex((m) => m.userId === userId);
+    const wasLeader = guild.members[mIdx]?.role === 'leader';
+    guild.members.splice(mIdx, 1);
+
+    let disbanded = false;
+    if (guild.members.length === 0) {
+      this.data.guilds.splice(gIdx, 1);
+      disbanded = true;
+    } else if (wasLeader) {
+      const successor = [...guild.members].sort(
+        (a, b) => b.contribution - a.contribution || a.joinedAt - b.joinedAt,
+      )[0];
+      if (successor) successor.role = 'leader';
+    }
+    this.flushToDisk();
+    return { ok: true, guildName: guild.name, disbanded };
+  }
+
+  public donateGuild(
+    userId: string,
+    heroName: string,
+    classId: HeroClassId,
+    heroLevel: number,
+    expGain = 100,
+  ): { ok: true; guild: GuildInfo; leveledUp: boolean } | { ok: false; error: string } {
+    const guild = this.data.guilds.find((g) => g.members.some((m) => m.userId === userId));
+    if (!guild) {
+      return { ok: false, error: '你尚未加入任何行会，无法捐献' };
+    }
+    const member = guild.members.find((m) => m.userId === userId);
+    if (!member) {
+      return { ok: false, error: '行会成员记录异常' };
+    }
+    member.heroName = String(heroName || member.username).slice(0, 16);
+    member.classId = classId;
+    member.level = Math.max(1, Math.min(30, Math.round(heroLevel || member.level)));
+    member.contribution += expGain;
+
+    let leveledUp = false;
+    if (guild.level < GUILD_MAX_LEVEL) {
+      guild.exp += expGain;
+      while (guild.level < GUILD_MAX_LEVEL && guild.exp >= guildExpForLevel(guild.level)) {
+        guild.exp -= guildExpForLevel(guild.level);
+        guild.level += 1;
+        leveledUp = true;
+      }
+      if (guild.level >= GUILD_MAX_LEVEL) {
+        guild.exp = 0;
+      }
+    }
+    this.flushToDisk();
+    return { ok: true, guild: this.toGuildInfo(guild), leveledUp };
   }
 }

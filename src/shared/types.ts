@@ -336,6 +336,8 @@ export interface PlayerState {
   highestRiftTier: number;
   unlockedTitles: TitleId[];
   activeTitle: TitleId | null;
+  guildLevel?: number;
+  guildTag?: string | null;
   settings: PlayerSettings;
 }
 
@@ -569,7 +571,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss' | 'guild';
 
 export interface CloudSaveSummary {
   heroName: string;
@@ -697,6 +699,32 @@ export interface WorldBossState {
   rewardClaimed: boolean;
 }
 
+export interface GuildMember {
+  userId: string;
+  username: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+  role: 'leader' | 'member';
+  contribution: number;
+  joinedAt: number;
+}
+
+export interface GuildInfo {
+  id: string;
+  name: string;
+  tag: string;
+  notice: string;
+  level: number;
+  exp: number;
+  expToNext: number;
+  leaderUsername: string;
+  memberCount: number;
+  maxMembers: number;
+  members: GuildMember[];
+  createdAt: number;
+}
+
 export interface WorldState {
   started: boolean;
   time: number;
@@ -714,6 +742,8 @@ export interface WorldState {
   onlineCount: number;
   worldChat: WorldChatMessage[];
   worldBoss: WorldBossState | null;
+  myGuild: GuildInfo | null;
+  guilds: GuildInfo[];
   activeSlotId: string | null;
   characterSlots: CharacterSlotSummary[];
   sharedStash: EquipmentItem[];
@@ -823,6 +853,11 @@ export interface GameActions {
   refreshWorldBoss: () => Promise<void>;
   attackWorldBoss: () => Promise<{ ok: boolean; damage?: number; crit?: boolean; killingBlow?: boolean; message: string }>;
   claimWorldBossReward: () => Promise<{ ok: boolean; message: string }>;
+  refreshGuilds: () => Promise<void>;
+  createGuild: (name: string, tag: string, notice: string) => Promise<{ ok: boolean; message: string }>;
+  joinGuild: (guildId: string) => Promise<{ ok: boolean; message: string }>;
+  leaveGuild: () => Promise<{ ok: boolean; message: string }>;
+  donateGuild: () => Promise<{ ok: boolean; leveledUp?: boolean; message: string }>;
   selectCharacterSlot: (slotId: string) => boolean;
   createCharacterInSlot: (slotId: string, classId: HeroClassId, heroName?: string) => void;
   deleteCharacterSlot: (slotId: string) => boolean;

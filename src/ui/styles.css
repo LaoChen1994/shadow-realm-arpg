@@ -6399,3 +6399,201 @@ button:disabled {
   background: rgba(34, 24, 16, 0.78);
   border: 1px solid rgba(216, 178, 106, 0.42);
 }
+
+/* ============================================================================
+ * V5-M2: Guild / Warband Sanctum Styles
+ * ============================================================================ */
+
+.hero-mini-btn.is-guild {
+  border-color: rgba(114, 168, 255, 0.65);
+  color: #b7d7ff;
+  background: rgba(24, 42, 76, 0.75);
+}
+
+.hero-mini-btn.is-guild:hover {
+  background: rgba(38, 66, 118, 0.92);
+  color: #ffffff;
+}
+
+.guild-hall-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, rgba(22, 34, 58, 0.92) 0%, rgba(16, 18, 30, 0.95) 60%, rgba(36, 26, 14, 0.9) 100%);
+  border: 1px solid rgba(114, 168, 255, 0.55);
+  box-shadow: inset 0 0 24px rgba(84, 142, 245, 0.14);
+}
+
+.guild-hall-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.guild-hall-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  color: #f6e7c8;
+}
+
+.guild-tag-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffd866;
+  background: rgba(120, 74, 18, 0.58);
+  border: 1px solid rgba(255, 212, 102, 0.65);
+}
+
+.guild-lv-pill {
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #9ed2ff;
+  background: rgba(30, 62, 114, 0.65);
+  border: 1px solid rgba(114, 168, 255, 0.6);
+}
+
+.guild-hall-notice {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.guild-hall-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.guild-exp-track {
+  position: relative;
+  height: 20px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(10, 12, 18, 0.9);
+  border: 1px solid rgba(114, 168, 255, 0.45);
+}
+
+.guild-exp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #275eb8 0%, #52a2ff 60%, #8ce0ff 100%);
+  transition: width 0.25s ease-out;
+}
+
+.guild-exp-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #f4f8ff;
+  text-shadow: 0 1px 2px #000;
+}
+
+.guild-buff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.guild-buff-pill {
+  padding: 6px 11px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #d6e9ff;
+  background: rgba(20, 44, 78, 0.68);
+  border: 1px solid rgba(102, 178, 255, 0.48);
+}
+
+.guild-buff-pill strong {
+  color: #7bffb8;
+}
+
+.guild-create-card {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: rgba(18, 17, 26, 0.92);
+  border: 1px solid rgba(216, 178, 106, 0.48);
+}
+
+.guild-create-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  margin-bottom: 8px;
+}
+
+.guild-form-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr 1.35fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.guild-form-grid .auth-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.guild-guest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: #ffdca2;
+  background: rgba(46, 30, 14, 0.75);
+  border: 1px solid rgba(216, 178, 106, 0.55);
+}
+
+.guild-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.guild-role-badge {
+  display: inline-block;
+  padding: 0 5px;
+  margin-right: 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #b7d7ff;
+  background: rgba(34, 54, 92, 0.7);
+  border: 1px solid rgba(114, 168, 255, 0.4);
+}
+
+.guild-role-badge.is-leader {
+  color: #ffe38c;
+  background: rgba(132, 76, 16, 0.75);
+  border-color: rgba(255, 212, 102, 0.75);
+}
+
+.muted-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 400;
+}

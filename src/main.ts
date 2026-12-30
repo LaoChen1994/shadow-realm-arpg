@@ -211,6 +211,23 @@ function bootstrap(): void {
       sound.unlock();
       return engine.claimWorldBossReward();
     },
+    refreshGuilds: () => engine.refreshGuilds(),
+    createGuild: (name, tag, notice) => {
+      sound.unlock();
+      return engine.createGuild(name, tag, notice);
+    },
+    joinGuild: (guildId) => {
+      sound.unlock();
+      return engine.joinGuild(guildId);
+    },
+    leaveGuild: () => {
+      sound.unlock();
+      return engine.leaveGuild();
+    },
+    donateGuild: () => {
+      sound.unlock();
+      return engine.donateGuild();
+    },
     selectCharacterSlot: (slotId) => {
       sound.unlock();
       return engine.selectCharacterSlot(slotId);
@@ -360,6 +377,15 @@ function bootstrap(): void {
       engine.openModal(next);
       if (next === 'worldboss') {
         void engine.refreshWorldBoss();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (key === 'g') {
+      const next = state.activeModal === 'guild' ? 'none' : 'guild';
+      engine.openModal(next);
+      if (next === 'guild') {
+        void engine.refreshGuilds();
       }
       e.preventDefault();
       return;

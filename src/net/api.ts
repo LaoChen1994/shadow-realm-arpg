@@ -2,6 +2,7 @@ import type {
   CloudSaveSummary,
   EquipmentItem,
   GemKind,
+  GuildInfo,
   HeroClassId,
   ItemRarity,
   LeaderboardEntry,
@@ -409,6 +410,124 @@ export async function apiClaimWorldBossReward(actorId: string): Promise<{
   });
   if (res.networkError || !res.ok || !res.data?.ok) {
     return { ok: false, boss: res.data?.boss, error: res.data?.error || '领取宝箱失败' };
+  }
+  return res.data;
+}
+
+export async function apiFetchGuilds(): Promise<{ ok: boolean; myGuild: GuildInfo | null; guilds: GuildInfo[] }> {
+  const res = await apiFetch<{ ok: boolean; myGuild?: GuildInfo | null; guilds?: GuildInfo[] }>(
+    '/api/guilds',
+    { method: 'GET' },
+  );
+  if (!res.ok || !res.data?.ok) {
+    return { ok: false, myGuild: null, guilds: [] };
+  }
+  return {
+    ok: true,
+    myGuild: res.data.myGuild ?? null,
+    guilds: Array.isArray(res.data.guilds) ? res.data.guilds : [],
+  };
+}
+
+export async function apiCreateGuild(payload: {
+  name: string;
+  tag: string;
+  notice: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+}): Promise<{ ok: boolean; guild?: GuildInfo; myGuild?: GuildInfo | null; guilds?: GuildInfo[]; error?: string }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    guild?: GuildInfo;
+    myGuild?: GuildInfo | null;
+    guilds?: GuildInfo[];
+    error?: string;
+  }>('/api/guilds/create', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (res.networkError) {
+    return { ok: false, error: '未连接云端后端服务器，无法创立圣域行会' };
+  }
+  if (!res.ok || !res.data?.ok) {
+    return { ok: false, error: res.data?.error || '创立行会失败' };
+  }
+  return res.data;
+}
+
+export async function apiJoinGuild(payload: {
+  guildId: string;
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+}): Promise<{ ok: boolean; guild?: GuildInfo; myGuild?: GuildInfo | null; guilds?: GuildInfo[]; error?: string }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    guild?: GuildInfo;
+    myGuild?: GuildInfo | null;
+    guilds?: GuildInfo[];
+    error?: string;
+  }>('/api/guilds/join', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (res.networkError || !res.ok || !res.data?.ok) {
+    return { ok: false, error: res.data?.error || '加入行会失败' };
+  }
+  return res.data;
+}
+
+export async function apiLeaveGuild(): Promise<{
+  ok: boolean;
+  guildName?: string;
+  disbanded?: boolean;
+  myGuild?: GuildInfo | null;
+  guilds?: GuildInfo[];
+  error?: string;
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    guildName?: string;
+    disbanded?: boolean;
+    myGuild?: GuildInfo | null;
+    guilds?: GuildInfo[];
+    error?: string;
+  }>('/api/guilds/leave', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  if (res.networkError || !res.ok || !res.data?.ok) {
+    return { ok: false, error: res.data?.error || '退出行会失败' };
+  }
+  return res.data;
+}
+
+export async function apiDonateGuild(payload: {
+  heroName: string;
+  classId: HeroClassId;
+  level: number;
+}): Promise<{
+  ok: boolean;
+  guild?: GuildInfo;
+  leveledUp?: boolean;
+  myGuild?: GuildInfo | null;
+  guilds?: GuildInfo[];
+  error?: string;
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    guild?: GuildInfo;
+    leveledUp?: boolean;
+    myGuild?: GuildInfo | null;
+    guilds?: GuildInfo[];
+    error?: string;
+  }>('/api/guilds/donate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (res.networkError || !res.ok || !res.data?.ok) {
+    return { ok: false, error: res.data?.error || '行会捐献失败' };
   }
   return res.data;
 }

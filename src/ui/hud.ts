@@ -264,6 +264,7 @@ export class HudView {
               <button type="button" class="hero-mini-btn is-hidden" data-el="cloud-sync-btn" title="立即将当前进度同步到云端服务器">同步</button>
               <button type="button" class="hero-mini-btn" data-role="switch-character" title="保存当前进度并返回角色大厅切换角色">换角</button>
               <button type="button" class="hero-mini-btn is-boss" data-role="open-worldboss" title="全服共斗世界首领讨伐 [V]">魔龙</button>
+              <button type="button" class="hero-mini-btn is-guild" data-role="open-guild" title="圣域行会与战盟战旗 [G]">行会</button>
               <button type="button" class="hero-mini-btn" data-role="open-market" title="打开全服玩家拍卖行 [P]">拍卖</button>
               <button type="button" class="hero-mini-btn is-gold" data-role="open-leaderboard" title="查看全服圣域英雄排行榜 [L]">榜单</button>
             </div>
@@ -654,6 +655,12 @@ export class HudView {
       void this.actions.refreshWorldBoss();
     });
 
+    this.mustQuery('[data-role="open-guild"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.actions.openModal('guild');
+      void this.actions.refreshGuilds();
+    });
+
     this.mustQuery('[data-role="switch-character"]').addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.actions.returnToCharacterSelect();
@@ -804,7 +811,7 @@ export class HudView {
     }
 
     this.heroLvEl.textContent = `Lv.${player.level}`;
-    this.heroNameEl.textContent = player.name;
+    this.heroNameEl.textContent = player.guildTag ? `[${player.guildTag}] ${player.name}` : player.name;
     const titleDef = player.activeTitle
       ? TITLE_DEFINITIONS.find((t) => t.id === player.activeTitle)
       : undefined;

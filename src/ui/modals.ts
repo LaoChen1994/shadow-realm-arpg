@@ -160,6 +160,9 @@ export class ModalView {
   private marketTab: 'browse' | 'sell' | 'mine' = 'browse';
   private marketSellItemId: string | null = null;
   private marketSellPrice = '1200';
+  private guildNameInput = '';
+  private guildTagInput = '';
+  private guildNoticeInput = '';
   private buildCodeInput = '';
   private confirmReset = false;
   private feedback: FeedbackMessage | null = null;
@@ -380,6 +383,12 @@ export class ModalView {
         const rSig = wb ? wb.rankings.map((r) => `${r.rank}:${r.totalDamage}`).join(',') : '';
         return `wb|${wb ? `${wb.cycle}:${wb.hp}:${wb.alive ? 1 : 0}:${wb.canClaimReward ? 1 : 0}:${wb.rewardClaimed ? 1 : 0}:${wb.myDamage}` : 'null'}|${rSig}|${player.stats.powerScore}|${this.feedbackSeq}`;
       }
+      case 'guild': {
+        const mg = state.myGuild;
+        const gSig = state.guilds.map((g) => `${g.id}:${g.level}:${g.exp}:${g.memberCount}`).join(',');
+        const mgSig = mg ? `${mg.id}:${mg.level}:${mg.exp}:${mg.memberCount}:${mg.members.map((m) => m.contribution).join(',')}` : 'none';
+        return `gld|${state.account.status}|${state.account.username ?? ''}|${player.gold}|${player.stats.powerScore}|${mgSig}|${gSig}|${this.feedbackSeq}`;
+      }
     }
   }
 
@@ -434,6 +443,9 @@ export class ModalView {
         break;
       case 'worldboss':
         this.root.innerHTML = this.renderWorldBossModal(state);
+        break;
+      case 'guild':
+        this.root.innerHTML = this.renderGuildModal(state);
         break;
     }
   }
@@ -3251,6 +3263,219 @@ export class ModalView {
     );
   }
 
+  private renderGuildModal(state: WorldState): string {
+    const acct = state.account;
+    const isAuth = acct.status === 'authenticated';
+    const player = state.player;
+    const myGuild = state.myGuild;
+    const guilds = state.guilds;
+
+    const headerStats = `
+      <span class="tabular-nums">金币 ${player.gold.toLocaleString()}</span>
+      <span class="tabular-nums" style="color:#ffd866">战力 ${player.stats.powerScore.toLocaleString()}</span>
+    `;
+
+    if (myGuild) {
+      const expPct = myGuild.level >= 10
+        ? 100
+        : Math.max(0, Math.min(100, (myGuild.exp / Math.max(1, myGuild.expToNext)) * 100));
+      const buffPct = myGuild.level * 2;
+      const memberRows = myGuild.members
+        .map((m, idx) => {
+          const cls = HERO_CLASSES[m.classId] ?? HERO_CLASSES.warrior;
+          const isMe = m.userId === acct.userId;
+          return `
+            <tr class="${isMe ? 'is-me' : ''}">
+              <td class="tabular-nums">#${idx + 1}</td>
+              <td>
+                <span class="guild-role-badge ${m.role === 'leader' ? 'is-leader' : ''}">${m.role === 'leader' ? '盟主' : '战将'}</span>
+                <strong>${escapeHtml(m.heroName)}</strong>
+                <span class="muted-sub">(${escapeHtml(m.username)})</span>
+              </td>
+              <td style="color:${cls.accentColor}">${escapeHtml(cls.name)}</td>
+              <td class="tabular-nums">Lv.${m.level}</td>
+              <td class="tabular-nums" style="color:#ffd866;font-weight:700">${m.contribution.toLocaleString()}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      return this.wrapModal(
+        '圣域行会 · 战盟大厅 [G]',
+        headerStats,
+        `
+          ${this.renderFeedbackBanner()}
+          <div class="guild-hall-banner">
+            <div class="guild-hall-top">
+              <div>
+                <div class="guild-hall-title">
+                  <span class="guild-tag-pill">[${escapeHtml(myGuild.tag)}]</span>
+                  <strong>${escapeHtml(myGuild.name)}</strong>
+                  <span class="guild-lv-pill">Lv.${myGuild.level}</span>
+                </div>
+                <div class="guild-hall-notice">公告：${escapeHtml(myGuild.notice)}</div>
+              </div>
+              <div class="guild-hall-actions">
+                <button type="button" class="gothic-btn gothic-btn-sm" data-action="guild-refresh">刷新</button>
+                <button type="button" class="gothic-btn gothic-btn-sm gothic-btn-danger" data-action="guild-leave">退出行会</button>
+              </div>
+            </div>
+
+            <div class="guild-exp-track">
+              <div class="guild-exp-fill" style="width:${expPct.toFixed(1)}%"></div>
+              <div class="guild-exp-text tabular-nums">
+                ${myGuild.level >= 10 ? '已达最高战盟等级 Lv.10' : `战盟经验 ${myGuild.exp} / ${myGuild.expToNext} (${expPct.toFixed(0)}%)`}
+              </div>
+            </div>
+
+            <div class="guild-buff-row">
+              <div class="guild-buff-pill">
+                <span>全员圣域战旗加持：</span>
+                <strong>攻击力 +${buffPct}% · 最大生命 +${buffPct}% · 战力 +${myGuild.level * 90}</strong>
+              </div>
+              <button
+                type="button"
+                class="gothic-btn gothic-btn-gold"
+                data-action="guild-donate"
+                ${player.gold < 500 ? 'disabled' : ''}
+              >
+                行会捐献（500 金币 → +100 经验）
+              </button>
+            </div>
+          </div>
+
+          <div class="guild-section-head">
+            <span>战盟成员与贡献榜（${myGuild.memberCount} / ${myGuild.maxMembers}）</span>
+            <span class="muted-sub">捐献金币可提升行会等级，最高 Lv.10（+20% 攻血）</span>
+          </div>
+          <div class="lb-table-wrap">
+            <table class="lb-table">
+              <thead>
+                <tr>
+                  <th>序位</th>
+                  <th>成员名号</th>
+                  <th>职业</th>
+                  <th>等级</th>
+                  <th>累计贡献</th>
+                </tr>
+              </thead>
+              <tbody>${memberRows}</tbody>
+            </table>
+          </div>
+        `,
+        'modal-window-lg',
+      );
+    }
+
+    const createCardHtml = isAuth
+      ? `
+        <div class="guild-create-card">
+          <div class="guild-create-title">创立全新圣域战盟（消耗 1,000 金币）</div>
+          <div class="guild-form-grid">
+            <input
+              type="text"
+              class="auth-input"
+              maxlength="12"
+              placeholder="行会名称（2-12字，如：赤月战盟）"
+              value="${escapeHtml(this.guildNameInput)}"
+              data-role="guild-name-input"
+            />
+            <input
+              type="text"
+              class="auth-input"
+              maxlength="4"
+              placeholder="徽章简称（1-4字，如：赤月）"
+              value="${escapeHtml(this.guildTagInput)}"
+              data-role="guild-tag-input"
+            />
+            <input
+              type="text"
+              class="auth-input"
+              maxlength="60"
+              placeholder="招募公告（可选）"
+              value="${escapeHtml(this.guildNoticeInput)}"
+              data-role="guild-notice-input"
+            />
+            <button
+              type="button"
+              class="gothic-btn gothic-btn-gold"
+              data-action="guild-create"
+              ${player.gold < 1000 ? 'disabled' : ''}
+            >
+              创立行会（1,000 金）
+            </button>
+          </div>
+        </div>
+      `
+      : `
+        <div class="guild-guest-banner">
+          <span>游客模式仅可浏览全服行会榜单；返回大厅登录云端账号即可创立或加入圣域行会，激活永久战旗属性加成！</span>
+          <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-action="guild-go-login">去登录通行证</button>
+        </div>
+      `;
+
+    const guildRows =
+      guilds.length > 0
+        ? guilds
+            .map(
+              (g, idx) => `
+              <tr>
+                <td class="tabular-nums">#${idx + 1}</td>
+                <td>
+                  <span class="guild-tag-pill">[${escapeHtml(g.tag)}]</span>
+                  <strong>${escapeHtml(g.name)}</strong>
+                  <div class="muted-sub">${escapeHtml(g.notice)}</div>
+                </td>
+                <td class="tabular-nums" style="color:#ffd866;font-weight:700">Lv.${g.level} (+${g.level * 2}%攻血)</td>
+                <td>${escapeHtml(g.leaderUsername)}</td>
+                <td class="tabular-nums">${g.memberCount} / ${g.maxMembers}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="gothic-btn gothic-btn-sm gothic-btn-gold"
+                    data-action="guild-join"
+                    data-guild-id="${escapeHtml(g.id)}"
+                    ${!isAuth || g.memberCount >= g.maxMembers ? 'disabled' : ''}
+                  >
+                    加入战盟
+                  </button>
+                </td>
+              </tr>
+            `,
+            )
+            .join('')
+        : `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);padding:18px">全服尚未建立圣域行会，快来成为首位战盟盟主！</td></tr>`;
+
+    return this.wrapModal(
+      '圣域行会 · 全服战盟招募 [G]',
+      headerStats,
+      `
+        ${this.renderFeedbackBanner()}
+        ${createCardHtml}
+        <div class="guild-section-head">
+          <span>全服圣域行会榜（共 ${guilds.length} 个战盟）</span>
+          <button type="button" class="gothic-btn gothic-btn-sm" data-action="guild-refresh">刷新列表</button>
+        </div>
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>排名</th>
+                <th>战盟名称 / 公告</th>
+                <th>等级与战旗加成</th>
+                <th>盟主</th>
+                <th>成员数</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>${guildRows}</tbody>
+          </table>
+        </div>
+      `,
+      'modal-window-lg',
+    );
+  }
+
   private renderFeedbackBanner(): string {
     if (!this.feedback) return '';
     return `<div class="modal-feedback ${this.feedback.ok ? '' : 'is-fail'}">${escapeHtml(this.feedback.text)}</div>`;
@@ -3307,6 +3532,12 @@ export class ModalView {
       this.buildCodeInput = val;
     } else if (target.dataset.role === 'market-price-input') {
       this.marketSellPrice = val;
+    } else if (target.dataset.role === 'guild-name-input') {
+      this.guildNameInput = val;
+    } else if (target.dataset.role === 'guild-tag-input') {
+      this.guildTagInput = val;
+    } else if (target.dataset.role === 'guild-notice-input') {
+      this.guildNoticeInput = val;
     }
   }
 
@@ -4070,6 +4301,54 @@ export class ModalView {
         void this.actions.claimWorldBossReward().then((res) => {
           this.setFeedback(res.ok, res.message);
         });
+        break;
+      }
+
+      case 'guild-refresh': {
+        void this.actions.refreshGuilds().then(() => {
+          this.setFeedback(true, '全服行会列表与战旗数据已刷新！');
+        });
+        break;
+      }
+
+      case 'guild-create': {
+        void this.actions.createGuild(this.guildNameInput, this.guildTagInput, this.guildNoticeInput).then((res) => {
+          if (res.ok) {
+            this.guildNameInput = '';
+            this.guildTagInput = '';
+            this.guildNoticeInput = '';
+          }
+          this.setFeedback(res.ok, res.message);
+        });
+        break;
+      }
+
+      case 'guild-join': {
+        const gid = actionEl.dataset.guildId;
+        if (gid) {
+          void this.actions.joinGuild(gid).then((res) => {
+            this.setFeedback(res.ok, res.message);
+          });
+        }
+        break;
+      }
+
+      case 'guild-leave': {
+        void this.actions.leaveGuild().then((res) => {
+          this.setFeedback(res.ok, res.message);
+        });
+        break;
+      }
+
+      case 'guild-donate': {
+        void this.actions.donateGuild().then((res) => {
+          this.setFeedback(res.ok, res.message);
+        });
+        break;
+      }
+
+      case 'guild-go-login': {
+        this.actions.returnToCharacterSelect();
         break;
       }
 

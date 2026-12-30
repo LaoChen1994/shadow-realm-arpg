@@ -474,4 +474,83 @@ describe('Shadow Realm Backend Account & Cloud Save Server', () => {
     });
     expect(claimDup.status).toBe(400);
   });
+
+  it('persists Guild lifecycle: create, join, donate to level up, and leadership transfer on leave', async () => {
+    const srv = await startTestServer();
+
+    const r1 = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'guild_leader', password: 'Password1!' }),
+    });
+    const leader = (await r1.json()) as { token: string };
+
+    const r2 = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'guild_member', password: 'Password2!' }),
+    });
+    const member = (await r2.json()) as { token: string };
+
+    // 1. Leader creates guild
+    const createRes = await fetch(`${srv.baseUrl}/api/guilds/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${leader.token}` },
+      body: JSON.stringify({
+        name: '赤月战盟',
+        tag: '赤月',
+        notice: '共伐赤月魔龙，勇闯恶魔广场！',
+        heroName: '赤月盟主',
+        classId: 'warrior',
+        level: 18,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { ok: boolean; guild: { id: string; level: number; tag: string } };
+    expect(created.ok).toBe(true);
+    expect(created.guild.level).toBe(1);
+    expect(created.guild.tag).toBe('赤月');
+
+    // 2. Member joins guild
+    const joinRes = await fetch(`${srv.baseUrl}/api/guilds/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
+      body: JSON.stringify({
+        guildId: created.guild.id,
+        heroName: '暗影死灵',
+        classId: 'summoner',
+        level: 15,
+      }),
+    });
+    expect(joinRes.status).toBe(200);
+    const joined = (await joinRes.json()) as { ok: boolean; guild: { memberCount: number } };
+    expect(joined.guild.memberCount).toBe(2);
+
+    // 3. Donate 3 times (3 * 100 = 300 EXP -> levels up from Lv.1 to Lv.2!)
+    type DonateRes = { ok: boolean; leveledUp: boolean; guild: { level: number; exp: number } };
+    let lastDonate: DonateRes | null = null;
+    for (let i = 0; i < 3; i += 1) {
+      const dRes = await fetch(`${srv.baseUrl}/api/guilds/donate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${member.token}` },
+        body: JSON.stringify({ heroName: '暗影死灵', classId: 'summoner', level: 15 }),
+      });
+      expect(dRes.status).toBe(200);
+      lastDonate = (await dRes.json()) as DonateRes;
+    }
+    expect(lastDonate?.leveledUp).toBe(true);
+    expect(lastDonate?.guild.level).toBe(2);
+
+    // 4. Leader leaves -> leadership transfers cleanly to guild_member!
+    const leaveRes = await fetch(`${srv.baseUrl}/api/guilds/leave`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${leader.token}` },
+      body: JSON.stringify({}),
+    });
+    expect(leaveRes.status).toBe(200);
+    const left = (await leaveRes.json()) as { ok: boolean; disbanded: boolean; guilds: Array<{ leaderUsername: string; memberCount: number }> };
+    expect(left.disbanded).toBe(false);
+    expect(left.guilds[0].leaderUsername).toBe('guild_member');
+    expect(left.guilds[0].memberCount).toBe(1);
+  });
 });
