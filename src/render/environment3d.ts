@@ -13,7 +13,7 @@ import type {
   WorldState,
   ZoneId,
 } from '../shared/types.ts';
-import { createRoadTexture } from './textures3d.ts';
+import { createRoadTexture, getSharedSurfaceMaps } from './textures3d.ts';
 import { WORLD_SCALE, type ZoneTextureMap } from './types3d.ts';
 
 // Exact road network matching src/core/world.ts for zero obstacle collision & seamless navigation
@@ -638,18 +638,26 @@ export class Environment3D {
       flatShading: true,
     });
 
+    const surf = getSharedSurfaceMaps();
+
     this.sharedMats.brassTrim = new THREE.MeshStandardMaterial({
-      color: '#b8924a',
-      roughness: 0.36,
-      metalness: 0.82,
+      color: '#d4a64e',
+      bumpMap: surf.metal,
+      bumpScale: 0.025,
+      roughness: 0.30,
+      metalness: 0.88,
+      envMapIntensity: 1.4,
       emissive: new THREE.Color('#3a2708'),
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.20,
     });
 
     this.sharedMats.forgedIron = new THREE.MeshStandardMaterial({
-      color: '#2c2f36',
-      roughness: 0.42,
-      metalness: 0.82,
+      color: '#464e5c',
+      bumpMap: surf.metal,
+      bumpScale: 0.028,
+      roughness: 0.36,
+      metalness: 0.86,
+      envMapIntensity: 1.35,
     });
 
     this.sharedMats.emberRing = new THREE.MeshStandardMaterial({
@@ -756,36 +764,44 @@ export class Environment3D {
 
     // --- MU / Legend Architectural Landmark Shared Materials ---
     this.sharedMats.townPlaster = new THREE.MeshStandardMaterial({
-      color: '#9c8f7a',
-      roughness: 0.9,
+      color: '#a3947e',
+      bumpMap: surf.stone,
+      bumpScale: 0.05,
+      roughness: 0.88,
       metalness: 0.04,
     });
 
     this.sharedMats.timberDark = new THREE.MeshStandardMaterial({
-      color: '#422d1e',
-      bumpMap: this.textures.darkwood.bumpMap,
-      bumpScale: 0.14,
-      roughness: 0.92,
-      metalness: 0.05,
+      color: '#4d3422',
+      bumpMap: surf.wood,
+      bumpScale: 0.08,
+      roughness: 0.88,
+      metalness: 0.06,
     });
 
     this.sharedMats.roofSlate = new THREE.MeshStandardMaterial({
-      color: '#2c3242',
-      roughness: 0.72,
-      metalness: 0.16,
+      color: '#343c4f',
+      bumpMap: surf.stone,
+      bumpScale: 0.05,
+      roughness: 0.68,
+      metalness: 0.20,
       flatShading: true,
     });
 
     this.sharedMats.roofSapphire = new THREE.MeshStandardMaterial({
-      color: '#1f3e6e',
-      roughness: 0.58,
-      metalness: 0.24,
+      color: '#244880',
+      bumpMap: surf.stone,
+      bumpScale: 0.045,
+      roughness: 0.54,
+      metalness: 0.26,
       flatShading: true,
     });
 
     this.sharedMats.bannerCrimson = new THREE.MeshStandardMaterial({
-      color: '#8e1f24',
-      roughness: 0.85,
+      color: '#9c2228',
+      bumpMap: surf.cloth,
+      bumpScale: 0.04,
+      roughness: 0.82,
       metalness: 0.06,
       side: THREE.DoubleSide,
     });
@@ -807,42 +823,45 @@ export class Environment3D {
     });
 
     this.sharedMats.goblinLeather = new THREE.MeshStandardMaterial({
-      color: '#6b472b',
-      roughness: 0.92,
-      metalness: 0.04,
-      flatShading: true,
+      color: '#764e2e',
+      bumpMap: surf.cloth,
+      bumpScale: 0.06,
+      roughness: 0.88,
+      metalness: 0.05,
       side: THREE.DoubleSide,
     });
 
     this.sharedMats.caveCliff = new THREE.MeshStandardMaterial({
-      color: '#34394a',
+      color: '#3e455c',
       map: this.textures.bonegrave.map,
       bumpMap: this.textures.bonegrave.bumpMap,
-      bumpScale: 0.24,
-      roughness: 0.86,
-      metalness: 0.14,
+      bumpScale: 0.28,
+      roughness: 0.82,
+      metalness: 0.18,
       flatShading: true,
     });
 
     this.sharedMats.crystalAmethyst = new THREE.MeshStandardMaterial({
-      color: '#b494ff',
-      roughness: 0.16,
-      metalness: 0.18,
-      emissive: new THREE.Color('#7a5cff'),
-      emissiveIntensity: 1.75,
+      color: '#8b4dff',
+      roughness: 0.14,
+      metalness: 0.34,
+      envMapIntensity: 1.6,
+      emissive: new THREE.Color('#6424df'),
+      emissiveIntensity: 0.92,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.90,
       flatShading: true,
     });
 
     this.sharedMats.crystalCyan = new THREE.MeshStandardMaterial({
-      color: '#9cf4ff',
-      roughness: 0.15,
-      metalness: 0.2,
-      emissive: new THREE.Color('#38d9ff'),
-      emissiveIntensity: 1.75,
+      color: '#28caff',
+      roughness: 0.14,
+      metalness: 0.34,
+      envMapIntensity: 1.6,
+      emissive: new THREE.Color('#0f8cd8'),
+      emissiveIntensity: 0.92,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.90,
       flatShading: true,
     });
 
@@ -862,9 +881,25 @@ export class Environment3D {
       emissiveIntensity: 2.3,
     });
 
-    // Shared landmark geometries
-    this.sharedGeos.crystalSpire = new THREE.CylinderGeometry(0.05, 0.36, 2.2, 6);
-    this.sharedGeos.palisadeStake = new THREE.CylinderGeometry(0.08, 0.18, 2.35, 6);
+    // Shared landmark geometries (true faceted hexagonal quartz crystal prism + sharpened palisade)
+    this.sharedGeos.crystalSpire = new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.01, -1.1),
+        new THREE.Vector2(0.36, -1.0),
+        new THREE.Vector2(0.32, 0.42),
+        new THREE.Vector2(0.02, 1.15),
+      ],
+      6,
+    );
+    this.sharedGeos.palisadeStake = new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.01, -1.18),
+        new THREE.Vector2(0.19, -1.15),
+        new THREE.Vector2(0.15, 0.72),
+        new THREE.Vector2(0.01, 1.22),
+      ],
+      6,
+    );
     this.sharedGeos.merlon = new THREE.BoxGeometry(0.92, 0.72, 1.38);
     this.sharedGeos.cliffCrag = new THREE.DodecahedronGeometry(2.4, 0);
     this.sharedGeos.volcanicSpire = new THREE.ConeGeometry(1.65, 6.2, 6);
@@ -1288,20 +1323,87 @@ export class Environment3D {
         baseOpacity: 0.62,
       });
 
-      // Low perimeter ritual boundary curb stones (outside playable boss combat circle)
-      const curbGeo = new THREE.BoxGeometry(1.3, 0.85, 0.62);
+      // Sculpted Gothic Boss Altar Monoliths & Alternating Roaring Fire-Cauldron Braziers
+      const plinthGeo = new THREE.CylinderGeometry(0.68, 0.84, 0.42, 6);
+      const colGeo = new THREE.CylinderGeometry(0.42, 0.54, 1.95, 6);
+      const capGeo = new THREE.CylinderGeometry(0.62, 0.44, 0.32, 6);
+      const collarGeo = new THREE.TorusGeometry(0.48, 0.06, 6, 12);
+      const isNecroArena = arena.style === 'necrotic';
       for (let i = 0; i < arena.pillarCount; i++) {
         const a = (i / arena.pillarCount) * Math.PI * 2;
-        const stone = new THREE.Mesh(curbGeo, arena.stoneMat);
-        stone.position.set(
-          Math.cos(a) * (arena.radius + 0.5),
-          0.42,
-          Math.sin(a) * (arena.radius + 0.5),
-        );
-        stone.rotation.y = -a + Math.PI * 0.5;
-        stone.castShadow = true;
-        stone.receiveShadow = true;
-        grp.add(stone);
+        const px = Math.cos(a) * (arena.radius + 0.65);
+        const pz = Math.sin(a) * (arena.radius + 0.65);
+        const monolith = new THREE.Group();
+        monolith.position.set(px, 0, pz);
+        monolith.rotation.y = -a + Math.PI * 0.5;
+
+        const pl = new THREE.Mesh(plinthGeo, arena.stoneMat);
+        pl.position.y = 0.21;
+        pl.castShadow = true;
+        pl.receiveShadow = true;
+        monolith.add(pl);
+
+        const isTallBrazier = i % 2 === 0;
+        const colH = isTallBrazier ? 1.0 : 0.62;
+        const col = new THREE.Mesh(colGeo, arena.stoneMat);
+        col.position.y = 0.42 + 0.975 * colH;
+        col.scale.set(1, colH, 1);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        monolith.add(col);
+
+        const collar = new THREE.Mesh(collarGeo, arena.trimMat);
+        collar.rotation.x = Math.PI * 0.5;
+        collar.position.y = 0.42 + 1.45 * colH;
+        monolith.add(collar);
+
+        const cap = new THREE.Mesh(capGeo, arena.stoneMat);
+        cap.position.y = 0.42 + 1.95 * colH + 0.14;
+        cap.castShadow = true;
+        monolith.add(cap);
+
+        if (isTallBrazier) {
+          const bowlY = 0.42 + 1.95 + 0.34;
+          const bowl = new THREE.Mesh(this.sharedGeos.torchBowl, this.sharedMats.forgedIron);
+          bowl.position.y = bowlY;
+          bowl.scale.set(1.45, 1.25, 1.45);
+          monolith.add(bowl);
+
+          const coals = new THREE.Mesh(
+            this.sharedGeos.torchCoals,
+            isNecroArena ? this.sharedMats.coalsNecro : this.sharedMats.coalsHot,
+          );
+          coals.position.y = bowlY + 0.14;
+          coals.scale.set(1.35, 0.55, 1.35);
+          monolith.add(coals);
+
+          const outerFlame = new THREE.Mesh(
+            this.sharedGeos.flameOuter,
+            isNecroArena ? this.sharedMats.flameOuterNecro : this.sharedMats.flameOuterWarm,
+          );
+          outerFlame.position.y = bowlY + 0.68;
+          outerFlame.scale.set(1.35, 1.45, 1.35);
+          monolith.add(outerFlame);
+
+          const innerFlame = new THREE.Mesh(
+            this.sharedGeos.flameInner,
+            isNecroArena ? this.sharedMats.flameInnerNecro : this.sharedMats.flameInnerWarm,
+          );
+          innerFlame.position.y = bowlY + 0.54;
+          innerFlame.scale.set(1.25, 1.32, 1.25);
+          monolith.add(innerFlame);
+
+          this.landmarkTorches.push({
+            x: arena.x * WORLD_SCALE + px,
+            z: arena.y * WORLD_SCALE + pz,
+            outerFlame,
+            innerFlame,
+            phase: i * 1.15,
+            isNecro: isNecroArena,
+            baseScale: 1.35,
+          });
+        }
+        grp.add(monolith);
       }
 
       this.overworldGroup.add(grp);
@@ -2000,43 +2102,139 @@ export class Environment3D {
       rail.position.set(0, 1.35, -1.75);
       g.add(rail);
 
-      // 2. Patched weathered leather goblin tent
-      const tent = new THREE.Mesh(
-        new THREE.ConeGeometry(1.75, 2.35, 5),
-        this.sharedMats.goblinLeather,
-      );
-      tent.position.set(-1.1, 1.18, -0.35);
-      tent.rotation.y = 0.4;
-      tent.castShadow = true;
-      tent.receiveShadow = true;
-      g.add(tent);
+      // 2. Sculpted Timber-Framed Goblin War-Tent (A-frame hide roof, lashed cross-poles, open dark entry & raid barrels!)
+      const tentGrp = new THREE.Group();
+      tentGrp.position.set(-1.15, 0, -0.30);
+      tentGrp.rotation.y = 0.35;
 
-      // Wooden ridge totem pole beside tent
-      const pole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.11, 3.1, 5),
+      // Crossed wooden ridge poles protruding cleanly above tent roof
+      const poleLen = 2.85;
+      const tPoleGeo = new THREE.CylinderGeometry(0.06, 0.08, poleLen, 6);
+      for (const zOff of [-1.05, 1.05]) {
+        const pL = new THREE.Mesh(tPoleGeo, this.sharedMats.timberDark);
+        pL.position.set(-0.56, 1.18, zOff);
+        pL.rotation.z = -0.48;
+        pL.castShadow = true;
+        tentGrp.add(pL);
+
+        const pR = new THREE.Mesh(tPoleGeo, this.sharedMats.timberDark);
+        pR.position.set(0.56, 1.18, zOff);
+        pR.rotation.z = 0.48;
+        pR.castShadow = true;
+        tentGrp.add(pR);
+      }
+      // Horizontal timber ridge beam
+      const ridgeBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.07, 0.07, 2.55, 6),
         this.sharedMats.timberDark,
       );
-      pole.position.set(1.55, 1.55, -0.55);
-      pole.rotation.z = -0.09;
+      ridgeBeam.position.set(0, 2.02, 0);
+      ridgeBeam.rotation.x = Math.PI * 0.5;
+      ridgeBeam.castShadow = true;
+      tentGrp.add(ridgeBeam);
+
+      // Sloped stretched hide tent roof panels (left & right flaps) + rear wall + dark interior shadow
+      const roofFlapGeo = new THREE.BoxGeometry(1.75, 0.08, 2.35);
+      const flapL = new THREE.Mesh(roofFlapGeo, this.sharedMats.goblinLeather);
+      flapL.position.set(-0.68, 1.18, 0);
+      flapL.rotation.z = 0.96;
+      flapL.castShadow = true;
+      flapL.receiveShadow = true;
+      tentGrp.add(flapL);
+
+      const flapR = new THREE.Mesh(roofFlapGeo, this.sharedMats.goblinLeather);
+      flapR.position.set(0.68, 1.18, 0);
+      flapR.rotation.z = -0.96;
+      flapR.castShadow = true;
+      flapR.receiveShadow = true;
+      tentGrp.add(flapR);
+
+      // Decorative crimson war-cloth stripe along the tent ridge
+      const ridgeCloth = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.12, 2.28),
+        this.sharedMats.bannerCrimson,
+      );
+      ridgeCloth.position.set(0, 2.04, 0);
+      tentGrp.add(ridgeCloth);
+
+      // Dark triangular tent interior entrance depth
+      const darkEntry = new THREE.Mesh(
+        new THREE.ConeGeometry(1.05, 1.78, 3),
+        this.sharedMats.forgedIron,
+      );
+      darkEntry.position.set(0, 0.90, 0.08);
+      darkEntry.scale.set(1.05, 1.0, 0.88);
+      tentGrp.add(darkEntry);
+
+      // Stacked raid supply barrel & wooden crate beside tent
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.34, 0.72, 10),
+        this.sharedMats.timberDark,
+      );
+      barrel.position.set(1.52, 0.36, 0.55);
+      barrel.castShadow = true;
+      tentGrp.add(barrel);
+      const barrelHoop = new THREE.Mesh(
+        new THREE.TorusGeometry(0.34, 0.025, 6, 14),
+        this.sharedMats.forgedIron,
+      );
+      barrelHoop.rotation.x = Math.PI * 0.5;
+      barrelHoop.position.set(1.52, 0.52, 0.55);
+      tentGrp.add(barrelHoop);
+
+      const crate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.54, 0.58),
+        this.sharedMats.timberDark,
+      );
+      crate.position.set(1.42, 0.27, -0.18);
+      crate.rotation.y = 0.28;
+      crate.castShadow = true;
+      tentGrp.add(crate);
+
+      g.add(tentGrp);
+
+      // Wooden ridge totem pole beside tent with bone cross-bar & tattered war banner
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.11, 3.25, 7),
+        this.sharedMats.timberDark,
+      );
+      pole.position.set(1.65, 1.62, -0.65);
+      pole.rotation.z = -0.08;
       pole.castShadow = true;
       g.add(pole);
 
+      const crossTotem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.045, 1.12, 6),
+        this.sharedMats.timberDark,
+      );
+      crossTotem.position.set(1.76, 2.86, -0.65);
+      crossTotem.rotation.z = Math.PI * 0.5;
+      g.add(crossTotem);
+
       const pennant = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.75, 1.15),
+        new THREE.PlaneGeometry(0.84, 1.24),
         this.sharedMats.bannerCrimson,
       );
-      pennant.position.set(1.9, 2.45, -0.55);
+      pennant.position.set(1.98, 2.38, -0.65);
       g.add(pennant);
 
-      // 3. Crackling goblin campfire (stone ring + charred logs + flickering 3D flames)
+      // 3. Crackling goblin campfire (stone ring + crossed charred timber logs + flickering 3D flames)
       const fireX = 0.85;
       const fireZ = 0.95;
-      for (let s = 0; s < 6; s++) {
-        const sa = (s / 6) * Math.PI * 2;
+      for (let s = 0; s < 8; s++) {
+        const sa = (s / 8) * Math.PI * 2;
         const pebble = new THREE.Mesh(this.sharedGeos.rockShard, this.sharedMats.stoneMossRock);
-        pebble.position.set(fireX + Math.cos(sa) * 0.55, 0.14, fireZ + Math.sin(sa) * 0.55);
-        pebble.scale.set(0.6, 0.45, 0.6);
+        pebble.position.set(fireX + Math.cos(sa) * 0.62, 0.14, fireZ + Math.sin(sa) * 0.62);
+        pebble.scale.set(0.55, 0.42, 0.55);
         g.add(pebble);
+      }
+      // Crossed charred campfire logs
+      const logGeo = new THREE.CylinderGeometry(0.085, 0.095, 0.98, 6);
+      for (let l = 0; l < 3; l++) {
+        const log = new THREE.Mesh(logGeo, this.sharedMats.barkDark);
+        log.position.set(fireX, 0.16, fireZ);
+        log.rotation.set(0, (l / 3) * Math.PI, Math.PI * 0.44);
+        g.add(log);
       }
       const embers = new THREE.Mesh(this.sharedGeos.torchCoals, this.sharedMats.coalsHot);
       embers.position.set(fireX, 0.16, fireZ);
@@ -2961,37 +3159,57 @@ export class Environment3D {
   private createTorchBrazierMesh(zone: ZoneId, wx: number, wz: number, seed: number): THREE.Group {
     const g = new THREE.Group();
     const isNecro = zone === 'bonegrave';
+    const trimMat = isNecro ? this.sharedMats.forgedIron : this.sharedMats.brassTrim;
 
+    // Stepped Octagonal Carved Stone Plinth
     const foot = new THREE.Mesh(this.sharedGeos.torchFoot, this.sharedMats.stoneSanctuary);
-    foot.position.y = 0.14;
+    foot.position.y = 0.16;
+    foot.scale.set(1.18, 1.15, 1.18);
     foot.castShadow = true;
     foot.receiveShadow = true;
     g.add(foot);
 
+    // Ornate Sculpted Forged-Iron Column + 3 Buttress Legs + Dual Gilded Collar Rings
     const stem = new THREE.Mesh(this.sharedGeos.torchStem, this.sharedMats.forgedIron);
     stem.position.y = 1.02;
     stem.castShadow = true;
     g.add(stem);
 
-    const collar = new THREE.Mesh(
-      this.sharedGeos.torchCollar,
-      isNecro ? this.sharedMats.forgedIron : this.sharedMats.brassTrim,
-    );
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const strut = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.055, 1.45, 6),
+        this.sharedMats.forgedIron,
+      );
+      strut.position.set(Math.cos(a) * 0.24, 0.88, Math.sin(a) * 0.24);
+      strut.rotation.set(Math.sin(a) * 0.22, 0, -Math.cos(a) * 0.22);
+      strut.castShadow = true;
+      g.add(strut);
+    }
+
+    const collar = new THREE.Mesh(this.sharedGeos.torchCollar, trimMat);
     collar.rotation.x = Math.PI * 0.5;
-    collar.position.y = 1.62;
+    collar.position.y = 1.56;
     g.add(collar);
 
     const bowl = new THREE.Mesh(this.sharedGeos.torchBowl, this.sharedMats.forgedIron);
     bowl.position.y = 1.98;
+    bowl.scale.set(1.22, 1.08, 1.22);
     bowl.castShadow = true;
     g.add(bowl);
+
+    const rim = new THREE.Mesh(this.sharedGeos.torchCollar, trimMat);
+    rim.rotation.x = Math.PI * 0.5;
+    rim.position.y = 2.12;
+    rim.scale.set(1.72, 1.72, 1.0);
+    g.add(rim);
 
     const coals = new THREE.Mesh(
       this.sharedGeos.torchCoals,
       isNecro ? this.sharedMats.coalsNecro : this.sharedMats.coalsHot,
     );
-    coals.position.y = 2.08;
-    coals.scale.set(1.0, 0.5, 1.0);
+    coals.position.y = 2.10;
+    coals.scale.set(1.18, 0.52, 1.18);
     g.add(coals);
 
     // Layered animated 3D flame meshes (outer + bright inner core)
@@ -2999,14 +3217,14 @@ export class Environment3D {
       this.sharedGeos.flameOuter,
       isNecro ? this.sharedMats.flameOuterNecro : this.sharedMats.flameOuterWarm,
     );
-    outerFlame.position.y = 2.52;
+    outerFlame.position.y = 2.54;
     g.add(outerFlame);
 
     const innerFlame = new THREE.Mesh(
       this.sharedGeos.flameInner,
       isNecro ? this.sharedMats.flameInnerNecro : this.sharedMats.flameInnerWarm,
     );
-    innerFlame.position.y = 2.42;
+    innerFlame.position.y = 2.44;
     g.add(innerFlame);
 
     this.animatedTorches.push({
