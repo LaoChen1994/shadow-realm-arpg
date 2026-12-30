@@ -4441,21 +4441,22 @@ export function createSummonRig(kind: SummonKind = 'wolf'): {
 // ---------------------------------------------------------------------------
 function buildChestInteractable(): InteractableRigController {
   const root = new THREE.Group();
+  const surf = getSharedSurfaceMaps();
 
-  const oakWood = new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.82, metalness: 0.08 });
-  const goldBand = new THREE.MeshStandardMaterial({ color: 0xdca83e, metalness: 0.90, roughness: 0.25 });
-  const darkIron = new THREE.MeshStandardMaterial({ color: 0x2f343e, metalness: 0.84, roughness: 0.36 });
+  const oakWood = new THREE.MeshStandardMaterial({ color: 0x5c3720, bumpMap: surf.wood, bumpScale: 0.04, roughness: 0.80, metalness: 0.08 });
+  const goldBand = new THREE.MeshStandardMaterial({ color: 0xe6b84c, bumpMap: surf.metal, bumpScale: 0.022, metalness: 0.92, roughness: 0.22, envMapIntensity: 1.45 });
+  const darkIron = new THREE.MeshStandardMaterial({ color: 0x3f4756, bumpMap: surf.metal, bumpScale: 0.025, metalness: 0.86, roughness: 0.34, envMapIntensity: 1.35 });
   const treasureGlow = new THREE.MeshStandardMaterial({
-    color: 0xffd858,
-    emissive: 0xffaa18,
-    emissiveIntensity: 2.3,
+    color: 0xffd24d,
+    emissive: 0xff9a14,
+    emissiveIntensity: 1.55,
     roughness: 0.18,
-    metalness: 0.75,
+    metalness: 0.80,
   });
   const gemRuby = new THREE.MeshStandardMaterial({
     color: 0xff3b52,
     emissive: 0xd81834,
-    emissiveIntensity: 1.8,
+    emissiveIntensity: 1.45,
     roughness: 0.15,
   });
 
@@ -4572,17 +4573,18 @@ function buildChestInteractable(): InteractableRigController {
 
 function buildShrineInteractable(item: WorldInteractable): InteractableRigController {
   const root = new THREE.Group();
+  const surf = getSharedSurfaceMaps();
   const shrineMeta = SHRINE_META[item.shrineKind ?? 'frenzy'];
   const shrineColor = new THREE.Color(shrineMeta.color);
 
-  const obsidian = new THREE.MeshStandardMaterial({ color: 0x22222c, roughness: 0.62, metalness: 0.45, flatShading: true });
-  const bronze = new THREE.MeshStandardMaterial({ color: 0xb88f46, metalness: 0.86, roughness: 0.30 });
+  const obsidian = new THREE.MeshStandardMaterial({ color: 0x302e3e, bumpMap: surf.stone, bumpScale: 0.04, roughness: 0.58, metalness: 0.48, envMapIntensity: 1.3, flatShading: true });
+  const bronze = new THREE.MeshStandardMaterial({ color: 0xd4a44a, bumpMap: surf.metal, bumpScale: 0.022, metalness: 0.90, roughness: 0.24, envMapIntensity: 1.45 });
   const crystalMat = new THREE.MeshStandardMaterial({
-    color: shrineColor.clone().lerp(new THREE.Color(0xffffff), 0.25),
+    color: shrineColor.clone().lerp(new THREE.Color(0xffffff), 0.15),
     emissive: shrineColor.clone(),
-    emissiveIntensity: 2.6,
-    roughness: 0.12,
-    metalness: 0.25,
+    emissiveIntensity: 1.45,
+    roughness: 0.14,
+    metalness: 0.32,
   });
 
   const addSolid = (
@@ -4609,27 +4611,31 @@ function buildShrineInteractable(item: WorldInteractable): InteractableRigContro
   addSolid(root, cachedGeo('sh_step2', () => new THREE.CylinderGeometry(0.68, 0.84, 0.24, 8)), obsidian, [0, 0.36, 0]);
   addSolid(root, cachedGeo('sh_trim', () => new THREE.TorusGeometry(0.76, 0.036, 6, 16)), bronze, [0, 0.48, 0], [Math.PI * 0.5, 0, 0]);
 
-  // Tall Sculpted 4-Pillar Rune Obelisk Cradle (y = 0.48..1.98)
-  addSolid(root, cachedGeo('sh_col', () => new THREE.CylinderGeometry(0.28, 0.38, 1.38, 6)), obsidian, [0, 1.16, 0]);
-  const prongGeo = cachedGeo('sh_prong', () => new THREE.ConeGeometry(0.12, 0.82, 4));
+  // Tall Sculpted Fluted 4-Pillar Gothic Rune Obelisk Cradle + Orbiting Astrolabe Ring (y = 0.48..2.2)
+  addSolid(root, cachedGeo('sh_col_v6', () => new THREE.CylinderGeometry(0.30, 0.42, 1.42, 8)), obsidian, [0, 1.18, 0]);
+  addSolid(root, cachedGeo('sh_col_ring', () => new THREE.TorusGeometry(0.36, 0.036, 8, 18)), bronze, [0, 1.24, 0], [Math.PI * 0.5, 0, 0]);
+  const pillarGeo = cachedGeo('sh_minipil', () => new THREE.CylinderGeometry(0.065, 0.085, 1.48, 8));
+  const prongGeo = cachedGeo('sh_prong_v6', () => new THREE.ConeGeometry(0.11, 0.84, 6));
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+    addSolid(root, pillarGeo, obsidian, [Math.cos(a) * 0.52, 1.22, Math.sin(a) * 0.52]);
     addSolid(
       root,
       prongGeo,
       bronze,
-      [Math.cos(a) * 0.42, 1.88, Math.sin(a) * 0.42],
+      [Math.cos(a) * 0.46, 2.02, Math.sin(a) * 0.46],
       [Math.sin(a) * 0.24, 0, -Math.cos(a) * 0.24],
     );
   }
 
-  // Levitating Rotating Radiant Crystal + Orbiting Mini Shards!
+  // Levitating Rotating Radiant Hexagonal Crystal + Gilded Astrolabe Halo + Mini Shards!
   const crystal = new THREE.Group();
-  crystal.position.set(0, 2.48, 0);
-  addSolid(crystal, cachedGeo('sh_cryst', () => new THREE.OctahedronGeometry(0.38, 0)), crystalMat, [0, 0, 0], undefined, [0.85, 1.55, 0.85], false);
-  const miniGeo = cachedGeo('sh_mini', () => new THREE.OctahedronGeometry(0.11, 0));
-  addSolid(crystal, miniGeo, crystalMat, [0.56, 0.08, 0], undefined, undefined, false);
-  addSolid(crystal, miniGeo, crystalMat, [-0.56, -0.08, 0], undefined, undefined, false);
+  crystal.position.set(0, 2.58, 0);
+  addSolid(crystal, cachedGeo('sh_cryst_v6', () => new THREE.OctahedronGeometry(0.38, 0)), crystalMat, [0, 0, 0], undefined, [0.85, 1.55, 0.85], false);
+  addSolid(crystal, cachedGeo('sh_halo_v6', () => new THREE.TorusGeometry(0.60, 0.030, 8, 24)), bronze, [0, 0, 0], [0.55, 0.25, 0], undefined, false);
+  const miniGeo = cachedGeo('sh_mini_v6', () => new THREE.OctahedronGeometry(0.11, 0));
+  addSolid(crystal, miniGeo, crystalMat, [0.62, 0.10, 0], undefined, undefined, false);
+  addSolid(crystal, miniGeo, crystalMat, [-0.62, -0.10, 0], undefined, undefined, false);
   root.add(crystal);
 
   // Translucent Glowing Energy Column Beacon & Base Rune Halo
