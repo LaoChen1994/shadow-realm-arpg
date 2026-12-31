@@ -1946,14 +1946,17 @@ describe('Cloud Save Throttling & Close-Retention Guard', () => {
     expect(st.player.lifeStats?.herbsGathered).toBe(1);
     expect(st.quests.find((q) => q.id === 'sq_herbal_gather')?.progress).toBe(1);
 
-    // 2. Fish at Sanctuary Jade Pond Pier
+    // 2. Fish at Sanctuary Jade Pond Pier (V12 interactive cast -> reel)
     const fishSpot = st.interactables.find((i) => i.kind === 'fishing_spot');
     expect(fishSpot).toBeDefined();
     st.player.x = fishSpot!.x;
     st.player.y = fishSpot!.y;
     expect(engine.interactNearestNpc()).toBe(true);
-    expect(st.player.lifeStats?.fishCaught).toBe(1);
-    expect(st.quests.find((q) => q.id === 'sq_lake_fishing')?.progress).toBe(1);
+    expect(st.fishing?.active).toBe(true);
+    expect(engine.interactNearestNpc()).toBe(true);
+    expect(st.fishing).toBeNull();
+    expect(st.player.lifeStats?.fishCaught).toBeGreaterThanOrEqual(1);
+    expect(st.quests.find((q) => q.id === 'sq_lake_fishing')?.progress).toBeGreaterThanOrEqual(1);
 
     // 3. Brew Vitality Elixir in Alchemy Workshop -> gains HP potions + completes sq_first_alchemy
     st.player.gold = 500;
@@ -1976,5 +1979,96 @@ describe('Cloud Save Throttling & Close-Retention Guard', () => {
     expect(st.player.gold).toBeGreaterThan(goldBefore);
     expect(engine.claimAchievement('ach_slay_10').ok).toBe(false);
     expect(STORY_CHAPTERS.length).toBe(8);
+  });
+
+  it('supports V12 interactive bite-timing fishing mini-game (perfect double rare catch & cancel)', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('warrior', '垂钓宗师');
+    const st = engine.getState();
+    const idleInput = {
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      mouseWorldX: 0,
+      mouseWorldY: 0,
+      mouseDown: false,
+    };
+
+    const fishSpot = st.interactables.find((i) => i.kind === 'fishing_spot');
+    expect(fishSpot).toBeDefined();
+    st.player.x = fishSpot!.x;
+    st.player.y = fishSpot!.y;
+
+    // Start cast -> cursor oscillates on engine.update
+    expect(engine.interactNearestNpc()).toBe(true);
+    expect(st.fishing?.active).toBe(true);
+    const startCursor = st.fishing!.cursor;
+    engine.update(0.05, idleInput);
+    expect(st.fishing!.cursor).not.toBe(startCursor);
+
+    // Land cursor squarely inside the golden perfect zone -> ×2 rare fish & 2× XP
+    st.fishing!.cursor = (st.fishing!.perfectStart + st.fishing!.perfectEnd) * 0.5;
+    const res = engine.reelFishing();
+    expect(res.ok).toBe(true);
+    expect(res.quality).toBe('perfect');
+    expect(st.fishing).toBeNull();
+    expect(fishSpot!.opened).toBe(true);
+    expect(st.player.lifeStats?.fishCaught).toBe(2);
+    expect(st.player.lifeStats?.rareFishCaught).toBe(2);
+    expect(st.player.lifeSkills?.fishingXp ?? 0).toBeGreaterThanOrEqual(0);
+
+    // Reset spot, cast again, then walk far away -> cancels cleanly without consuming spot
+    fishSpot!.opened = false;
+    fishSpot!.respawnTimer = 0;
+    expect(engine.interactNearestNpc()).toBe(true);
+    expect(st.fishing?.active).toBe(true);
+    st.player.x = fishSpot!.x + 260;
+    engine.update(0.05, idleInput);
+    expect(st.fishing).toBeNull();
+    expect(fishSpot!.opened).toBe(false);
+  });
+
+  it('supports V12 Tavern Innkeeper NPC meals, 180s buffs, and repeatable rotating bounties', () => {
+    const engine = new GameEngine();
+    engine.startNewGame('summoner', '暗月酒客');
+    const st = engine.getState();
+
+    // 1. Tavern NPC exists and opens tavern modal when nearby
+    const tavernNpc = st.npcs.find((n) => n.role === 'tavern');
+    expect(tavernNpc).toBeDefined();
+    st.player.x = tavernNpc!.x;
+    st.player.y = tavernNpc!.y;
+    expect(engine.interactNearestNpc()).toBe(true);
+    expect(st.activeModal).toBe('tavern');
+    expect(st.player.tavernBounty).toBeDefined();
+
+    // 2. Buy Tavern Meal -> restores HP/MP & applies 180s Frenzy buff
+    st.player.gold = 1000;
+    st.player.hp = 20;
+    const baseAtk = st.player.stats.atk;
+    const mealRes = engine.buyTavernMeal('roasted_venison');
+    expect(mealRes.ok).toBe(true);
+    expect(st.player.hp).toBe(st.player.stats.maxHp);
+    expect(st.player.activeBuffs.some((b) => b.kind === 'frenzy' && b.timer >= 179)).toBe(true);
+    expect(st.player.stats.atk).toBeGreaterThan(baseAtk);
+
+    // 3. Reroll bounty switches contract for 50g
+    const oldTitle = st.player.tavernBounty!.title;
+    const rerollRes = engine.rerollTavernBounty();
+    expect(rerollRes.ok).toBe(true);
+    expect(st.player.tavernBounty!.title).not.toBe(oldTitle);
+
+    // 4. Complete & claim repeatable bounty -> grants gold/exp/gear and rolls next cycle
+    st.player.tavernBounty!.progress = st.player.tavernBounty!.requiredCount;
+    st.player.tavernBounty!.completed = true;
+    const goldBefore = st.player.gold;
+    const bagBefore = st.player.inventory.length;
+    const claimRes = engine.claimTavernBounty();
+    expect(claimRes.ok).toBe(true);
+    expect(st.player.gold).toBeGreaterThan(goldBefore);
+    expect(st.player.inventory.length).toBe(bagBefore + 1);
+    expect(st.player.tavernBounty!.completedCount).toBe(1);
+    expect(st.player.tavernBounty!.completed).toBe(false);
   });
 });

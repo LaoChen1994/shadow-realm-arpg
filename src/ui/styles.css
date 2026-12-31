@@ -7249,4 +7249,257 @@ body.touch-mode-active .world-chat-dock {
   padding: 1px 6px;
 }
 
+/* ============================================================================
+ * V12: Interactive Bite-Timing Fishing Mini-Game Bar
+ * ============================================================================ */
+.fishing-bar-widget {
+  width: 420px;
+  max-width: 92vw;
+  padding: 10px 14px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(14, 24, 34, 0.96), rgba(10, 14, 22, 0.96));
+  border: 1px solid rgba(104, 212, 255, 0.55);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.65),
+    0 0 18px rgba(68, 192, 255, 0.25);
+  pointer-events: auto;
+}
+
+.fishing-bar-widget.is-hidden {
+  display: none;
+}
+
+.fishing-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.fishing-bar-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #8ee8ff;
+  letter-spacing: 0.03em;
+}
+
+.fishing-bar-timer {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe08a;
+  background: rgba(255, 200, 82, 0.14);
+  border: 1px solid rgba(255, 200, 82, 0.38);
+  border-radius: 4px;
+  padding: 1px 7px;
+}
+
+.fishing-track {
+  position: relative;
+  height: 20px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #0b131d, #132233);
+  border: 1px solid rgba(114, 184, 220, 0.45);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.fishing-zone-good {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(46, 208, 178, 0.35), rgba(74, 240, 194, 0.6), rgba(46, 208, 178, 0.35));
+  border-left: 1px solid rgba(108, 255, 212, 0.75);
+  border-right: 1px solid rgba(108, 255, 212, 0.75);
+}
+
+.fishing-zone-perfect {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(255, 196, 48, 0.55), rgba(255, 232, 118, 0.92), rgba(255, 196, 48, 0.55));
+  box-shadow: 0 0 12px rgba(255, 216, 86, 0.75);
+}
+
+.fishing-cursor {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 6px;
+  margin-left: -3px;
+  border-radius: 3px;
+  background: #ffffff;
+  box-shadow: 0 0 10px #ffffff, 0 0 16px rgba(124, 224, 255, 0.9);
+  transition: background 0.06s ease;
+}
+
+.fishing-cursor.is-good {
+  background: #7effd4;
+  box-shadow: 0 0 12px #5effc8;
+}
+
+.fishing-cursor.is-perfect {
+  background: #fff4a3;
+  box-shadow: 0 0 14px #ffd84a, 0 0 22px #ffae24;
+}
+
+.fishing-bar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fishing-bar-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.fishing-bar-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * V12: Adventurer's Tavern Modal (暗月旅店)
+ * ============================================================================ */
+.tavern-hero-greeting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(66, 36, 16, 0.52), rgba(20, 14, 18, 0.85));
+  border: 1px solid rgba(245, 166, 66, 0.42);
+}
+
+.tavern-npc-portrait {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+.tavern-npc-portrait svg {
+  width: 48px;
+  height: 48px;
+}
+
+.tavern-npc-speech {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tavern-npc-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffd88a;
+}
+
+.tavern-npc-quote {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.tavern-meals-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tavern-meal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(32, 22, 18, 0.88), rgba(16, 13, 18, 0.94));
+  border: 1px solid rgba(196, 146, 86, 0.34);
+}
+
+.tavern-meal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tavern-meal-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.tavern-meal-sub {
+  font-size: 11px;
+  color: #f0d7a2;
+}
+
+.tavern-meal-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  flex: 1;
+}
+
+.tavern-meal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(180, 136, 78, 0.2);
+}
+
+.tavern-buff-pill {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tavern-bounty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tavern-rumor-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  background: rgba(18, 15, 26, 0.85);
+  border: 1px dashed rgba(212, 168, 92, 0.38);
+  font-size: 12px;
+  color: #d6cbb8;
+  line-height: 1.5;
+}
+
+.tavern-rumor-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffcf70;
+  background: rgba(164, 108, 28, 0.28);
+  border: 1px solid rgba(245, 178, 66, 0.45);
+  border-radius: 4px;
+  padding: 2px 7px;
+}
+
+
 

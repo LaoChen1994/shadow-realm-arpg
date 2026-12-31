@@ -139,6 +139,8 @@ export function getNpcPortraitSvg(role: NpcEntity['role']): string {
       return `<svg class="npc-portrait-svg" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="24" fill="#2a1d0f"/><path d="M14 11H34V37L24 32L14 37V11Z" fill="#4a2e16" stroke="#f2c45a" stroke-width="1.6"/><path d="M24 16L26.2 20.6L31 21.3L27.5 24.7L28.3 29.5L24 27.2L19.7 29.5L20.5 24.7L17 21.3L21.8 20.6Z" fill="#ffd966"/></svg>`;
     case 'rift':
       return `<svg class="npc-portrait-svg" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="24" fill="#1b0e2e"/><circle cx="24" cy="24" r="14" stroke="#b66cff" stroke-width="2" stroke-dasharray="4 2"/><circle cx="24" cy="24" r="9" fill="#6f2ce0" opacity="0.6"/><path d="M24 12L28 24L24 36L20 24Z" fill="#e2b8ff"/></svg>`;
+    case 'tavern':
+      return `<svg class="npc-portrait-svg" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="24" fill="#2c170b"/><circle cx="24" cy="24" r="22" stroke="#f5a642" stroke-width="1.6" opacity="0.8"/><path d="M15 20H30V33C30 35.5 28 37 25.5 37H19.5C17 37 15 35.5 15 33V20Z" fill="#d67f24" stroke="#ffd27d" stroke-width="1.6"/><path d="M30 22H33.5C35.2 22 36.5 23.3 36.5 25V29C36.5 30.7 35.2 32 33.5 32H30" stroke="#ffd27d" stroke-width="2" stroke-linecap="round"/><path d="M15 20C15 16.5 18 14.5 20.5 15.5C21.5 13 25.5 13 26.8 15.3C29.5 14.8 31 17 30 20H15Z" fill="#fff3d6"/><path d="M19 24V33M23 24V33M26 24V33" stroke="#96490d" stroke-width="1.5" stroke-linecap="round"/></svg>`;
   }
 }
 

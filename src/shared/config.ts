@@ -20,6 +20,7 @@ import type {
   SpawnCamp,
   StatKey,
   TalentId,
+  TavernMealDefinition,
   TitleId,
   WorldInteractable,
   WingMaterialBag,
@@ -598,6 +599,69 @@ export const INITIAL_NPCS: NpcEntity[] = [
     color: '#b46bff',
     greeting: '奈非天大秘境之门已开启！限时清剿魔潮，斩杀秘境守护者赢取传奇套装！',
   },
+  {
+    id: 'npc_tavern',
+    name: '酒馆老板娘·莉莉丝',
+    role: 'tavern',
+    title: '热餐增益 · 无限悬赏',
+    x: 488,
+    y: 978,
+    radius: 26,
+    color: '#f5a642',
+    greeting: '欢迎光临暗月旅店！来一杯暖胃黑麦酒或热腾腾的烩汤，顺便看看今晚新的冒险者悬赏令吧。',
+  },
+];
+
+export const TAVERN_MEALS: TavernMealDefinition[] = [
+  {
+    id: 'darkmoon_ale',
+    name: '暗月黑麦酒',
+    subtitle: '瞬间回满红蓝 · 180 秒极速状态',
+    desc: '暗月旅店招牌精酿，饮下后瞬间补满生命与法力，并获得长达 3 分钟的移速、攻速与冷却加速！',
+    goldCost: 120,
+    color: '#5ec8ff',
+    buffKind: 'haste',
+    buffName: '暗月微醺·极速',
+    buffDesc: '移速+32% · 攻速+35% · 冷却-28%',
+    buffDuration: 180,
+    restoreHp: true,
+    restoreMp: true,
+  },
+  {
+    id: 'roasted_venison',
+    name: '炭烤森林鹿排',
+    subtitle: '瞬间回满生命 · 180 秒狂暴战意',
+    desc: '以翡翠古林鲜肉配迷迭香碳烤而成，大幅提升攻击与暴击率，是讨伐世界首领前的最佳硬菜。',
+    goldCost: 180,
+    color: '#ff6e40',
+    buffKind: 'frenzy',
+    buffName: '饱腹战意·狂暴',
+    buffDesc: '攻击力+35% · 暴击率+20%',
+    buffDuration: 180,
+    restoreHp: true,
+    restoreMp: false,
+  },
+  {
+    id: 'golden_seafood_stew',
+    name: '黄金海鲜烩汤',
+    subtitle: '瞬间回满红蓝 · 180 秒鸿运寻宝',
+    desc: '用翡翠池锦鲤与秘制香料慢火熬制，金币、经验与传奇装备爆率全面飙升！',
+    goldCost: 220,
+    color: '#ffd454',
+    buffKind: 'fortune',
+    buffName: '丰饶鸿运·寻宝',
+    buffDesc: '金币与经验+50% · 传奇爆率提升',
+    buffDuration: 180,
+    restoreHp: true,
+    restoreMp: true,
+  },
+];
+
+export const TAVERN_RUMORS: string[] = [
+  '“翡翠池码头每天都有老钓手甩竿——瞄准金色咬钩中心【完美提竿】，据说能一次钓起两条稀世赤鳞龙鱼，甚至捞出沉底金币袋！”',
+  '“腐化树王与白骨领主在重锤砸地前，脚下会浮现不断扩散的血红预警法阵，盯紧扩散光环边缘及时走位，就能无伤反打！”',
+  '“把采来的月光草与翡翠锦鲤拿到炼金工坊 [L] 熬成锦鲤秘汤，再去深渊秘境 [R] 冲层，刷装效率翻倍！”',
+  '“暗影魔窟深处的熔岩祭坛藏着龙血花，凑齐两株就能炼制传说级的龙血狂战秘药！”',
 ];
 
 export const ENEMY_TEMPLATES: Record<string, EnemyTemplate> = {

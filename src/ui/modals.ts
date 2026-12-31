@@ -32,6 +32,8 @@ import {
   STORY_CHAPTERS,
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
+  TAVERN_MEALS,
+  TAVERN_RUMORS,
   TITLE_DEFINITIONS,
   WING_TIERS,
   WORLD_HEIGHT,
@@ -53,6 +55,7 @@ import type {
   PrimaryAttrKey,
   SkillBranchId,
   TalentId,
+  TavernMealId,
   TitleId,
   Vec2,
   WorldState,
@@ -417,6 +420,12 @@ export class ModalView {
         const ls = player.lifeStats ?? createDefaultLifeStats();
         return `ach|${this.achCategoryFilter}|${player.kills}|${player.bossKills}|${player.bestKillStreak}|${player.gold}|${player.legendaryDrops}|${player.highestRiftTier}|${player.unlockedWaypoints.length}|${state.story.chapterIndex}|${ls.herbsGathered}|${ls.fishCaught}|${ls.potionsBrewed}|${ls.maxEnhanceReached}|${claimed}|${this.feedbackSeq}`;
       }
+      case 'tavern': {
+        const tb = player.tavernBounty;
+        const tbSig = tb ? `${tb.id}:${tb.progress}:${tb.completed ? 1 : 0}:${tb.completedCount}` : 'none';
+        const buffSig = player.activeBuffs.map((b) => `${b.kind}:${Math.ceil(b.timer / 10)}`).join(',');
+        return `tavern|${player.gold}|${Math.round(player.hp)}|${Math.round(player.mp)}|${tbSig}|${buffSig}|${this.feedbackSeq}`;
+      }
     }
   }
 
@@ -480,6 +489,9 @@ export class ModalView {
         break;
       case 'achievements':
         this.root.innerHTML = this.renderAchievementsModal(state);
+        break;
+      case 'tavern':
+        this.root.innerHTML = this.renderTavernModal(state);
         break;
     }
   }
@@ -3879,6 +3891,109 @@ export class ModalView {
     );
   }
 
+  /* --------------------------------------------------------------------------
+   * 16. Adventurer's Tavern Modal (Meals + Repeatable Bounties + Lore Rumors)
+   * ------------------------------------------------------------------------ */
+  private renderTavernModal(state: WorldState): string {
+    const { player } = state;
+    const npc = INITIAL_NPCS.find((n) => n.role === 'tavern');
+    const tb = player.tavernBounty;
+    const rumor = TAVERN_RUMORS[(Math.floor(state.time / 20) + (tb?.completedCount ?? 0)) % TAVERN_RUMORS.length];
+
+    const mealsHtml = TAVERN_MEALS.map((meal) => {
+      const canBuy = player.gold >= meal.goldCost;
+      const activeBuff = player.activeBuffs.find((b) => b.kind === meal.buffKind && b.timer > 0);
+      return `
+        <div class="tavern-meal-card">
+          <div class="tavern-meal-head">
+            <span class="tavern-meal-name" style="color:${meal.color}">${escapeHtml(meal.name)}</span>
+            <span class="reward-pill metric-gold tabular-nums">${meal.goldCost} 金币</span>
+          </div>
+          <div class="tavern-meal-sub">${escapeHtml(meal.subtitle)}</div>
+          <div class="tavern-meal-desc">${escapeHtml(meal.desc)}</div>
+          <div class="tavern-meal-foot">
+            <span class="tavern-buff-pill" style="border-color:${meal.color}; color:${meal.color}">
+              ${activeBuff ? `生效中 ${Math.ceil(activeBuff.timer)}s` : escapeHtml(meal.buffDesc)}
+            </span>
+            <button
+              type="button"
+              class="gothic-btn gothic-btn-sm ${canBuy ? 'gothic-btn-gold' : ''}"
+              data-action="buy-tavern-meal"
+              data-meal-id="${meal.id}"
+              ${canBuy ? '' : 'disabled'}
+            >
+              ${canBuy ? '立即享用' : '金币不足'}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    let bountyHtml = `<div class="inspector-empty">正在整理今日酒馆悬赏令…</div>`;
+    if (tb) {
+      const pct = Math.min(100, Math.round((tb.progress / Math.max(1, tb.requiredCount)) * 100));
+      const rewardRarityMeta = RARITY_META[tb.rewardRarity];
+      const matPill = tb.rewardMaterial
+        ? `<span class="reward-pill" style="color:${LIFE_MATERIALS[tb.rewardMaterial.id].color}">+${LIFE_MATERIALS[tb.rewardMaterial.id].name}×${tb.rewardMaterial.qty}</span>`
+        : '';
+      bountyHtml = `
+        <div class="bounty-card ${tb.completed ? 'is-claimable' : ''}">
+          <div class="bounty-main">
+            <div class="bounty-title-row">
+              <span class="bounty-title">${escapeHtml(tb.title)}</span>
+              <span class="ach-points-pill tabular-nums">已累计完成 ${tb.completedCount} 轮</span>
+            </div>
+            <div class="bounty-desc">${escapeHtml(tb.description)}</div>
+            <div class="bounty-progress-track">
+              <div class="bounty-progress-fill" style="width:${pct}%"></div>
+              <span class="bounty-progress-text tabular-nums">${tb.progress} / ${tb.requiredCount}</span>
+            </div>
+            <div class="bounty-rewards">
+              <span class="reward-pill metric-gold tabular-nums">+${tb.rewardGold.toLocaleString()} 金币</span>
+              <span class="reward-pill tabular-nums" style="color:#c9a6ff">+${tb.rewardExp.toLocaleString()} 经验</span>
+              <span class="reward-pill" style="color:${rewardRarityMeta.color}">必得 ${rewardRarityMeta.label}装备</span>
+              ${matPill}
+            </div>
+          </div>
+          <div class="tavern-bounty-actions">
+            ${
+              tb.completed
+                ? `<button type="button" class="gothic-btn gothic-btn-gold" data-action="claim-tavern-bounty">交付领奖</button>`
+                : `<button type="button" class="gothic-btn gothic-btn-sm" data-action="reroll-tavern-bounty" ${player.gold < 50 ? 'disabled' : ''}>换一张 (50金)</button>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    return this.wrapModal(
+      '暗月旅店 — 酒馆老板娘·莉莉丝',
+      `<span class="metric-gold tabular-nums">${player.gold.toLocaleString()} 金币</span>`,
+      `
+        <div class="tavern-hero-greeting">
+          <div class="tavern-npc-portrait">${getNpcPortraitSvg('tavern')}</div>
+          <div class="tavern-npc-speech">
+            <div class="tavern-npc-name">酒馆老板娘·莉莉丝 <span class="rarity-badge" style="color:#f5a642">暗月旅店</span></div>
+            <div class="tavern-npc-quote">“${escapeHtml(npc?.greeting ?? '')}”</div>
+          </div>
+        </div>
+        ${this.renderFeedbackBanner()}
+
+        <div class="section-heading"><span>炉火热餐与精酿（长效 180 秒增益）</span></div>
+        <div class="tavern-meals-grid">${mealsHtml}</div>
+
+        <div class="section-heading" style="margin-top:14px"><span>酒馆无限悬赏令（完成后立即刷新下一轮）</span></div>
+        <div class="bounty-list">${bountyHtml}</div>
+
+        <div class="tavern-rumor-box">
+          <span class="tavern-rumor-tag">旅店传闻</span>
+          <span>${escapeHtml(rumor)}</span>
+        </div>
+      `,
+      'modal-window-lg',
+    );
+  }
+
   private onClick(ev: MouseEvent): void {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
@@ -4426,6 +4541,27 @@ export class ModalView {
           const res = this.actions.claimAchievement(aid);
           this.setFeedback(res.ok, res.message);
         }
+        break;
+      }
+
+      case 'buy-tavern-meal': {
+        const mid = actionEl.dataset.mealId as TavernMealId | undefined;
+        if (mid) {
+          const res = this.actions.buyTavernMeal(mid);
+          this.setFeedback(res.ok, res.message);
+        }
+        break;
+      }
+
+      case 'claim-tavern-bounty': {
+        const res = this.actions.claimTavernBounty();
+        this.setFeedback(res.ok, res.message);
+        break;
+      }
+
+      case 'reroll-tavern-bounty': {
+        const res = this.actions.rerollTavernBounty();
+        this.setFeedback(res.ok, res.message);
         break;
       }
 

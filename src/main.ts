@@ -167,6 +167,26 @@ function bootstrap(): void {
       sound.unlock();
       return engine.claimAchievement(achievementId);
     },
+    reelFishing: () => {
+      sound.unlock();
+      return engine.reelFishing();
+    },
+    cancelFishing: () => {
+      sound.unlock();
+      engine.cancelFishing();
+    },
+    buyTavernMeal: (mealId) => {
+      sound.unlock();
+      return engine.buyTavernMeal(mealId);
+    },
+    claimTavernBounty: () => {
+      sound.unlock();
+      return engine.claimTavernBounty();
+    },
+    rerollTavernBounty: () => {
+      sound.unlock();
+      return engine.rerollTavernBounty();
+    },
     interactNearestNpc: () => {
       sound.unlock();
       return engine.interactNearestNpc();
@@ -312,6 +332,9 @@ function bootstrap(): void {
       if (state.activeModal !== 'none') {
         engine.closeModal();
         e.preventDefault();
+      } else if (state.fishing?.active) {
+        engine.cancelFishing();
+        e.preventDefault();
       }
       return;
     }
@@ -433,10 +456,16 @@ function bootstrap(): void {
       engine.useMpPotion();
       e.preventDefault();
     } else if (e.code === 'Space') {
-      engine.pickupNearbyLoot();
+      if (state.fishing?.active) {
+        engine.reelFishing();
+      } else {
+        engine.pickupNearbyLoot();
+      }
       e.preventDefault();
     } else if (key === 'f') {
-      if (!engine.interactNearestNpc()) {
+      if (state.fishing?.active) {
+        engine.reelFishing();
+      } else if (!engine.interactNearestNpc()) {
         engine.pickupNearbyLoot();
       }
       e.preventDefault();
