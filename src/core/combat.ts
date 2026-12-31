@@ -290,6 +290,19 @@ export function handleEnemyDeath(
     player.bossKills += 1;
   }
 
+  // Advance repeatable Tavern Bounty if matching
+  const tb = player.tavernBounty;
+  if (tb && !tb.completed) {
+    if (tb.kind === 'kill_any' || (tb.kind === 'kill_zone' && tb.targetZone === enemy.zone)) {
+      tb.progress = Math.min(tb.requiredCount, tb.progress + 1);
+      if (tb.progress >= tb.requiredCount) {
+        tb.completed = true;
+        pushNotice(state, `酒馆悬赏「${tb.title}」已完成！回暗月旅店找莉莉丝领奖！`, 'gold');
+        pushSound(state, 'quest_complete');
+      }
+    }
+  }
+
   // Kill streak tracking & milestone rewards
   player.killStreak += 1;
   player.killStreakTimer = 6.0;

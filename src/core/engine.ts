@@ -27,6 +27,7 @@ import {
   STORY_CHAPTERS,
   TALENT_DEFINITIONS,
   TALENT_RESET_COST,
+  TAVERN_MEALS,
   TITLE_DEFINITIONS,
   WING_TIERS,
   WORLD_HEIGHT,
@@ -47,6 +48,7 @@ import type {
   EnemyEntity,
   EquipSlot,
   EquipmentItem,
+  FishingSessionState,
   GameActions,
   GemKind,
   GroundLoot,
@@ -73,6 +75,8 @@ import type {
   StoredCharacterSlot,
   StoryState,
   TalentId,
+  TavernBountyState,
+  TavernMealId,
   TitleId,
   WaypointEntity,
   WorldBossState,
@@ -735,6 +739,7 @@ export class GameEngine implements GameActions {
       waypoints: buildWaypoints(),
       obstacles,
       interactables: createInitialInteractables(),
+      fishing: null,
       camps,
       quests: createInitialQuests(),
       notices: [],
@@ -2082,6 +2087,7 @@ export class GameEngine implements GameActions {
         claimedAchievements: Array.isArray(savedPlayer.claimedAchievements)
           ? [...savedPlayer.claimedAchievements]
           : [],
+        tavernBounty: savedPlayer.tavernBounty ? { ...savedPlayer.tavernBounty } : null,
         vx: 0,
         vy: 0,
         hitFlash: 0,
@@ -2184,6 +2190,10 @@ export class GameEngine implements GameActions {
     this.state.activeModal = modal;
     if (modal !== 'none') {
       this.state.moveTarget = null;
+      this.state.fishing = null;
+    }
+    if (modal === 'tavern') {
+      this.ensureTavernBounty();
     }
   }
 
@@ -2773,6 +2783,11 @@ export class GameEngine implements GameActions {
 
   private activateInteractable(inter: WorldInteractable): boolean {
     if (inter.opened) return false;
+
+    if (inter.kind === 'fishing_spot') {
+      return this.startFishingSession(inter);
+    }
+
     const player = this.state.player;
 
     inter.opened = true;
@@ -2863,11 +2878,12 @@ export class GameEngine implements GameActions {
         leveled = true;
       }
 
-      // Advance side quests
+      // Advance side quests & tavern bounty
       this.recordSideQuestAction('gather_herb', 1);
       if (matId === 'ghost_orchid') {
         this.recordSideQuestAction('gather_ghost_orchid', 1);
       }
+      this.recordTavernBountyAction('gather_herb', 1);
 
       pushSound(this.state, 'loot_rare');
       spawnParticles(this.state, inter.x, inter.y, matDef.color, 18, 120, 4.5);
@@ -2891,78 +2907,377 @@ export class GameEngine implements GameActions {
       return true;
     }
 
-    if (inter.kind === 'fishing_spot') {
-      const { lifeMaterials, lifeSkills, lifeStats } = this.ensureLifeState();
-      const rareBoost = Math.min(0.28, (lifeSkills.fishingLv - 1) * 0.04);
-      const roll = Math.random();
-      let fishId: LifeMaterialId = 'silver_trout';
-      let isRareFish = false;
+    return false;
+  }
 
-      if (roll < 0.08 + rareBoost * 0.45) {
-        fishId = 'crimson_arowana';
-        isRareFish = true;
-      } else if (inter.zone === 'bonegrave' && roll < 0.52 + rareBoost) {
-        fishId = 'abyss_eel';
-        isRareFish = true;
-      } else if (inter.zone === 'darkwood' && roll < 0.54 + rareBoost) {
-        fishId = 'jade_koi';
-        isRareFish = true;
-      } else if (roll < 0.34 + rareBoost) {
-        fishId = 'jade_koi';
-        isRareFish = true;
-      }
+  private startFishingSession(inter: WorldInteractable): boolean {
+    if (this.state.fishing?.active) {
+      return false;
+    }
+    const { lifeSkills } = this.ensureLifeState();
+    const center = 0.36 + Math.random() * 0.28;
+    const sweetHalf = Math.min(0.20, 0.13 + (lifeSkills.fishingLv - 1) * 0.012);
+    const perfectHalf = Math.min(0.075, 0.048 + (lifeSkills.fishingLv - 1) * 0.005);
+    const speed = Math.max(0.72, 1.08 - (lifeSkills.fishingLv - 1) * 0.04);
 
-      const fishDef = LIFE_MATERIALS[fishId];
-      lifeMaterials[fishId] = (lifeMaterials[fishId] ?? 0) + 1;
-      lifeStats.fishCaught += 1;
-      if (isRareFish) {
-        lifeStats.rareFishCaught += 1;
-      }
+    this.state.moveTarget = null;
+    this.state.player.facing = Math.atan2(inter.y - this.state.player.y, inter.x - this.state.player.x);
+    this.state.fishing = {
+      active: true,
+      spotId: inter.id,
+      spotName: inter.name,
+      zone: inter.zone,
+      cursor: 0.06,
+      dir: 1,
+      speed,
+      sweetStart: Math.max(0.14, center - sweetHalf),
+      sweetEnd: Math.min(0.86, center + sweetHalf),
+      perfectStart: Math.max(0.18, center - perfectHalf),
+      perfectEnd: Math.min(0.82, center + perfectHalf),
+      elapsed: 0,
+      maxDuration: 8.5,
+    };
 
-      lifeSkills.fishingXp += isRareFish ? 34 : 20;
-      let leveled = false;
-      while (lifeSkills.fishingXp >= lifeXpForNextLevel(lifeSkills.fishingLv)) {
-        lifeSkills.fishingXp -= lifeXpForNextLevel(lifeSkills.fishingLv);
-        lifeSkills.fishingLv += 1;
-        leveled = true;
-      }
+    pushSound(this.state, 'teleport');
+    spawnParticles(this.state, inter.x, inter.y, '#64d8ff', 14, 95, 3.8);
+    spawnFloatingText(this.state, inter.x, inter.y - 26, '浮漂入水！瞄准金区提竿', '#7fe6ff', 1.08);
+    pushNotice(this.state, `已在「${inter.name}」抛竿！浮标落入金色咬钩区时按 [F] 或 [空格] 提竿！`, 'info');
+    return true;
+  }
 
-      // Bonus sunken treasure chest chance (14%)!
-      let bonusText = '';
-      if (Math.random() < 0.14) {
-        const bonusGold = 120 + player.level * 18;
-        player.gold += bonusGold;
-        bonusText = `，顺带钓起沉没钱袋 +${bonusGold} 金币`;
-      }
+  public cancelFishing(): void {
+    if (!this.state.fishing?.active) return;
+    this.state.fishing = null;
+    pushNotice(this.state, '已收竿取消本次垂钓。', 'info');
+  }
 
-      this.recordSideQuestAction('catch_fish', 1);
-      if (isRareFish) {
-        this.recordSideQuestAction('catch_rare_fish', 1);
-      }
-
-      pushSound(this.state, isRareFish ? 'loot_legendary' : 'loot_coin');
-      spawnParticles(this.state, inter.x, inter.y, fishDef.color, 20, 130, 4.5);
-      spawnFloatingText(
-        this.state,
-        inter.x,
-        inter.y - 28,
-        `钓起 ${fishDef.name}!`,
-        fishDef.color,
-        isRareFish ? 1.25 : 1.1,
-      );
-      pushNotice(
-        this.state,
-        leveled
-          ? `在「${inter.name}」钓起「${fishDef.name}」${bonusText}！垂钓术提升至 Lv.${lifeSkills.fishingLv}！`
-          : `在「${inter.name}」钓起「${fishDef.name}」${bonusText}！`,
-        fishId === 'crimson_arowana' ? 'legendary' : isRareFish ? 'gold' : 'info',
-      );
-      this.checkTitleUnlocks();
-      this.saveGame();
-      return true;
+  public reelFishing(): {
+    ok: boolean;
+    quality?: 'perfect' | 'great' | 'normal';
+    fishName?: string;
+    message: string;
+  } {
+    const sess: FishingSessionState | null = this.state.fishing;
+    if (!sess || !sess.active) {
+      return { ok: false, message: '当前尚未抛竿垂钓。' };
     }
 
-    return false;
+    const inter = this.state.interactables.find((it) => it.id === sess.spotId);
+    const spotX = inter?.x ?? this.state.player.x;
+    const spotY = inter?.y ?? this.state.player.y;
+    const spotZone = inter?.zone ?? sess.zone;
+    const spotName = inter?.name ?? sess.spotName;
+
+    if (inter) {
+      inter.opened = true;
+      inter.respawnTimer = inter.respawnDelay;
+    }
+    this.state.fishing = null;
+
+    const quality: 'perfect' | 'great' | 'normal' =
+      sess.cursor >= sess.perfectStart && sess.cursor <= sess.perfectEnd
+        ? 'perfect'
+        : sess.cursor >= sess.sweetStart && sess.cursor <= sess.sweetEnd
+          ? 'great'
+          : 'normal';
+
+    const player = this.state.player;
+    const { lifeMaterials, lifeSkills, lifeStats } = this.ensureLifeState();
+    const rareBoost = Math.min(0.28, (lifeSkills.fishingLv - 1) * 0.04) + (quality === 'great' ? 0.28 : 0);
+    const roll = Math.random();
+    let fishId: LifeMaterialId = 'silver_trout';
+    let isRareFish = false;
+
+    if (quality === 'perfect') {
+      isRareFish = true;
+      if (roll < 0.36 + rareBoost * 0.5) {
+        fishId = 'crimson_arowana';
+      } else if (spotZone === 'bonegrave') {
+        fishId = 'abyss_eel';
+      } else {
+        fishId = 'jade_koi';
+      }
+    } else if (roll < 0.08 + rareBoost * 0.45) {
+      fishId = 'crimson_arowana';
+      isRareFish = true;
+    } else if (spotZone === 'bonegrave' && roll < 0.52 + rareBoost) {
+      fishId = 'abyss_eel';
+      isRareFish = true;
+    } else if (spotZone === 'darkwood' && roll < 0.54 + rareBoost) {
+      fishId = 'jade_koi';
+      isRareFish = true;
+    } else if (roll < 0.34 + rareBoost) {
+      fishId = 'jade_koi';
+      isRareFish = true;
+    }
+
+    const catchQty = quality === 'perfect' ? 2 : 1;
+    const fishDef = LIFE_MATERIALS[fishId];
+    lifeMaterials[fishId] = (lifeMaterials[fishId] ?? 0) + catchQty;
+    lifeStats.fishCaught += catchQty;
+    if (isRareFish) {
+      lifeStats.rareFishCaught += catchQty;
+    }
+
+    const baseXp = isRareFish ? 34 : 20;
+    const xpMult = quality === 'perfect' ? 2 : quality === 'great' ? 1.5 : 1;
+    lifeSkills.fishingXp += Math.round(baseXp * xpMult);
+    let leveled = false;
+    while (lifeSkills.fishingXp >= lifeXpForNextLevel(lifeSkills.fishingLv)) {
+      lifeSkills.fishingXp -= lifeXpForNextLevel(lifeSkills.fishingLv);
+      lifeSkills.fishingLv += 1;
+      leveled = true;
+    }
+
+    const treasureChance = quality === 'perfect' ? 0.45 : quality === 'great' ? 0.25 : 0.14;
+    let bonusText = '';
+    if (Math.random() < treasureChance) {
+      const bonusGold = (quality === 'perfect' ? 180 : 120) + player.level * 22;
+      player.gold += bonusGold;
+      bonusText = `，并打捞出沉没钱袋 +${bonusGold} 金币`;
+    }
+
+    this.recordSideQuestAction('catch_fish', catchQty);
+    if (isRareFish) {
+      this.recordSideQuestAction('catch_rare_fish', catchQty);
+    }
+    this.recordTavernBountyAction('catch_fish', catchQty);
+
+    const qualityTag = quality === 'perfect' ? '完美提竿！' : quality === 'great' ? '精准提竿！' : '';
+    pushSound(this.state, quality === 'perfect' || isRareFish ? 'loot_legendary' : 'loot_coin');
+    spawnParticles(
+      this.state,
+      spotX,
+      spotY,
+      quality === 'perfect' ? '#ffd859' : fishDef.color,
+      quality === 'perfect' ? 28 : 20,
+      145,
+      4.8,
+    );
+    spawnFloatingText(
+      this.state,
+      spotX,
+      spotY - 30,
+      `${qualityTag}钓起 ${fishDef.name}${catchQty > 1 ? ` ×${catchQty}` : ''}!`,
+      quality === 'perfect' ? '#ffe066' : fishDef.color,
+      quality === 'perfect' ? 1.32 : isRareFish ? 1.22 : 1.1,
+    );
+    const msg = leveled
+      ? `${qualityTag}在「${spotName}」钓起「${fishDef.name}」×${catchQty}${bonusText}！垂钓术提升至 Lv.${lifeSkills.fishingLv}！`
+      : `${qualityTag}在「${spotName}」钓起「${fishDef.name}」×${catchQty}${bonusText}！`;
+    pushNotice(
+      this.state,
+      msg,
+      quality === 'perfect' || fishId === 'crimson_arowana' ? 'legendary' : isRareFish ? 'gold' : 'info',
+    );
+    this.checkTitleUnlocks();
+    this.saveGame();
+    return { ok: true, quality, fishName: fishDef.name, message: msg };
+  }
+
+  private createTavernBounty(level: number, completedCount: number, forceDifferentFrom?: string): TavernBountyState {
+    const lv = Math.max(1, level);
+    const templates: Array<() => Omit<TavernBountyState, 'progress' | 'completed' | 'completedCount'>> = [
+      () => ({
+        id: `tb_kill_any_${completedCount}`,
+        title: '荒野除魔令',
+        description: `在圣域任意野外区域斩杀 ${5 + Math.min(10, lv)} 只魔物，保障商路安全。`,
+        kind: 'kill_any',
+        requiredCount: 5 + Math.min(10, lv),
+        rewardGold: 220 + lv * 42,
+        rewardExp: 180 + lv * 48,
+        rewardRarity: lv >= 8 ? 'epic' : 'rare',
+        rewardMaterial: { id: 'moonleaf', qty: 2 },
+      }),
+      () => {
+        const zone: ZoneId = lv >= 12 ? 'lavacavern' : lv >= 6 ? 'bonegrave' : 'darkwood';
+        const zName = ZONES[zone].name;
+        const count = 4 + Math.min(8, Math.floor(lv * 0.7));
+        return {
+          id: `tb_zone_${zone}_${completedCount}`,
+          title: `${zName}巡狩委托`,
+          description: `深入「${zName}」清剿 ${count} 只作祟魔物。`,
+          kind: 'kill_zone',
+          targetZone: zone,
+          requiredCount: count,
+          rewardGold: 280 + lv * 50,
+          rewardExp: 230 + lv * 56,
+          rewardRarity: lv >= 7 ? 'epic' : 'rare',
+          rewardMaterial: { id: zone === 'lavacavern' ? 'dragon_bloom' : zone === 'bonegrave' ? 'ghost_orchid' : 'emerald_moss', qty: 2 },
+        };
+      },
+      () => ({
+        id: `tb_herb_${completedCount}`,
+        title: '旅店香料采办',
+        description: '暗月旅店急需新鲜草药熬汤，前往野外采集 2 份草药。',
+        kind: 'gather_herb',
+        requiredCount: 2,
+        rewardGold: 240 + lv * 36,
+        rewardExp: 190 + lv * 42,
+        rewardRarity: 'rare',
+        rewardMaterial: { id: 'jade_koi', qty: 1 },
+      }),
+      () => ({
+        id: `tb_fish_${completedCount}`,
+        title: '翡翠池鲜鱼订单',
+        description: '酒馆食客点名要吃鲜鱼烩汤，在任意钓点钓起 2 条渔获。',
+        kind: 'catch_fish',
+        requiredCount: 2,
+        rewardGold: 250 + lv * 38,
+        rewardExp: 200 + lv * 44,
+        rewardRarity: 'rare',
+        rewardMaterial: { id: 'emerald_moss', qty: 2 },
+      }),
+    ];
+
+    const idx = completedCount % templates.length;
+    if (forceDifferentFrom) {
+      for (let attempt = 0; attempt < templates.length; attempt += 1) {
+        const cand = templates[(idx + attempt) % templates.length]();
+        if (cand.title !== forceDifferentFrom) {
+          return {
+            ...cand,
+            progress: 0,
+            completed: false,
+            completedCount,
+          };
+        }
+      }
+    }
+
+    const picked = templates[idx]();
+    return {
+      ...picked,
+      progress: 0,
+      completed: false,
+      completedCount,
+    };
+  }
+
+  public ensureTavernBounty(): TavernBountyState {
+    if (!this.state.player.tavernBounty) {
+      this.state.player.tavernBounty = this.createTavernBounty(this.state.player.level, 0);
+    }
+    return this.state.player.tavernBounty;
+  }
+
+  private recordTavernBountyAction(kind: 'gather_herb' | 'catch_fish', delta: number): void {
+    const tb = this.state.player.tavernBounty;
+    if (!tb || tb.completed || tb.kind !== kind) return;
+    tb.progress = Math.min(tb.requiredCount, tb.progress + delta);
+    if (tb.progress >= tb.requiredCount) {
+      tb.completed = true;
+      pushNotice(this.state, `酒馆悬赏「${tb.title}」已完成！回暗月旅店找莉莉丝领奖！`, 'gold');
+      pushSound(this.state, 'quest_complete');
+    }
+  }
+
+  public buyTavernMeal(mealId: TavernMealId): { ok: boolean; message: string } {
+    const meal = TAVERN_MEALS.find((m) => m.id === mealId);
+    if (!meal) return { ok: false, message: '未找到该酒馆热餐。' };
+
+    const player = this.state.player;
+    if (player.gold < meal.goldCost) {
+      return { ok: false, message: `金币不足！享用「${meal.name}」需要 ${meal.goldCost} 金币。` };
+    }
+
+    player.gold -= meal.goldCost;
+    if (meal.restoreHp) player.hp = player.stats.maxHp;
+    if (meal.restoreMp) player.mp = player.stats.maxMp;
+
+    const existing = player.activeBuffs.find((b) => b.kind === meal.buffKind);
+    if (existing) {
+      existing.name = meal.buffName;
+      existing.description = meal.buffDesc;
+      existing.color = meal.color;
+      existing.timer = Math.max(existing.timer, meal.buffDuration);
+      existing.maxTimer = Math.max(existing.maxTimer, meal.buffDuration);
+    } else {
+      player.activeBuffs.push({
+        kind: meal.buffKind,
+        name: meal.buffName,
+        description: meal.buffDesc,
+        color: meal.color,
+        timer: meal.buffDuration,
+        maxTimer: meal.buffDuration,
+      });
+    }
+
+    this.recomputePlayerStats(false);
+    pushSound(this.state, 'potion');
+    const msg = `享用了「${meal.name}」！获得 ${meal.buffDuration} 秒「${meal.buffName}」（${meal.buffDesc}）！`;
+    pushNotice(this.state, msg, 'gold');
+    this.saveGame({ immediateCloud: true });
+    return { ok: true, message: msg };
+  }
+
+  public claimTavernBounty(): { ok: boolean; message: string } {
+    const tb = this.ensureTavernBounty();
+    if (!tb.completed) {
+      return { ok: false, message: `悬赏尚未完成（${tb.progress}/${tb.requiredCount}）。` };
+    }
+
+    const player = this.state.player;
+    const { lifeMaterials } = this.ensureLifeState();
+    player.gold += tb.rewardGold;
+    grantExpAndCheckLevelUp(this.state, tb.rewardExp);
+
+    let extraText = '';
+    if (tb.rewardMaterial) {
+      lifeMaterials[tb.rewardMaterial.id] =
+        (lifeMaterials[tb.rewardMaterial.id] ?? 0) + tb.rewardMaterial.qty;
+      extraText += ` + ${LIFE_MATERIALS[tb.rewardMaterial.id].name}×${tb.rewardMaterial.qty}`;
+    }
+
+    const rewardGear = generateEquipment(Math.max(player.level, 3), tb.rewardRarity);
+    if (player.inventory.length < INVENTORY_CAPACITY) {
+      player.inventory.push(rewardGear);
+      extraText += ` + [${rewardGear.name}]`;
+    } else {
+      this.state.loots.push({
+        id: nextEngineId('loot'),
+        x: player.x + 24,
+        y: player.y + 12,
+        vx: 0,
+        vy: 0,
+        age: 0,
+        kind: 'equipment',
+        item: rewardGear,
+      });
+      extraText += ` + [${rewardGear.name}](已掉落脚下)`;
+    }
+
+    const nextCount = tb.completedCount + 1;
+    const finishedTitle = tb.title;
+    player.tavernBounty = this.createTavernBounty(player.level, nextCount, finishedTitle);
+
+    pushSound(this.state, 'quest_complete');
+    const msg = `交付酒馆悬赏「${finishedTitle}」！获得 +${tb.rewardGold} 金币、+${tb.rewardExp} 经验${extraText}，已刷新下一份悬赏！`;
+    pushNotice(this.state, msg, 'gold');
+    this.checkTitleUnlocks();
+    this.saveGame({ immediateCloud: true });
+    return { ok: true, message: msg };
+  }
+
+  public rerollTavernBounty(): { ok: boolean; message: string } {
+    const tb = this.ensureTavernBounty();
+    const cost = 50;
+    const player = this.state.player;
+    if (player.gold < cost) {
+      return { ok: false, message: `刷新悬赏令需要 ${cost} 金币。` };
+    }
+    player.gold -= cost;
+    player.tavernBounty = this.createTavernBounty(
+      player.level,
+      tb.completedCount + 1,
+      tb.title,
+    );
+    player.tavernBounty.completedCount = tb.completedCount;
+    pushSound(this.state, 'loot_coin');
+    const msg = `已更换新悬赏令：「${player.tavernBounty.title}」！`;
+    pushNotice(this.state, msg, 'info');
+    this.saveGame();
+    return { ok: true, message: msg };
   }
 
   private ensureLifeState(): {
@@ -3604,6 +3919,9 @@ export class GameEngine implements GameActions {
 
   public interactNearestNpc(): boolean {
     if (!this.state.started) return false;
+    if (this.state.fishing?.active) {
+      return this.reelFishing().ok;
+    }
     const player = this.state.player;
 
     let nearestNpc = this.state.npcs[0] ?? null;
@@ -3966,10 +4284,14 @@ export class GameEngine implements GameActions {
       }
     }
 
-    // 1.5. Check clicked unopened chest or shrine
+    // 1.5. Check clicked unopened chest, shrine, herb or fishing spot
     for (const inter of this.state.interactables) {
       if (inter.opened) continue;
       if (Math.hypot(worldX - inter.x, worldY - inter.y) <= inter.radius + 26) {
+        if (inter.kind === 'fishing_spot' && this.state.fishing?.active && this.state.fishing.spotId === inter.id) {
+          this.reelFishing();
+          return;
+        }
         if (Math.hypot(player.x - inter.x, player.y - inter.y) <= 165) {
           this.activateInteractable(inter);
         } else {
@@ -4218,6 +4540,26 @@ export class GameEngine implements GameActions {
     for (const key of Object.keys(player.skillCooldowns)) {
       if (player.skillCooldowns[key] > 0) {
         player.skillCooldowns[key] = Math.max(0, player.skillCooldowns[key] - clampedDt);
+      }
+    }
+
+    // Tick interactive fishing bite-timing mini-game
+    if (this.state.fishing?.active) {
+      const sess = this.state.fishing;
+      sess.elapsed += clampedDt;
+      sess.cursor += sess.dir * sess.speed * clampedDt;
+      if (sess.cursor >= 0.98) {
+        sess.cursor = 0.98;
+        sess.dir = -1;
+      } else if (sess.cursor <= 0.02) {
+        sess.cursor = 0.02;
+        sess.dir = 1;
+      }
+      const spot = this.state.interactables.find((it) => it.id === sess.spotId);
+      if (spot && Math.hypot(spot.x - player.x, spot.y - player.y) > 195) {
+        this.cancelFishing();
+      } else if (sess.elapsed >= sess.maxDuration) {
+        this.reelFishing();
       }
     }
 
@@ -4474,9 +4816,9 @@ export class GameEngine implements GameActions {
         }
       }
 
-      // Auto-trigger unopened chests & shrines when walking directly onto them
+      // Auto-trigger unopened chests, shrines & herbs when walking directly onto them (fishing requires explicit cast)
       for (const inter of this.state.interactables) {
-        if (inter.opened) continue;
+        if (inter.opened || inter.kind === 'fishing_spot') continue;
         if (Math.hypot(player.x - inter.x, player.y - inter.y) <= 52) {
           this.activateInteractable(inter);
         }

@@ -764,15 +764,27 @@ export function createRealisticNpcRig(
                 envMapIntensity: 1.15,
               },
             }
-          : {
-              key: 'npc_bounty',
-              faceYaw: 0.0,
-              opts: {
-                targetHeight: 2.48,
-                preferredIdleClip: 'breathing_idle',
-                envMapIntensity: 1.15,
-              },
-            };
+          : npc.role === 'tavern'
+            ? {
+                key: 'npc_tavern',
+                faceYaw: 2.38,
+                opts: {
+                  targetHeight: 2.42,
+                  preferredIdleClip: 'breathing_idle',
+                  tintColor: 0xd97a38,
+                  tintStrength: 0.22,
+                  envMapIntensity: 1.18,
+                },
+              }
+            : {
+                key: 'npc_bounty',
+                faceYaw: 0.0,
+                opts: {
+                  targetHeight: 2.48,
+                  preferredIdleClip: 'breathing_idle',
+                  envMapIntensity: 1.15,
+                },
+              };
 
     body.rotation.y = npcSpec.faceYaw;
     mountGltfIntoGroup(npcSpec.key, body, npcSpec.opts, (inst) => {

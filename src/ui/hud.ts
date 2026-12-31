@@ -166,6 +166,12 @@ export class HudView {
   // Bottom-Center refs
   private readonly npcPromptBtn: HTMLButtonElement;
   private readonly npcPromptTextEl: HTMLElement;
+  private readonly fishingPanelEl: HTMLElement;
+  private readonly fishingTitleEl: HTMLElement;
+  private readonly fishingTimerEl: HTMLElement;
+  private readonly fishingSweetEl: HTMLElement;
+  private readonly fishingPerfectEl: HTMLElement;
+  private readonly fishingCursorEl: HTMLElement;
   private readonly respawnPillEl: HTMLElement;
   private readonly buffsStripEl: HTMLElement;
   private readonly hpLiquidEl: HTMLElement;
@@ -385,6 +391,25 @@ export class HudView {
           <span data-el="npc-prompt-text"></span>
         </button>
 
+        <div class="fishing-bar-widget gothic-panel is-hidden" data-el="fishing-panel">
+          <div class="fishing-bar-head">
+            <span class="fishing-bar-title" data-el="fishing-title">垂钓中 · 圣域翡翠池码头</span>
+            <span class="fishing-bar-timer tabular-nums" data-el="fishing-timer">8.0s</span>
+          </div>
+          <div class="fishing-track">
+            <div class="fishing-zone-good" data-el="fishing-sweet"></div>
+            <div class="fishing-zone-perfect" data-el="fishing-perfect"></div>
+            <div class="fishing-cursor" data-el="fishing-cursor"></div>
+          </div>
+          <div class="fishing-bar-foot">
+            <span class="fishing-bar-hint">落入金色中心【完美提竿】必得双倍珍鱼！</span>
+            <div class="fishing-bar-actions">
+              <button type="button" class="gothic-btn gothic-btn-gold gothic-btn-sm" data-action="reel-fishing">提竿 [F/空格]</button>
+              <button type="button" class="gothic-btn gothic-btn-sm" data-action="cancel-fishing">收竿</button>
+            </div>
+          </div>
+        </div>
+
         <div class="buffs-strip is-hidden" data-el="buffs-strip"></div>
 
         <div class="action-console">
@@ -563,6 +588,12 @@ export class HudView {
 
     this.npcPromptBtn = this.mustQuery('[data-el="npc-prompt"]') as HTMLButtonElement;
     this.npcPromptTextEl = this.mustQuery('[data-el="npc-prompt-text"]');
+    this.fishingPanelEl = this.mustQuery('[data-el="fishing-panel"]');
+    this.fishingTitleEl = this.mustQuery('[data-el="fishing-title"]');
+    this.fishingTimerEl = this.mustQuery('[data-el="fishing-timer"]');
+    this.fishingSweetEl = this.mustQuery('[data-el="fishing-sweet"]');
+    this.fishingPerfectEl = this.mustQuery('[data-el="fishing-perfect"]');
+    this.fishingCursorEl = this.mustQuery('[data-el="fishing-cursor"]');
     this.respawnPillEl = this.mustQuery('[data-el="respawn-pill"]');
     this.buffsStripEl = this.mustQuery('[data-el="buffs-strip"]');
     this.hpLiquidEl = this.mustQuery('[data-el="hp-liquid"]');
@@ -700,6 +731,16 @@ export class HudView {
 
     this.npcPromptBtn.addEventListener('click', () => {
       this.actions.interactNearestNpc();
+    });
+
+    this.mustQuery('[data-action="reel-fishing"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.actions.reelFishing();
+    });
+
+    this.mustQuery('[data-action="cancel-fishing"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.actions.cancelFishing();
     });
 
     this.hpPotionBtn.addEventListener('click', () => {
@@ -929,7 +970,8 @@ export class HudView {
     this.drawMinimap(state);
     this.renderKillStreak(state);
 
-    // 7. NPC / Interactable prompt, Active Buffs & Respawn pill
+    // 7. NPC / Interactable prompt, Interactive Fishing Bar, Active Buffs & Respawn pill
+    this.renderFishingBar(state);
     this.renderInteractPrompt(state);
     this.renderActiveBuffs(player.activeBuffs);
 
@@ -1416,8 +1458,29 @@ export class HudView {
     return best ? { item: best, dist: bestD } : null;
   }
 
+  private renderFishingBar(state: WorldState): void {
+    const sess = state.fishing;
+    if (!sess || !sess.active || state.activeModal !== 'none') {
+      this.fishingPanelEl.classList.add('is-hidden');
+      return;
+    }
+    this.fishingPanelEl.classList.remove('is-hidden');
+    const remain = Math.max(0, sess.maxDuration - sess.elapsed);
+    this.fishingTitleEl.textContent = `垂钓中 · ${sess.spotName}`;
+    this.fishingTimerEl.textContent = `${remain.toFixed(1)}s`;
+    this.fishingSweetEl.style.left = `${(sess.sweetStart * 100).toFixed(2)}%`;
+    this.fishingSweetEl.style.width = `${((sess.sweetEnd - sess.sweetStart) * 100).toFixed(2)}%`;
+    this.fishingPerfectEl.style.left = `${(sess.perfectStart * 100).toFixed(2)}%`;
+    this.fishingPerfectEl.style.width = `${((sess.perfectEnd - sess.perfectStart) * 100).toFixed(2)}%`;
+    this.fishingCursorEl.style.left = `${(sess.cursor * 100).toFixed(2)}%`;
+    const inPerfect = sess.cursor >= sess.perfectStart && sess.cursor <= sess.perfectEnd;
+    const inGood = sess.cursor >= sess.sweetStart && sess.cursor <= sess.sweetEnd;
+    this.fishingCursorEl.classList.toggle('is-perfect', inPerfect);
+    this.fishingCursorEl.classList.toggle('is-good', !inPerfect && inGood);
+  }
+
   private renderInteractPrompt(state: WorldState): void {
-    if (state.activeModal !== 'none') {
+    if (state.activeModal !== 'none' || state.fishing?.active) {
       this.npcPromptBtn.classList.add('is-hidden');
       return;
     }

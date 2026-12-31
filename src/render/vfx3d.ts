@@ -578,9 +578,11 @@ interface EffectVisual {
 interface TelegraphVisual {
   root: THREE.Group;
   outerRing: THREE.Mesh;
+  sigilRing: THREE.Mesh;
   innerFill: THREE.Mesh;
   leadingEdge: THREE.Mesh;
   outerMat: THREE.MeshBasicMaterial;
+  sigilMat: THREE.MeshBasicMaterial;
   fillMat: THREE.MeshBasicMaterial;
   edgeMat: THREE.MeshBasicMaterial;
 }
@@ -1506,41 +1508,73 @@ export class Vfx3DSystem {
 
     switch (kind) {
       case 'slash_arc': {
-        // Primary smooth fiery crescent gradient (amber-gold leading edge -> deep crimson tail)
+        // V12 AAA multi-layer blade ribbon: white-hot razor core + fiery amber-gold arc + crimson afterimage + flying sparks
         const mainMat = new THREE.MeshBasicMaterial({
           map: this.texSlash,
           color: 0xffffff,
           transparent: true,
-          opacity: 0.92,
+          opacity: 0.96,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
-        // Soft crimson flame afterimage trailing slightly behind
+        const coreMat = new THREE.MeshBasicMaterial({
+          map: this.texSlash,
+          color: 0xfff8dc,
+          transparent: true,
+          opacity: 0.94,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
         const trailMat = new THREE.MeshBasicMaterial({
           map: this.texSlash,
           color: 0xd92814,
           transparent: true,
-          opacity: 0.38,
+          opacity: 0.44,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
-        materials.push(mainMat, trailMat);
+        const sparkMat = new THREE.MeshBasicMaterial({
+          map: this.texGlow,
+          color: 0xffd36e,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        materials.push(mainMat, coreMat, trailMat, sparkMat);
 
         const pivot = new THREE.Group();
         pivot.rotation.order = 'YXZ';
         const mainMesh = new THREE.Mesh(this.geoUnitPlane, mainMat);
-        mainMesh.scale.setScalar(2.05);
+        mainMesh.scale.setScalar(2.12);
+
+        const coreMesh = new THREE.Mesh(this.geoUnitPlane, coreMat);
+        coreMesh.position.y = 0.05;
+        coreMesh.rotation.y = -0.06;
+        coreMesh.scale.setScalar(1.94);
 
         const trailMesh = new THREE.Mesh(this.geoUnitPlane, trailMat);
-        trailMesh.position.y = -0.07;
-        trailMesh.rotation.y = 0.22;
-        trailMesh.scale.setScalar(1.78);
+        trailMesh.position.y = -0.08;
+        trailMesh.rotation.y = 0.24;
+        trailMesh.scale.setScalar(1.86);
 
-        pivot.add(mainMesh, trailMesh);
+        // 5 fiery arc sparks flung along the leading edge
+        const sparks: THREE.Object3D[] = [];
+        for (let i = 0; i < 5; i++) {
+          const sp = new THREE.Mesh(this.geoUnitPlane, sparkMat);
+          sp.scale.setScalar(0.32 + (i % 2) * 0.14);
+          pivot.add(sp);
+          sparks.push(sp);
+        }
+
+        pivot.add(mainMesh, coreMesh, trailMesh);
         root.add(pivot);
         vis.primaryMesh = pivot;
+        vis.subObjects = sparks;
         break;
       }
 
@@ -1548,14 +1582,14 @@ export class Vfx3DSystem {
         const torusMat = new THREE.MeshBasicMaterial({
           color: 0x5ed3ff,
           transparent: true,
-          opacity: 0.92,
+          opacity: 0.94,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const domeMat = new THREE.MeshBasicMaterial({
           color: 0x5ed3ff,
           transparent: true,
-          opacity: 0.28,
+          opacity: 0.3,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1563,7 +1597,7 @@ export class Vfx3DSystem {
         const ringMat = new THREE.MeshBasicMaterial({
           color: 0xe6fbff,
           transparent: true,
-          opacity: 0.9,
+          opacity: 0.92,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1571,37 +1605,52 @@ export class Vfx3DSystem {
         const spikeMat = new THREE.MeshBasicMaterial({
           color: 0xc2f6ff,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.9,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        materials.push(torusMat, domeMat, ringMat, spikeMat);
+        const runeMat = new THREE.MeshBasicMaterial({
+          map: this.texRune,
+          color: 0x7de6ff,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        materials.push(torusMat, domeMat, ringMat, spikeMat, runeMat);
 
         const torus = new THREE.Mesh(this.geoTorusThick, torusMat);
-        torus.position.y = 0.38;
+        torus.position.y = 0.4;
 
         const dome = new THREE.Mesh(this.geoDome, domeMat);
         dome.position.y = 0.04;
 
         const leadRing = new THREE.Mesh(this.geoUnitRing, ringMat);
         leadRing.position.y = 0.14;
+        const innerRing = new THREE.Mesh(this.geoUnitRing, torusMat);
+        innerRing.position.y = 0.22;
+        const groundRune = new THREE.Mesh(this.geoUnitPlane, runeMat);
+        groundRune.position.y = 0.09;
 
-        // 12 radial frost crystals / flame spikes bursting outward
+        // 16 tiered radial frost crystals / flame spikes erupting outward (slender proportions when scaled by curR)
         const spikesGroup = new THREE.Group();
-        for (let i = 0; i < 12; i++) {
-          const a = (i / 12) * Math.PI * 2;
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2;
+          const isOuter = i % 2 === 0;
+          const dist = isOuter ? 0.92 : 0.66;
           const spike = new THREE.Mesh(this.geoSpike, spikeMat);
-          spike.position.set(Math.cos(a) * 0.88, 0.12, Math.sin(a) * 0.88);
+          spike.position.set(Math.cos(a) * dist, 0.1, Math.sin(a) * dist);
           spike.rotation.y = -a;
-          spike.rotation.z = -0.58;
+          spike.rotation.z = isOuter ? -0.34 : -0.52;
+          spike.scale.set(isOuter ? 0.18 : 0.14, isOuter ? 1.45 : 0.95, isOuter ? 0.18 : 0.14);
           spikesGroup.add(spike);
         }
 
-        root.add(torus, dome, leadRing, spikesGroup);
+        root.add(torus, dome, leadRing, innerRing, groundRune, spikesGroup);
         vis.primaryMesh = torus;
         vis.secondaryMesh = dome;
         vis.tertiaryMesh = spikesGroup;
-        vis.subRings = [leadRing];
+        vis.subRings = [leadRing, innerRing, groundRune];
         break;
       }
 
@@ -1616,7 +1665,7 @@ export class Vfx3DSystem {
         const outerMat = new THREE.MeshBasicMaterial({
           color: 0x4db8ff,
           transparent: true,
-          opacity: 0.45,
+          opacity: 0.5,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
@@ -1624,19 +1673,28 @@ export class Vfx3DSystem {
           map: this.texGlow,
           color: 0x5cc4ff,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.78,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const ringMat = new THREE.MeshBasicMaterial({
           color: 0x92dcff,
           transparent: true,
-          opacity: 0.75,
+          opacity: 0.82,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
-        materials.push(coreMat, outerMat, impactMat, ringMat);
+        const flashBeamMat = new THREE.MeshBasicMaterial({
+          map: this.texBeam,
+          color: 0xa8e0ff,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        materials.push(coreMat, outerMat, impactMat, ringMat, flashBeamMat);
 
         const segCount = 10;
         const segments: THREE.Mesh[] = [];
@@ -1665,7 +1723,11 @@ export class Vfx3DSystem {
         impactGlow.position.y = 0.1;
         const scorchRing = new THREE.Mesh(this.geoUnitRing, ringMat);
         scorchRing.position.y = 0.12;
-        root.add(impactGlow, scorchRing);
+        const outerShockRing = new THREE.Mesh(this.geoUnitRing, outerMat);
+        outerShockRing.position.y = 0.15;
+        const skyFlash = new THREE.Mesh(this.geoBeamCone, flashBeamMat);
+        skyFlash.position.y = 0.08;
+        root.add(impactGlow, scorchRing, outerShockRing, skyFlash);
 
         vis.segments = segments;
         vis.outerSegments = outerSegments;
@@ -1673,6 +1735,8 @@ export class Vfx3DSystem {
         vis.branchOuterSegments = branchOuterSegments;
         vis.primaryMesh = impactGlow;
         vis.secondaryMesh = scorchRing;
+        vis.tertiaryMesh = skyFlash;
+        vis.subRings = [outerShockRing];
         break;
       }
 
@@ -1681,14 +1745,14 @@ export class Vfx3DSystem {
           map: this.texCrater,
           color: 0xff9a44,
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.9,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const ringMat = new THREE.MeshBasicMaterial({
           color: 0xff5a1f,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.88,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1704,7 +1768,7 @@ export class Vfx3DSystem {
           map: this.texBeam,
           color: 0xff5418,
           transparent: true,
-          opacity: 0.82,
+          opacity: 0.85,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1712,7 +1776,7 @@ export class Vfx3DSystem {
         const splashMat = new THREE.MeshBasicMaterial({
           color: 0xffbb52,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.88,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1723,16 +1787,18 @@ export class Vfx3DSystem {
         crater.position.y = 0.08;
         const rim = new THREE.Mesh(this.geoUnitRing, ringMat);
         rim.position.y = 0.1;
-        root.add(crater, rim);
+        const shockTorus = new THREE.Mesh(this.geoTorusThick, splashMat);
+        shockTorus.position.y = 0.24;
+        root.add(crater, rim, shockTorus);
 
         const meteors: THREE.Object3D[] = [];
         const splashes: THREE.Mesh[] = [];
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 5; i++) {
           const mGroup = new THREE.Group();
           const sphere = new THREE.Mesh(this.geoUnitSphere, rockMat);
-          sphere.scale.setScalar(0.42);
+          sphere.scale.setScalar(0.46);
           const tail = new THREE.Mesh(this.geoBeamCone, tailMat);
-          tail.scale.set(0.62, 4.8, 0.62);
+          tail.scale.set(0.68, 5.4, 0.68);
           tail.rotation.set(-0.15, 0, -0.36);
           mGroup.add(sphere, tail);
           root.add(mGroup);
@@ -1746,6 +1812,7 @@ export class Vfx3DSystem {
 
         vis.primaryMesh = crater;
         vis.secondaryMesh = rim;
+        vis.tertiaryMesh = shockTorus;
         vis.subObjects = meteors;
         vis.subRings = splashes;
         break;
@@ -1909,7 +1976,7 @@ export class Vfx3DSystem {
           map: this.texBeam,
           color: 0xff9832,
           transparent: true,
-          opacity: 0.68,
+          opacity: 0.72,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
@@ -1922,7 +1989,14 @@ export class Vfx3DSystem {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        materials.push(torusMat, coneMat, craterMat);
+        const spikeMat = new THREE.MeshBasicMaterial({
+          color: 0xffb347,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        materials.push(torusMat, coneMat, craterMat, spikeMat);
 
         const torus = new THREE.Mesh(this.geoTorusThick, torusMat);
         torus.position.y = 0.42;
@@ -1931,10 +2005,22 @@ export class Vfx3DSystem {
         const floorCrater = new THREE.Mesh(this.geoUnitPlane, craterMat);
         floorCrater.position.y = 0.1;
 
+        // 10 erupting magma shatter spikes bursting radially from boss slam
+        const shatterSpikes: THREE.Object3D[] = [];
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          const sp = new THREE.Mesh(this.geoSpike, spikeMat);
+          sp.rotation.y = -a;
+          sp.rotation.z = -0.35;
+          root.add(sp);
+          shatterSpikes.push(sp);
+        }
+
         root.add(torus, shockCone, floorCrater);
         vis.primaryMesh = torus;
         vis.secondaryMesh = shockCone;
         vis.tertiaryMesh = floorCrater;
+        vis.subObjects = shatterSpikes;
         break;
       }
     }
@@ -1977,16 +2063,30 @@ export class Vfx3DSystem {
         case 'slash_arc': {
           const angle = ef.angle ?? 0;
           const pivot = vis.primaryMesh!;
-          pivot.position.y = 1.2;
+          pivot.position.y = 1.24;
           // 2D angle `angle` (+X = 0, +Y/+Z = +PI/2) -> Three.js Y rotation = -angle
-          const sweepYaw = -(angle - 0.34 + progress * 0.72);
+          const sweepYaw = -(angle - 0.36 + progress * 0.78);
           pivot.rotation.set(0.22, sweepYaw, -0.14);
-          const scale = radiusM * (0.84 + progress * 0.26);
+          const scale = radiusM * (0.86 + progress * 0.28);
           pivot.scale.set(scale, 1, scale);
 
-          const [mainMat, trailMat] = vis.materials as THREE.MeshBasicMaterial[];
-          mainMat.opacity = clamp(ratio * 1.05, 0, 0.94);
-          trailMat.opacity = ratio * 0.38;
+          const sparks = vis.subObjects!;
+          for (let i = 0; i < sparks.length; i++) {
+            const a = -0.95 + i * 0.44 + progress * 0.5;
+            const r = 0.86 + progress * 0.35 + (i % 2) * 0.14;
+            sparks[i].position.set(Math.cos(a) * r, 0.04 + (i - 2) * 0.06, Math.sin(a) * r);
+          }
+
+          const [mainMat, coreMat, trailMat, sparkMat] = vis.materials as THREE.MeshBasicMaterial[];
+          if (ef.color && ef.color !== '#ff6b35') {
+            trailMat.color.set(ef.color);
+          } else {
+            trailMat.color.setHex(0xd92814);
+          }
+          mainMat.opacity = clamp(ratio * 1.05, 0, 0.92);
+          coreMat.opacity = clamp(ratio * 0.72, 0, 0.68);
+          trailMat.opacity = ratio * 0.44;
+          sparkMat.opacity = clamp(ratio * 0.95, 0, 0.86);
           break;
         }
 
@@ -1996,32 +2096,37 @@ export class Vfx3DSystem {
             ef.color.toLowerCase().includes('7a') ||
             ef.color.toLowerCase().includes('4d') ||
             ef.color.toLowerCase().includes('cyan');
-          const curR = Math.max(0.5, radiusM * (0.18 + progress * 0.88));
+          const curR = Math.max(0.5, radiusM * (0.2 + progress * 0.88));
 
           const torus = vis.primaryMesh!;
           torus.scale.set(curR, curR * 0.55, curR);
-          torus.position.y = 0.25 + progress * 0.45;
+          torus.position.y = 0.25 + progress * 0.48;
 
           const dome = vis.secondaryMesh!;
-          dome.scale.set(curR, curR * 0.44 * (0.7 + ratio * 0.4), curR);
+          dome.scale.set(curR, curR * 0.46 * (0.7 + ratio * 0.4), curR);
 
           const spikes = vis.tertiaryMesh!;
-          spikes.scale.set(curR, 0.75 + ratio * 0.8, curR);
-          spikes.rotation.y = progress * 0.65;
+          spikes.scale.set(curR, 0.88 + ratio * 0.95, curR);
+          spikes.rotation.y = progress * 0.72;
 
-          const leadRing = vis.subRings![0];
-          leadRing.scale.setScalar(curR * 1.03);
+          const [leadRing, innerRing, groundRune] = vis.subRings!;
+          leadRing.scale.setScalar(curR * 1.04);
+          innerRing.scale.setScalar(curR * 0.72);
+          groundRune.scale.setScalar(curR * 2.1);
+          groundRune.rotation.y = -time * 1.6;
 
-          const [torusMat, domeMat, ringMat, spikeMat] =
+          const [torusMat, domeMat, ringMat, spikeMat, runeMat] =
             vis.materials as THREE.MeshBasicMaterial[];
           torusMat.color.set(isIce ? '#5ed3ff' : ef.color || '#ff4a1c');
-          torusMat.opacity = ratio * 0.92;
+          torusMat.opacity = ratio * 0.94;
           domeMat.color.set(isIce ? '#4ecbff' : '#ff6426');
-          domeMat.opacity = ratio * 0.3;
+          domeMat.opacity = ratio * 0.32;
           ringMat.color.set(isIce ? '#e4fbff' : '#fff0b3');
-          ringMat.opacity = ratio * 0.9;
-          spikeMat.color.set(isIce ? '#bdf4ff' : '#ffd26a');
-          spikeMat.opacity = ratio * 0.85;
+          ringMat.opacity = ratio * 0.92;
+          spikeMat.color.set(isIce ? '#7ce8ff' : '#ffbb52');
+          spikeMat.opacity = ratio * 0.76;
+          runeMat.color.set(isIce ? '#5cd4ff' : '#ff9f45');
+          runeMat.opacity = ratio * 0.64;
           break;
         }
 
@@ -2135,17 +2240,22 @@ export class Vfx3DSystem {
           }
 
           const impactGlow = vis.primaryMesh!;
-          impactGlow.scale.setScalar(2.8 + progress * 2.0);
+          impactGlow.scale.setScalar(3.1 + progress * 2.2);
           const scorchRing = vis.secondaryMesh!;
-          scorchRing.scale.setScalar(0.65 + progress * 2.2);
+          scorchRing.scale.setScalar(0.7 + progress * 2.5);
+          const skyFlash = vis.tertiaryMesh!;
+          skyFlash.scale.set(1.1 + progress * 0.85, 17.5, 1.1 + progress * 0.85);
+          const outerShockRing = vis.subRings![0];
+          outerShockRing.scale.setScalar(1.15 + progress * 3.4);
 
-          const [coreMat, outerMat, impactMat, ringMat] =
+          const [coreMat, outerMat, impactMat, ringMat, flashBeamMat] =
             vis.materials as THREE.MeshBasicMaterial[];
           outerMat.color.set('#4db8ff');
           coreMat.opacity = clamp(ratio * 1.2, 0, 0.96);
-          outerMat.opacity = ratio * 0.45;
-          impactMat.opacity = ratio * 0.72;
-          ringMat.opacity = ratio * 0.78;
+          outerMat.opacity = ratio * 0.52;
+          impactMat.opacity = ratio * 0.78;
+          ringMat.opacity = ratio * 0.84;
+          flashBeamMat.opacity = clamp((ratio - 0.35) * 1.15, 0, 0.65);
           break;
         }
 
@@ -2154,19 +2264,24 @@ export class Vfx3DSystem {
           const pulse = 0.92 + 0.08 * Math.sin(time * 9.5);
 
           const crater = vis.primaryMesh!;
-          crater.scale.setScalar(radiusM * 2.0 * pulse);
+          crater.scale.setScalar(radiusM * 2.05 * pulse);
           crater.rotation.y = time * 0.25;
 
           const rim = vis.secondaryMesh!;
           rim.scale.setScalar(radiusM);
 
+          const shockTorus = vis.tertiaryMesh!;
+          const waveCycle = (time * 1.55 + (seed % 30) * 0.03) % 1;
+          const waveR = radiusM * (0.28 + waveCycle * 0.86);
+          shockTorus.scale.set(waveR, 0.35 + (1 - waveCycle) * 0.45, waveR);
+
           const meteors = vis.subObjects!;
           const splashes = vis.subRings!;
 
           for (let i = 0; i < meteors.length; i++) {
-            const cycle = (time * 2.1 + i * 0.27 + (seed % 100) * 0.01) % 1;
+            const cycle = (time * 2.15 + i * 0.21 + (seed % 100) * 0.01) % 1;
             const angle = (seed + i * 2.399) % (Math.PI * 2);
-            const dist = radiusM * (0.18 + ((i * 37 + seed) % 58) * 0.01);
+            const dist = radiusM * (0.16 + ((i * 37 + seed) % 62) * 0.01);
             const landX = Math.cos(angle) * dist;
             const landZ = Math.sin(angle) * dist;
 
@@ -2189,17 +2304,17 @@ export class Vfx3DSystem {
               m.visible = false;
               sp.visible = true;
               sp.position.set(landX, 0.14, landZ);
-              sp.scale.setScalar(0.6 + impT * 2.4);
+              sp.scale.setScalar(0.65 + impT * 2.7);
             }
           }
 
           const [craterMat, ringMat, rockMat, tailMat, splashMat] =
             vis.materials as THREE.MeshBasicMaterial[];
-          craterMat.opacity = 0.86 * fade;
-          ringMat.opacity = 0.82 * fade;
+          craterMat.opacity = 0.88 * fade;
+          ringMat.opacity = 0.85 * fade;
           rockMat.opacity = 0.96 * fade;
-          tailMat.opacity = 0.78 * fade;
-          splashMat.opacity = 0.82 * fade;
+          tailMat.opacity = 0.82 * fade;
+          splashMat.opacity = 0.85 * fade;
           break;
         }
 
@@ -2294,15 +2409,26 @@ export class Vfx3DSystem {
           torus.scale.set(curR, curR * 0.45, curR);
           torus.position.y = 0.25 + progress * 0.5;
 
-          shockCone.scale.set(curR * 0.92, 1.8 + progress * 4.2, curR * 0.92);
+          shockCone.scale.set(curR * 0.92, 1.8 + progress * 4.5, curR * 0.92);
           shockCone.rotation.y = time * 2.2;
 
-          floorCrater.scale.setScalar(radiusM * 2.05);
+          floorCrater.scale.setScalar(radiusM * 2.08);
 
-          const [torusMat, coneMat, craterMat] = vis.materials as THREE.MeshBasicMaterial[];
+          const shatterSpikes = vis.subObjects!;
+          for (let i = 0; i < shatterSpikes.length; i++) {
+            const a = (i / shatterSpikes.length) * Math.PI * 2 + seed * 0.1;
+            const d = curR * 0.92;
+            const h = (0.75 + (i % 3) * 0.32) * (0.4 + ratio * 1.15);
+            shatterSpikes[i].position.set(Math.cos(a) * d, 0.1, Math.sin(a) * d);
+            shatterSpikes[i].scale.set(0.85, h, 0.85);
+          }
+
+          const [torusMat, coneMat, craterMat, spikeMat] =
+            vis.materials as THREE.MeshBasicMaterial[];
           torusMat.opacity = 0.95 * ratio;
-          coneMat.opacity = 0.68 * ratio;
-          craterMat.opacity = 0.88 * ratio;
+          coneMat.opacity = 0.72 * ratio;
+          craterMat.opacity = 0.9 * ratio;
+          spikeMat.opacity = 0.92 * ratio;
           break;
         }
       }
@@ -2333,21 +2459,29 @@ export class Vfx3DSystem {
       map: this.texTelegraph,
       color: 0xff3b26,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sigilMat = new THREE.MeshBasicMaterial({
+      map: this.texRune,
+      color: 0xff8c42,
+      transparent: true,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const fillMat = new THREE.MeshBasicMaterial({
-      color: 0xff2c1a,
+      color: 0xff2214,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.36,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const edgeMat = new THREE.MeshBasicMaterial({
-      color: 0xffe49c,
+      color: 0xffe8a3,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -2356,16 +2490,29 @@ export class Vfx3DSystem {
     const outerRing = new THREE.Mesh(this.geoUnitPlane, outerMat);
     outerRing.position.y = 0.08;
 
+    const sigilRing = new THREE.Mesh(this.geoUnitPlane, sigilMat);
+    sigilRing.position.y = 0.082;
+
     const innerFill = new THREE.Mesh(this.geoUnitDisc, fillMat);
-    innerFill.position.y = 0.085;
+    innerFill.position.y = 0.088;
 
     const leadingEdge = new THREE.Mesh(this.geoUnitRing, edgeMat);
-    leadingEdge.position.y = 0.095;
+    leadingEdge.position.y = 0.1;
 
-    root.add(outerRing, innerFill, leadingEdge);
+    root.add(outerRing, sigilRing, innerFill, leadingEdge);
     this.root.add(root);
 
-    return { root, outerRing, innerFill, leadingEdge, outerMat, fillMat, edgeMat };
+    return {
+      root,
+      outerRing,
+      sigilRing,
+      innerFill,
+      leadingEdge,
+      outerMat,
+      sigilMat,
+      fillMat,
+      edgeMat,
+    };
   }
 
   private syncTelegraphs(enemies: EnemyEntity[], time: number): void {
@@ -2387,17 +2534,21 @@ export class Vfx3DSystem {
       const pos = toWorld3D(tg.x, tg.y, 0);
 
       vis.root.position.set(pos.x, 0, pos.z);
-      vis.outerRing.scale.setScalar(radiusM * 2.02);
-      vis.outerRing.rotation.y = -time * 1.4;
+      vis.outerRing.scale.setScalar(radiusM * 2.04);
+      vis.outerRing.rotation.y = -time * 1.45;
 
-      const innerR = Math.max(0.08, radiusM * progress);
+      vis.sigilRing.scale.setScalar(radiusM * 1.84);
+      vis.sigilRing.rotation.y = time * 1.9;
+
+      const innerR = Math.max(0.1, radiusM * progress);
       vis.innerFill.scale.setScalar(innerR);
       vis.leadingEdge.scale.setScalar(innerR);
 
-      const pulse = 0.78 + 0.22 * Math.sin(time * 18);
-      vis.outerMat.opacity = 0.82 * pulse + 0.15 * progress;
-      vis.fillMat.opacity = 0.22 + progress * 0.36;
-      vis.edgeMat.opacity = 0.75 + progress * 0.25;
+      const pulse = 0.76 + 0.24 * Math.sin(time * (16 + progress * 16));
+      vis.outerMat.opacity = 0.84 * pulse + 0.16 * progress;
+      vis.sigilMat.opacity = 0.34 + progress * 0.42;
+      vis.fillMat.opacity = 0.24 + progress * 0.44;
+      vis.edgeMat.opacity = 0.82 + progress * 0.18;
     }
 
     for (const [id, vis] of this.activeTelegraphs) {
@@ -2676,12 +2827,14 @@ export class Vfx3DSystem {
     // Dispose telegraph materials
     for (const vis of this.activeTelegraphs.values()) {
       vis.outerMat.dispose();
+      vis.sigilMat.dispose();
       vis.fillMat.dispose();
       vis.edgeMat.dispose();
     }
     this.activeTelegraphs.clear();
     for (const vis of this.telegraphPool) {
       vis.outerMat.dispose();
+      vis.sigilMat.dispose();
       vis.fillMat.dispose();
       vis.edgeMat.dispose();
     }

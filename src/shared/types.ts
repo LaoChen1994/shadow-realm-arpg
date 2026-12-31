@@ -161,6 +161,55 @@ export interface AlchemyRecipeDefinition {
 
 export type AchievementCategory = 'combat' | 'exploration' | 'gear' | 'life';
 
+export type TavernMealId = 'darkmoon_ale' | 'roasted_venison' | 'golden_seafood_stew';
+
+export interface TavernMealDefinition {
+  id: TavernMealId;
+  name: string;
+  subtitle: string;
+  desc: string;
+  goldCost: number;
+  color: string;
+  buffKind: ShrineKind;
+  buffName: string;
+  buffDesc: string;
+  buffDuration: number;
+  restoreHp: boolean;
+  restoreMp: boolean;
+}
+
+export interface TavernBountyState {
+  id: string;
+  title: string;
+  description: string;
+  kind: 'kill_any' | 'kill_zone' | 'gather_herb' | 'catch_fish';
+  targetZone?: ZoneId;
+  requiredCount: number;
+  progress: number;
+  rewardGold: number;
+  rewardExp: number;
+  rewardRarity: ItemRarity;
+  rewardMaterial?: { id: LifeMaterialId; qty: number };
+  completed: boolean;
+  completedCount: number;
+}
+
+export interface FishingSessionState {
+  active: boolean;
+  spotId: string;
+  spotName: string;
+  zone: ZoneId;
+  cursor: number;
+  dir: 1 | -1;
+  speed: number;
+  sweetStart: number;
+  sweetEnd: number;
+  perfectStart: number;
+  perfectEnd: number;
+  elapsed: number;
+  maxDuration: number;
+}
+
 export interface AchievementDefinition {
   id: string;
   title: string;
@@ -440,6 +489,7 @@ export interface PlayerState {
   lifeSkills?: LifeSkillsState;
   lifeStats?: LifeStats;
   claimedAchievements?: string[];
+  tavernBounty?: TavernBountyState | null;
   settings: PlayerSettings;
 }
 
@@ -591,7 +641,7 @@ export interface FloatingText {
 export interface NpcEntity {
   id: string;
   name: string;
-  role: 'blacksmith' | 'merchant' | 'bounty' | 'rift';
+  role: 'blacksmith' | 'merchant' | 'bounty' | 'rift' | 'tavern';
   title: string;
   x: number;
   y: number;
@@ -676,7 +726,7 @@ export interface ToastNotice {
   age: number;
 }
 
-export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss' | 'guild' | 'alchemy' | 'achievements';
+export type ActiveModal = 'none' | 'inventory' | 'character' | 'skilltree' | 'story' | 'blacksmith' | 'merchant' | 'bounty' | 'worldmap' | 'rift' | 'settings' | 'leaderboard' | 'market' | 'worldboss' | 'guild' | 'alchemy' | 'achievements' | 'tavern';
 
 export interface CloudSaveSummary {
   heroName: string;
@@ -867,6 +917,7 @@ export interface WorldState {
   waypoints: WaypointEntity[];
   obstacles: WorldObstacle[];
   interactables: WorldInteractable[];
+  fishing: FishingSessionState | null;
   camps: SpawnCamp[];
   quests: QuestProgress[];
   notices: ToastNotice[];
@@ -943,6 +994,11 @@ export interface GameActions {
   claimQuest: (questId: string) => boolean;
   brewAlchemyRecipe: (recipeId: AlchemyRecipeId) => { ok: boolean; message: string };
   claimAchievement: (achievementId: string) => { ok: boolean; message: string };
+  reelFishing: () => { ok: boolean; quality?: 'perfect' | 'great' | 'normal'; fishName?: string; message: string };
+  cancelFishing: () => void;
+  buyTavernMeal: (mealId: TavernMealId) => { ok: boolean; message: string };
+  claimTavernBounty: () => { ok: boolean; message: string };
+  rerollTavernBounty: () => { ok: boolean; message: string };
   interactNearestNpc: () => boolean;
   enterRift: (tier: number) => void;
   enterDemonSquare: () => void;

@@ -11,6 +11,7 @@ export type GltfAssetKey =
   | 'npc_blacksmith'
   | 'npc_merchant'
   | 'npc_bounty'
+  | 'npc_tavern'
   // Photoreal AAA PBR Monsters & Bosses
   | 'monster_abysslord'
   | 'monster_demon'
@@ -50,6 +51,7 @@ export const GLTF_ASSET_URLS: Record<GltfAssetKey, string> = {
   npc_blacksmith: 'https://characters.opengame.io/m/gareth-pendleton.b8f2aa97971b6429.glb?via=api',
   npc_merchant: 'https://characters.opengame.io/m/astrid-nygaard.8e8ead95090f7bce.glb?via=api',
   npc_bounty: 'https://characters.opengame.io/m/alistair-armitage.a8de2588856970d8.glb?via=api',
+  npc_tavern: 'https://characters.opengame.io/m/lualhati-dizon.750553ef890b2c58.glb?via=api',
 
   monster_abysslord: 'https://characters.opengame.io/m/graven-belfry.ea7f1dac901175a3.glb?via=api',
   monster_demon: 'https://characters.opengame.io/m/borak-stonehoof.ddadde1ad6bc93f8.glb?via=api',
