@@ -54,6 +54,15 @@ export function setStoredAuthToken(token: string | null): void {
   }
 }
 
+function resolveApiUrl(url: string): string {
+  // Resolve leading /api/... relative to current base path so sub-path deploys
+  // (e.g. https://game.pidanzz.com/shadow-realm/) call /shadow-realm/api/... cleanly.
+  if (typeof window !== 'undefined' && url.startsWith('/api/')) {
+    return `.${url}`;
+  }
+  return url;
+}
+
 async function apiFetch<T>(
   url: string,
   options: RequestInit & { token?: string | null } = {},
@@ -69,7 +78,7 @@ async function apiFetch<T>(
     headers.Authorization = `Bearer ${token}`;
   }
   try {
-    const res = await globalThis.fetch(url, {
+    const res = await globalThis.fetch(resolveApiUrl(url), {
       ...options,
       headers: {
         ...headers,
